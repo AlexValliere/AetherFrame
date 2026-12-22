@@ -15,6 +15,11 @@ namespace AetherFrame;
 /// <summary>What the studio remembers between sessions.</summary>
 public sealed class Saved
 {
+    /// <summary>The version that ran last. Version 1.0 didn't write it.</summary>
+    public string Version { get; set; } = "";
+    /// <summary>For the studio that opens again after an update, once.</summary>
+    [System.Text.Json.Serialization.JsonInclude]
+    internal Resume? Resume { get; set; }
     public const Skin DefaultSkin = Skin.Smooth;
     public string Game { get; set; } = "";
     public string Look { get; set; } = "";
@@ -118,6 +123,11 @@ public sealed class Saved
     }
 }
 
+/// <summary>How she looks beyond what the studio always remembers.</summary>
+/// <param name="Moment">Where her animation is paused, in seconds.</param>
+/// <param name="Repaired">Lost files came back, and nothing else is new.</param>
+sealed record Resume(string Pose, string Wet, int Materials, double Turn, double Speed, int Motion, double? Moment, int Weather, CameraPose? Camera, bool Repaired);
+
 public partial class MainWindow : Window
 {
     readonly string root = AppContext.BaseDirectory;
@@ -133,12 +143,17 @@ public partial class MainWindow : Window
     string pose = "pose clear", wet = "wet off";        // as set in the editor
     Slot? choosing;             // the part whose gear is being chosen
     WindowState before;         // full screen
+    Resume? resume;             // for the first place and pose after an update, until they are there
+    readonly bool ran;          // Setup writes settings too, but without a character. Those are of a new copy, which has no news
 
-    public MainWindow(Saved settings)
+    public MainWindow(Saved settings, Updates? updates = null)
     {
         saved = settings;
+        ran = saved.Look != "";
+        this.updates = updates;
         looks = [.. Lists.Looks()];
         InitializeComponent();
+        WindowPlace.Fit(this);
         Wardrobe.Library = Path.Combine(root, "library");
         string game = Directory.CreateDirectory(Path.Combine(Wardrobe.Library, "game")).FullName;
         foreach (string file in Directory.GetFiles(game)) File.Delete(file);       // what was worn last time
@@ -170,38 +185,63 @@ public partial class MainWindow : Window
         Hour.Value = saved.Hour;
         (Rays.IsChecked, Light.IsChecked, PlaceShadows.IsChecked, GroundShadows.IsChecked, SharpShadows.IsChecked) = (saved.Rays, saved.Light, saved.PlaceShadows, saved.GroundShadows, saved.SharpShadows);
         (Skins.SelectedIndex, Hairs.SelectedIndex) = ((int)saved.Skin, (int)saved.Hair);
+        if ((resume = saved.Resume) != null)
+        {
+            (pose, wet, Turn.Value, Speed.Value) = (resume.Pose, resume.Wet, resume.Turn, resume.Speed);
+            if (resume.Materials >= 0 && resume.Materials < Materials.Items.Count) Materials.SelectedIndex = resume.Materials;
+            if (Lists.Motions.FirstOrDefault(m => m.Id == resume.Motion) is { } played) Motions.SelectedItem = played;
+        }
         OnHour(); OnSpeed();
 
         engine = new Engine(root);
         engine.Stopped += () => Dispatcher.BeginInvoke(() => Stop("The game engine stopped."));
         timer.Tick += (_, _) => Watch();
+        foreach (var box in new[] { Designs, Looks, Skins, Hairs, Materials })       // a wheel turned over them scrolls the column, and changes nothing
+            box.PreviewMouseWheel += (_, e) =>
+            {
+                if (box.IsDropDownOpen) return;
+                e.Handled = true;
+                Above.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = MouseWheelEvent });
+            };
         clock.Tick += (_, _) => Follow();
+        // someone works in the character editor, answers a question, or uses another program. Of the picture, OnKey hears
+        Line.Left = () => !engine.InFront || !IsWindowEnabled(new WindowInteropHelper(this).Handle) || Application.Current.Windows.OfType<Window>().Any(w => w != this && w.IsActive);
         ComponentDispatcher.ThreadFilterMessage += OnKey;
         Chooser.Closed += (_, _) => Keyboard.ClearFocus();      // the character gets her keys back
         Designs.DropDownClosed += (_, _) => Keyboard.ClearFocus();
         Loaded += (_, _) =>
         {
+            FollowUpdates();
             Start();
-            LookForUpdate();
             if (lost.Count > 0) TellLeftOut("your outfits", lost);
         };
     }
 
     // ---- engine -----------------------------------------------------------------
 
+    int starts;                 // the last one counts. An earlier one that still waits for its engine gives up
+    static readonly TimeSpan Long = TimeSpan.FromSeconds(90), Trusted = TimeSpan.FromMinutes(2);
+
     async void Start()
     {
+        int mine = ++starts;
+        engine.Close();         // one that hangs
         Message.Text = "Starting the game engine…";
         Busy.Visibility = Visibility.Visible;
-        Restart.Visibility = Visibility.Collapsed;
+        Restart.Visibility = GoBack.Visibility = Visibility.Collapsed;
+        ShowArrival();
         try { engine.Start(); }
+        catch (System.ComponentModel.Win32Exception ex) { Stop($"The game engine can't be started. A virus scanner may be holding it back.\n\n{ex.Message}"); return; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { Stop(ex.Message); return; }
+        SayIfLong(mine);
         IntPtr window;
-        while ((window = engine.Window) == 0) await Task.Delay(30);
+        while ((window = engine.Window) == 0) { await Task.Delay(30); if (mine != starts) return; }
         View.Show(window);
-        while (!(await engine.Ask("status")).Contains("ready=1")) await Task.Delay(300);
+        while (!(await engine.Ask("status")).Contains("ready=1")) { if (mine != starts) return; await Task.Delay(300); }
+        if (mine != starts) return;
         ready = true;
-        if (updates != null) _ = Task.Run(() => Updates.Tidy(root));      // the last update works
+        Line.Broken = false;
+        if (updates != null) TidyUpdates(mine);
         engine.Send(FormattableString.Invariant($"time {Hour.Value}"));
         engine.Send("view " + Lists.Shots[0].View);
         OnTurn(); OnPlace(); OnSkin();
@@ -216,64 +256,96 @@ public partial class MainWindow : Window
         OnMotion(); OnSpeed();
         engine.Send(pose); engine.Send(wet);
         await Task.Delay(1500);
+        if (mine != starts || !ready) return;
         View.Width = View.Height = double.NaN;
         Controls.IsEnabled = true;
         timer.Start(); clock.Start();
         if (damaged != null) MessageBox.Show(this, $"The outfits worn last time were taken off, because they can't be shown:\n\n{damaged}\n\nIf an outfit has lost files, import its package again.", "AetherFrame");
     }
 
+    /// <summary>An engine that never shows her would otherwise leave everyone waiting.</summary>
+    async void SayIfLong(int start)
+    {
+        await Task.Delay(Long);
+        if (start != starts || ready || Busy.Visibility != Visibility.Visible) return;
+        Message.Text = "This takes longer than usual. The first start after a new graphics driver can.";
+        OfferWayOut(false);
+    }
+
     // ---- updates ----------------------------------------------------------------
 
-    readonly Updates? updates = Updates.For(AppContext.BaseDirectory);
-    Release? release;
-    CancellationTokenSource? downloading;
+    readonly Updates? updates;
+    UpdateFlow? flow;
 
-    async void LookForUpdate()
+    void FollowUpdates()
     {
         if (updates == null) return;
         Title = $"AetherFrame {updates.Current}";
-        string size;
-        try
-        {
-            release = await updates.Check();
-            if (release == null) return;
-            size = await Task.Run(() => updates.Size(release));
-        }
-        catch (Exception) { return; }       // offline, or nothing usable there: the studio works without
-        ShowUpdate();
-        UpdateText.ToolTip = $"{release.Notes}\n\n{size} to download".Trim();
-        UpdateCard.Visibility = Visibility.Visible;
+        flow = new(updates) { Leaving = KeepHer, Leave = Close };
+        string now = $"{updates.Current}";
+        bool updated = saved.Version == "" ? ran : Version.TryParse(saved.Version, out var last) && last < updates.Current;
+        Line.Follow(flow, updated ? $"Updated to {now}" : resume?.Repaired == true ? "The files are back" : "",
+            updated ? WhatsNew.Between(WhatsNew.Here, Version.TryParse(saved.Version, out var was) ? was : new(1, 0), updates.Current) : []);
+        if (!updated) saved.Version = now;
+        _ = flow.Begin();
     }
 
-    void ShowUpdate(double? progress = null)
+    /// <summary>Greets who comes from an earlier version, in the empty place where the picture will be.</summary>
+    void ShowArrival()
     {
-        bool repairs = updates!.Repairs(release!);
-        UpdateText.Text = progress != null ? $"Downloading {release!.Version}…  {progress:P0}" : repairs ? "Files are missing" : $"Version {release!.Version} is ready";
-        UpdateButton.Content = progress != null ? "Cancel" : repairs ? "Repair" : "Update";
-        UpdateProgress.Visibility = progress == null ? Visibility.Collapsed : Visibility.Visible;
-        UpdateProgress.Value = progress ?? 0;
+        bool show = updates != null && starts == 1 && Line.News.Length > 0;
+        Arrival.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (!show || Arrival.Children.Count > 0) return;
+        UpdateParts.Fill(Arrival, 22, UpdateParts.Title48($"Welcome to {updates!.Current}", "The update is done"), UpdateParts.News(Line.News));
     }
 
-    async void OnUpdate(object sender, RoutedEventArgs e)
+    /// <summary>This version works once it has shown her for a while. Until then, the files of the earlier one are kept.</summary>
+    async void TidyUpdates(int start)
     {
-        if (downloading != null) { downloading.Cancel(); return; }
-        using var stop = downloading = new();
-        try
+        saved.Version = $"{updates!.Current}";
+        _ = Task.Run(() => Updates.Tidy(root, false));
+        await Task.Delay(Trusted);
+        if (start == starts && ready) _ = Task.Run(() => Updates.Tidy(root));
+    }
+
+    /// <summary>For the version that opens next, so that she looks the same there.</summary>
+    async Task KeepHer()
+    {
+        while (ComponentDispatcher.IsThreadModal) await Task.Delay(300);        // a comparison runs, or a dialog is open
+        bool repaired = flow!.Repairs && !flow.GoingBack;
+        if (resume != null)        // she was never shown here, so there is nothing newer to say
         {
-            ShowUpdate(0);
-            release = await updates!.Check() ?? release;       // a later one may have replaced it since the studio opened
-            string stage = await updates.Download(release!, new Progress<double>(p => { if (downloading == stop) ShowUpdate(p); }), stop.Token);
-            (UpdateText.Text, UpdateButton.IsEnabled) = ("Closing the studio…", false);
-            while (ComponentDispatcher.IsThreadModal) await Task.Delay(300);      // a comparison runs, or a dialog is open
-            await updates.HandOver(stage);
-            Close();
+            saved.Resume = resume with { Materials = Materials.SelectedIndex, Repaired = repaired };
+            Save();
             return;
         }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-        catch (Exception ex) { MessageBox.Show(this, $"The update didn't work, and nothing was changed.\n\n{ex.Message}", "AetherFrame"); }
-        finally { downloading = null; }
-        UpdateButton.IsEnabled = true;
-        ShowUpdate();
+        CameraPose? camera = null;
+        if (ready)
+            try { camera = CameraPose.Read(await engine.Ask("camera").WaitAsync(TimeSpan.FromSeconds(3))); }
+            catch (Exception e) when (e is TimeoutException or InvalidDataException or ArgumentException or FormatException) { }       // then she is seen from the front
+        saved.Resume = new(pose, wet, Materials.SelectedIndex, Turn.Value, Speed.Value, (Motions.SelectedItem as Motion)?.Id ?? 0,
+            paused ? Frame.Value / 30 : null, (Weathers.SelectedItem as Weather)?.Id ?? 0, camera, repaired);
+        Save();
+    }
+
+    async void OnGoBack(object sender, RoutedEventArgs e)
+    {
+        if (flow == null) return;
+        GoBack.IsEnabled = Restart.IsEnabled = false;
+        if (await flow.GoBack() is { } trouble) Message.Text = $"{trouble.Title}. {trouble.Text}";
+        GoBack.IsEnabled = Restart.IsEnabled = true;
+    }
+
+    /// <summary>Starting again, and the version before this one if this one never worked here.</summary>
+    /// <param name="broken">The engine stopped. Otherwise it only takes long.</param>
+    void OfferWayOut(bool broken)
+    {
+        (Restart.Visibility, GoBack.Visibility) = (Visibility.Visible, Visibility.Collapsed);
+        if (updates?.Earlier() is not { } earlier) return;
+        Line.Broken = broken;
+        (GoBack.Content, GoBack.Visibility, Arrival.Visibility) = ($"Go back to {earlier.Version}", Visibility.Visible, Visibility.Collapsed);
+        GoBack.SetResourceReference(StyleProperty, broken ? "AccentButtonStyle" : typeof(Button));
+        Message.Text += $"\n\nIf version {updates.Current} doesn't work on your PC, you can go back to {earlier.Version}. Your outfits, designs and settings stay.";
     }
 
     void TellLeftOut(string from, List<Outfit> outfits) =>
@@ -287,8 +359,8 @@ public partial class MainWindow : Window
         View.Width = View.Height = 1;
         Controls.IsEnabled = false;
         Message.Text = message;
-        Busy.Visibility = Visibility.Collapsed;
-        Restart.Visibility = Visibility.Visible;
+        Busy.Visibility = Arrival.Visibility = Visibility.Collapsed;
+        OfferWayOut(true);
     }
 
     /// <summary>Picks up rebuilt packages and files dropped on the picture.</summary>
@@ -551,11 +623,16 @@ public partial class MainWindow : Window
     static readonly int[] Keys = ['Z', 'Q', 'S', 'D', 'A', 'E', ' ', 0x6F];      // the last is / on the number pad
 
     /// <summary>Gives the character her keys, whatever was clicked last.</summary>
+    [System.Runtime.InteropServices.DllImport("user32")] static extern bool IsWindowEnabled(IntPtr window);
+
     void OnKey(ref MSG message, ref bool handled)
     {
+        if (message.message == ViewHost.Used && message.hwnd == View.Handle) { Line.ClosePanel(); handled = true; return; }
         if (message.message != 0x100) return;
         if (message.hwnd != View.Handle && (!IsActive || Keyboard.FocusedElement is ComboBoxItem or ListBoxItem or TextBox)) return;       // in a list or a text, and not from the picture
         int key = (int)message.wParam;
+        if (Line.PanelIsOpen && key == 0x1B) { Line.ClosePanel(); handled = true; return; }
+        if (Line.PanelIsOpen && message.hwnd != View.Handle) return;        // Space and Enter are for its buttons
         if (handled = Keys.Contains(key)) View.Press(key);
         else if (key == 0x1B && WindowStyle == WindowStyle.None) ShowFull(false);
         else if (key == 'L' && (message.lParam & 0x40000000) == 0)      // not a repeat
@@ -569,6 +646,7 @@ public partial class MainWindow : Window
 
     void ShowFull(bool on)
     {
+        Line.ClosePanel();
         if (on) before = WindowState;
         Side.Visibility = Controls.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
         WindowState = WindowState.Normal;       // a window that is already maximised would leave room for the taskbar
@@ -646,6 +724,7 @@ public partial class MainWindow : Window
     async void OnPlace(object? sender = null, SelectionChangedEventArgs? e = null)
     {
         if (!ready) return;
+        if (sender != null) resume = saved.Resume = null;       // another place, so not that view
         await LoadPlace((Scene)Places.SelectedItem);
     }
 
@@ -653,14 +732,25 @@ public partial class MainWindow : Window
     {
         if (place.Name != "Stripes") PauseSweep();
         saved.Place = place.Name;
+        var last = resume;
+        int mine = starts;
         await engine.Ask("scene " + place.Place);
+        if (last?.Camera is { } camera) engine.Send(camera.Command());
         string status;
         do { await Task.Delay(300); status = await engine.Ask("status"); } while (status.Contains("loading=1"));
-        if (place != (Scene)Places.SelectedItem) return;
+        if (mine != starts || place != (Scene)Places.SelectedItem) return;
         fillingWeather = true;
         Weathers.ItemsSource = status[(status.IndexOf("weathers=") + 9)..].Split(',', StringSplitOptions.RemoveEmptyEntries).Select(w => Lists.WeatherOf(int.Parse(w))).ToList();
         fillingWeather = false;
-        Weathers.SelectedIndex = 0;
+        Weathers.SelectedIndex = last == null ? 0 : Math.Max(0, Weathers.Items.Cast<Weather>().ToList().FindIndex(w => w.Id == last.Weather));
+        if (last?.Moment is { } moment)
+        {
+            ShowPaused(true);
+            Send(FormattableString.Invariant($"moment {moment} 80"));        // hair and cloth get time to follow
+        }
+        if (last == null || flow?.Now == UpdateFlow.Step.Restarting) return;
+        resume = saved.Resume = null;       // not before: an engine that stops meanwhile can be started again
+        Save();
     }
 
     void OnWeather(object sender, SelectionChangedEventArgs e)
@@ -1011,5 +1101,9 @@ public partial class MainWindow : Window
     }
     void OnRestart(object sender, RoutedEventArgs e) => Start();
 
-    void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e) { Save(); engine.Close(); }
+    void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        saved.Resume = flow?.Now == UpdateFlow.Step.Restarting ? saved.Resume : null;
+        try { Save(); } finally { engine.Close(); }
+    }
 }

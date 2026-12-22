@@ -14,13 +14,13 @@ You need Windows x64, about 7 GB of free space and:
 
 Then:
 
-1. From [Releases](https://github.com/AlexValliere/AetherFrame/releases/latest), download the ZIP whose name starts with `AetherFrame-Friend`, and extract all of it. The other files there are for the Update button.
+1. From [Releases](https://github.com/AlexValliere/AetherFrame/releases/latest), download the ZIP whose name starts with `AetherFrame-Friend`, and extract all of it. The other files there are for updates.
 2. Run `Setup.cmd`. It asks for the benchmark ZIP and the game folder, checks every benchmark file, and makes a copy of its own.
 3. Open `AetherFrame.exe` and drop an outfit on it.
 
 [START-HERE.txt](tools/share/START-HERE.txt) comes with the ZIP and says where to find the benchmark.
 
-When there is a newer version, an **Update** button appears. AetherFrame asks GitHub for the newest version when it opens and with every picture run, and sends nothing about you or your outfits. It only installs updates signed by its makers.
+The line at the bottom left says when there is a newer version, what is new in it, and installs it. AetherFrame asks GitHub for the newest version when it opens and with every picture run, and sends nothing about you or your outfits. It only installs updates signed by its makers.
 
 ## For AI agents
 
@@ -40,7 +40,7 @@ You need Visual Studio 2022 or its Build Tools with **Desktop development with C
 .\build.cmd
 ```
 
-This makes `AetherFrame.exe` and `build\engine\dinput8.dll`. To try them, close AetherFrame, copy the program over the one in a folder that `Setup.cmd` prepared, and the DLL over the one in its `benchmark\game` folder. Copy both, because a released program puts its own engine back. A program you built yourself has no Update button.
+This makes `AetherFrame.exe` and `build\engine\dinput8.dll`. To try them, close AetherFrame, copy the program over the one in a folder that `Setup.cmd` prepared, and the DLL over the one in its `benchmark\game` folder. Copy both, because a released program puts its own engine back. A program you built yourself never looks for updates.
 
 - `app/` is the window and the pictures, in C# with WPF.
 - `engine/` is the component that the benchmark loads, in C++. Its addresses fit benchmark v1.1 only.

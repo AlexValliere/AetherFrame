@@ -1,28 +1,98 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace AetherFrame;
 
 /// <summary>A released version, as listed in its signed update.json. A package is only downloaded when one of its files differs here.</summary>
-public sealed record Release(string Version, Release.Package[] Packages, string Notes = "")
+/// <param name="Notes">What is new, as one text: version 1.0 can't read a list here, and AI agents get it as it is.</param>
+/// <param name="News">The same for every version, for who left one out.</param>
+public sealed record Release(string Version, Release.Package[] Packages, string Notes = "", WhatsNew[]? News = null)
 {
+    /// <summary>The list as it was signed. It stays with what was downloaded, to check that again later.</summary>
+    [JsonIgnore] public (byte[] List, byte[] Signature)? Signed { get; init; }
+
+    /// <summary>What someone gets who has an earlier version. The first releases only had the notes.</summary>
+    public string[] Since(Version current) => WhatsNew.Between(News ?? [], current, new Version(Version)) is { Length: > 0 } lines ? lines : Notes == "" ? [] : [Notes];
+
     public sealed record Package(string Name, long Size, string Sha256, Item[] Files);
     public sealed record Item(string Path, string Sha256);
+}
+
+/// <summary>What a version brought, a line for each thing.</summary>
+public sealed partial record WhatsNew(string Version, string[] Lines)
+{
+    /// <summary>News.txt, which is part of the program: it can be read offline, and after an update by hand or from any earlier version.</summary>
+    public static readonly WhatsNew[] Here = Read(new StreamReader(typeof(WhatsNew).Assembly.GetManifestResourceStream("News.txt")!).ReadToEnd());
+
+    /// <summary>The number of a version on a line of its own, then its lines. The newest comes first.</summary>
+    public static WhatsNew[] Read(string text)
+    {
+        List<(string Version, List<string> Lines)> all = [];
+        foreach (string line in text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            if (Number().IsMatch(line)) all.Add((line, []));
+            else all[^1].Lines.Add(line);
+        return [.. all.Select(v => new WhatsNew(v.Version, [.. v.Lines]))];
+    }
+
+    [GeneratedRegex(@"^\d+\.\d+(\.\d+)?$")] private static partial Regex Number();
+
+    /// <summary>What came after one version, up to another.</summary>
+    public static string[] Between(IEnumerable<WhatsNew> all, Version after, Version last) =>
+        [.. all.Where(v => Updates.Short(new(v.Version)) is var n && n > Updates.Short(after) && n <= Updates.Short(last)).SelectMany(v => v.Lines)];
+}
+
+/// <summary>Stops an update for a reason that the user can do something about.</summary>
+/// <param name="help">A page that helps.</param>
+public sealed class UpdateStopped(string title, string message, string? help = null) : IOException(message)
+{
+    public string Title => title;
+    public string? Help => help;
+}
+
+/// <summary>What went wrong, for people: what happened, and what to do. The details are for whoever is asked for help.</summary>
+public sealed record Trouble(string Title, string Text, string Details, string? Help = null)
+{
+    const string Stopped = "The update stopped";
+
+    public static Trouble Of(Exception e)
+    {
+        List<string> details = [];
+        for (var inner = e; inner != null; inner = inner.InnerException) details.Add($"{inner.GetType().Name} {inner.HResult:X8}: {inner.Message}");
+        Trouble Says(string title, string text, string? help = null) => new(title, text, string.Join(Environment.NewLine, details), help);
+        return e switch
+        {
+            UpdateStopped known => Says(known.Title, known.Message, known.Help),
+            HttpRequestException { StatusCode: not null } => Says(Stopped, "GitHub, where new versions come from, can't send this one right now. Try again in a few minutes."),
+            HttpRequestException or HttpIOException or IOException { InnerException: SocketException } or TimeoutException or OperationCanceledException =>
+                Says(Stopped, "AetherFrame couldn't reach GitHub, where new versions come from. Check your internet connection, then try again."),
+            IOException when (e.HResult & 0xFFFF) is 0x27 or 0x70 => Says("Not enough space", "The drive is full. Make some room, then try again."),
+            UnauthorizedAccessException => Says(Stopped, InUse),
+            System.ComponentModel.Win32Exception => Says("Windows didn't let it start", Updates.Blocked),
+            IOException when (e.HResult & 0xFFFF) is 0x05 or 0x20 or 0x21 => Says(Stopped, InUse),
+            _ => Says(Stopped, e.Message),
+        };
+    }
+
+    const string InUse = "A file in the AetherFrame folder is in use or protected. Close other programs that use this folder, then try again.";
 }
 
 /// <summary>
 /// Updates a copy that was made with Setup.cmd. The studio downloads and checks the new version in a folder of its own, .update-…, and
 /// starts the new AetherFrame.exe from there. That one waits until the studio is closed, puts the files in place and opens it again.
+/// What was downloaded and not put in place stays: the studio does that when it opens the next time.
 /// A picture run has nothing to open again: it puts the files in place itself.
 /// </summary>
-public sealed partial class Updates(string root, string address, string key, Version current, HttpClient http)
+public partial class Updates(string root, string address, string key, Version current, HttpClient http)
 {
     public const string Program = "AetherFrame.exe";
     static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
@@ -38,7 +108,7 @@ public sealed partial class Updates(string root, string address, string key, Ver
             : null;
 
     public static Version This => Short(typeof(Updates).Assembly.GetName().Version!);
-    static Version Short(Version v) => v.Build > 0 ? new(v.Major, v.Minor, v.Build) : new(v.Major, v.Minor);
+    internal static Version Short(Version v) => v.Build > 0 ? new(v.Major, v.Minor, v.Build) : new(v.Major, v.Minor);
 
     /// <summary>The version of this studio, such as 1.2.</summary>
     public Version Current => Short(current);
@@ -49,19 +119,32 @@ public sealed partial class Updates(string root, string address, string key, Ver
     // ---- in the old version ---------------------------------------------------------
 
     /// <summary>The released version, if it is newer than this one, or if it is this one and its engine is no longer in the runtime folder.</summary>
-    public async Task<Release?> Check()
+    public async Task<Release?> Check(CancellationToken stop = default)
     {
-        byte[] list = await http.GetByteArrayAsync(address + "update.json");
-        byte[] signature = await http.GetByteArrayAsync(address + "update.json.sig");
+        byte[] list = await http.GetByteArrayAsync(address + "update.json", stop);
+        var release = Read(list, await http.GetByteArrayAsync(address + "update.json.sig", stop));
+        return Short(new(release.Version)) > Current || await Task.Run(() => Missing(release), stop) > 0 ? release : null;
+    }
+
+    /// <summary>Only what the makers signed, and only files that belong to AetherFrame.</summary>
+    Release Read(byte[] list, byte[] signature)
+    {
         using var signer = ECDsa.Create();
         signer.ImportSubjectPublicKeyInfo(Convert.FromBase64String(key), out _);
         if (!signer.VerifyData(list, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence))
-            throw new InvalidDataException("The list of the new version isn't signed by the makers of AetherFrame.");
+            throw new InvalidDataException("What arrived isn't signed by the makers of AetherFrame. A network that wants you to sign in first can cause this.");
         var release = JsonSerializer.Deserialize<Release>(list, JsonSerializerOptions.Web) ?? throw new InvalidDataException("The list of the new version is empty.");
         foreach (var package in release.Packages)
             if (!Name().IsMatch(package.Name) || package.Files.Any(f => !Allowed(f.Path))) throw new InvalidDataException("The list of the new version names a file that isn't part of AetherFrame.");
-        bool Lost(Release.Item file) => file.Path.StartsWith("runtime/") && !File.Exists(Path.Combine(root, file.Path));
-        return Short(new(release.Version)) > Current || Repairs(release) && release.Packages.Any(p => p.Files.Any(Lost)) ? release : null;
+        return release with { Signed = (list, signature) };
+    }
+
+    /// <summary>How many files of the version in use are gone from the runtime folder, or damaged if the engine needs them to start.</summary>
+    public int Missing(Release release)
+    {
+        bool Lost(Release.Item file) => file.Path.StartsWith("runtime/") && (!File.Exists(Path.Combine(root, file.Path)) ||
+            Fact(file.Path["runtime/".Length..]) is { Length: > 0 } hash && Hash(Path.Combine(root, file.Path)) != hash);
+        return Repairs(release) ? release.Packages.Sum(p => p.Files.Count(Lost)) : 0;
     }
 
     /// <summary>Whether this brings back lost files of the version in use. Virus scanners take the engine at times.</summary>
@@ -75,8 +158,17 @@ public sealed partial class Updates(string root, string address, string key, Ver
     /// <summary>The program always, and each package in which another file differs here.</summary>
     Release.Package[] Wanted(Release release) => [.. release.Packages.Where(p => p.Files.Any(f => f.Path == Program || Hash(Path.Combine(root, f.Path)) != f.Sha256))];
 
-    /// <summary>What the user would download, such as 138 MB.</summary>
-    public string Size(Release release) => $"{Math.Max(1, (int)Math.Round(Wanted(release).Sum(p => p.Size) / 1e6))} MB";
+    /// <summary>How much the user would download.</summary>
+    public long Bytes(Release release) => Wanted(release).Sum(p => p.Size);
+
+    /// <summary>Such as 1.4 MB or 138 MB.</summary>
+    public string Size(Release release) => Size(Bytes(release));
+    public static string Size(long bytes) => Math.Max(1, bytes / 1e6).ToString(bytes < 9_950_000 ? "0.#" : "0", CultureInfo.InvariantCulture) + " MB";
+    /// <summary>How much is here of a download, such as 1.0 of 1.4 MB.</summary>
+    public static string Size(long done, long all) => (done / 1e6).ToString(all < 9_950_000 ? "0.0" : "0", CultureInfo.InvariantCulture) + $" of {Size(all)}";
+
+    /// <summary>What an update needs for a moment, generously: the package, the new files twice and the old ones. The Lake unpacks to almost twice its package.</summary>
+    static long Room(long bytes) => 6 * bytes + 50_000_000;
 
     /// <summary>Downloads what differs into a folder of its own and returns that. Nothing else changes, and nothing is left when it fails.</summary>
     public async Task<string> Download(Release release, IProgress<double> progress, CancellationToken stop)
@@ -88,6 +180,8 @@ public sealed partial class Updates(string root, string address, string key, Ver
             hold = new(Path.Combine(stage, "in-use"), FileMode.Create, FileAccess.Write, FileShare.Delete);
             var wanted = await Task.Run(() => Wanted(release), stop);
             long done = 0, all = wanted.Sum(p => p.Size);
+            if (Free() is { } free && free < Room(all))
+                throw new UpdateStopped("Not enough space", $"The update needs {Size(Room(all))} for a moment, and drive {Path.GetPathRoot(root)?.TrimEnd('\\')} has {Size(free)} left. Make some room, then try again.");
             foreach (var package in wanted)
             {
                 string zip = Path.Combine(stage, package.Name);
@@ -108,13 +202,75 @@ public sealed partial class Updates(string root, string address, string key, Ver
                 await Task.Run(() => Unpack(package, zip, fresh), stop);
             }
             if (!File.Exists(Path.Combine(fresh, Program))) throw Damaged("The new version");
+            if (release.Signed is { } signed)
+            {
+                File.WriteAllBytes(Path.Combine(stage, "update.json"), signed.List);
+                File.WriteAllBytes(Path.Combine(stage, "update.json.sig"), signed.Signature);
+            }
             stop.ThrowIfCancellationRequested();
             return stage;
         }
         catch { Drop(stage); throw; }
     }
 
-    void Drop(string stage) { hold?.Dispose(); Delete(stage); }
+    /// <summary>What is left on the drive, or null where Windows doesn't say, as for a folder in a network.</summary>
+    protected virtual long? Free()
+    {
+        try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(root))!).AvailableFreeSpace; }
+        catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>Throws away what was downloaded.</summary>
+    public void Drop(string stage) { hold?.Dispose(); hold = null; Delete(stage); }
+
+    /// <summary>Downloads a version and tries it out. From then on it is ready, also for a studio that opens later.</summary>
+    public async Task<string> Prepare(Release release, IProgress<double> progress, CancellationToken stop)
+    {
+        string stage = await Download(release, progress, stop);
+        try
+        {
+            await TryOut(stage);
+            stop.ThrowIfCancellationRequested();
+            Keep(stage, release.Version);
+            return stage;
+        }
+        catch { Drop(stage); throw; }
+    }
+
+    public static void Keep(string stage, string version) => File.WriteAllText(Path.Combine(stage, "ready"), version);
+
+    /// <summary>
+    /// What an earlier session made ready and nobody put in place. Everything is checked again: since then a virus scanner may have taken a file.
+    /// </summary>
+    public (string Stage, Release Release)? Kept()
+    {
+        (string Stage, Release Release)? best = null;
+        foreach (string stage in Directory.GetDirectories(root, ".update-*").Where(s => File.Exists(Path.Combine(s, "ready"))))
+            try
+            {
+                var release = Read(File.ReadAllBytes(Path.Combine(stage, "update.json")), File.ReadAllBytes(Path.Combine(stage, "update.json.sig")));
+                var version = Short(new(release.Version));
+                if (version <= Current && Missing(release) == 0 || best != null && version <= Short(new(best.Value.Release.Version))) continue;
+                if (Whole(stage, release)) best = (stage, release);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException) { }
+        if (best is { } found && hold == null)
+            try { hold = new(Path.Combine(found.Stage, "in-use"), FileMode.Create, FileAccess.Write, FileShare.Delete); }
+            catch (IOException) { return null; }
+        return best;
+    }
+
+    /// <summary>Whether each file of a version is in this folder, or in place already.</summary>
+    bool Whole(string stage, Release release) => release.Packages.All(p => p.Files.All(f =>
+        Hash(Path.Combine(stage, "new", f.Path)) == f.Sha256 || f.Path != Program && Hash(Path.Combine(root, f.Path)) == f.Sha256));
+
+    /// <summary>The same for one that has been ready for a while, before it takes the place of this version.</summary>
+    public string Checked(string stage, Release release)
+    {
+        if (Whole(stage, release)) return stage;
+        Drop(stage);
+        throw new UpdateStopped("The new version isn't complete any more", "One of its files is gone or changed since the download. A virus scanner may have taken it. Look at what it has blocked, then try again.");
+    }
 
     static InvalidDataException Damaged(string what) => new($"{what} didn't arrive as it was released. Try again in a few minutes.");
 
@@ -136,7 +292,7 @@ public sealed partial class Updates(string root, string address, string key, Ver
     /// Runs the new version once before it replaces anything, to see that it can start on this PC. If it refuses, what it says goes to the user.
     /// Later versions must keep answering "pictures --version" within a minute, with exit code 0 and without a window.
     /// </summary>
-    async Task TryOut(string stage)
+    protected virtual async Task TryOut(string stage)
     {
         var how = new ProcessStartInfo(Path.Combine(stage, "new", Program), ["pictures", "--version"]) { WorkingDirectory = root, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 };
         how.Environment["DOTNET_DISABLE_GUI_ERRORS"] = "1";     // .NET's own message would wait for a click
@@ -149,22 +305,29 @@ public sealed partial class Updates(string root, string address, string key, Ver
             if (next.ExitCode == 0) return;
         }
         catch (TimeoutException) { next.Kill(); await next.WaitForExitAsync(); }
-        throw new IOException(next.ExitCode == unchecked((int)0x80008096)
-            ? "The new version needs a newer .NET Desktop Runtime for Windows x64. Install it from https://dotnet.microsoft.com/download/dotnet, then update again."
-            : said.Trim() is { Length: > 0 } reason ? reason : "The new version doesn't start on this PC. A virus scanner may be holding it back.");
+        throw next.ExitCode == unchecked((int)0x80008096) ? NeedsRuntime() : new UpdateStopped("The new version doesn't start here", said.Trim() is { Length: > 0 } reason ? reason : Blocked);
     }
+
+    protected static UpdateStopped NeedsRuntime()
+    {
+        const string page = "https://dotnet.microsoft.com/download/dotnet";
+        return new("Windows needs something first", $"The new version needs a newer .NET Desktop Runtime for Windows x64. It is free and comes from Microsoft: {page}. Install it, then try again.", page);
+    }
+
+    internal const string Blocked = "A virus scanner may be holding it back. Look at what it has blocked, then try again.";
 
     static string Ready(int studio) => $"AetherFrameUpdate{studio}";
 
     /// <summary>
-    /// Starts the new version from its folder. Returns once it runs and waits for this studio to close.
+    /// Starts the new version from its folder. Returns once it runs and waits for this studio to close. It isn't ready for another studio from
+    /// then on: one that fails would otherwise be tried again at every opening.
     /// Later versions must keep understanding "update" and the number of the studio's process, and the name of the event.
     /// </summary>
-    public async Task HandOver(string stage)
+    public virtual async Task HandOver(string stage)
     {
         try
         {
-            await TryOut(stage);
+            File.Delete(Path.Combine(stage, "ready"));
             using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, Ready(Environment.ProcessId));
             using var next = Process.Start(new ProcessStartInfo(Path.Combine(stage, "new", Program), ["update", Environment.ProcessId.ToString()]) { WorkingDirectory = root })!;
             await Task.Run(() =>
@@ -173,9 +336,32 @@ public sealed partial class Updates(string root, string address, string key, Ver
                 {
                     if (!next.HasExited && clock.Elapsed < 2 * Patience) continue;
                     if (!next.HasExited) next.Kill();
-                    throw new IOException("The new version didn't open. A virus scanner may be holding it back.");
+                    throw new UpdateStopped("The new version doesn't start here", Blocked);
                 }
             });
+        }
+        catch { Drop(stage); throw; }
+    }
+
+    /// <summary>The version that the last update replaced, for as long as its files are kept.</summary>
+    public (string Folder, Version Version)? Earlier() => Directory.GetDirectories(root, ".update-*")
+        .Where(s => File.Exists(Path.Combine(s, "old", "runtime", "dinput8.dll")) || !File.Exists(Path.Combine(s, "new", "runtime", "dinput8.dll")))       // whole, with its engine
+        .Select(s => Path.Combine(s, "old")).Where(f => File.Exists(Path.Combine(f, Program)))
+        .Select(f => (f, VersionIn(f)))
+        .Where(o => o.Item2 > new Version() && o.Item2 < Current).OrderByDescending(o => o.Item2).Cast<(string, Version)?>().FirstOrDefault();
+
+    /// <summary>Makes the version before this one ready to take its place again, for HandOver. This one is left out from then on.</summary>
+    public string Return()
+    {
+        string old = Earlier()?.Folder ?? throw new FileNotFoundException("The earlier version isn't there any more.");
+        string stage = Path.Combine(root, $".update-{Guid.NewGuid().ToString("N")[..8]}");
+        try
+        {
+            Directory.CreateDirectory(stage);
+            hold = new(Path.Combine(stage, "in-use"), FileMode.Create, FileAccess.Write, FileShare.Delete);
+            foreach (string file in Directory.GetFiles(old, "*", SearchOption.AllDirectories)) Copy(file, Path.Combine(stage, "new", Path.GetRelativePath(old, file)));
+            File.WriteAllText(Skipped, Current.ToString());
+            return stage;
         }
         catch { Drop(stage); throw; }
     }
@@ -189,7 +375,7 @@ public sealed partial class Updates(string root, string address, string key, Ver
         try
         {
             if (await Check() is not { } release) return asked ? "This is the newest version." : null;
-            if (!asked && File.Exists(Skipped) && File.ReadAllText(Skipped).Trim() == release.Version) return null;
+            if (!asked && LeftOut(release)) return null;
             return Repairs(release) ? $"""
 
                 Files of AetherFrame {Current} are missing. A virus scanner may have removed them.
@@ -197,7 +383,7 @@ public sealed partial class Updates(string root, string address, string key, Ver
                   To bring them back: pictures.cmd --update
                 """ : $"""
 
-                AetherFrame {release.Version} is available. This is version {Current}.{(release.Notes == "" ? "" : $" What's new: {release.Notes}")}
+                AetherFrame {release.Version} is available. This is version {Current}.{(string.Join(" ", release.Since(Current)) is { Length: > 0 } fresh ? $" What's new: {fresh}" : "")}
                 Updating is the user's choice, so ask them first. It downloads {Size(release)}.
                   To update:                                   pictures.cmd --update
                   To hear nothing more until the next version: pictures.cmd --update skip
@@ -207,16 +393,26 @@ public sealed partial class Updates(string root, string address, string key, Ver
         catch (Exception e) { return asked ? $"Couldn't find out whether there is a newer version. {e.Message}" : null; }
     }
 
-    public void Skip(Release release) => File.WriteAllText(Skipped, release.Version);
+    /// <summary>No more word of this version. If it was downloaded already, it isn't put in place either.</summary>
+    public void Skip(Release release)
+    {
+        File.WriteAllText(Skipped, release.Version);
+        foreach (string mark in Directory.GetDirectories(root, ".update-*").Select(s => Path.Combine(s, "ready")).Where(File.Exists))
+            if (File.ReadAllText(mark) == release.Version) File.Delete(mark);
+    }
+
+    /// <summary>Whether the user wants to hear nothing more of this version. Lost files are another matter.</summary>
+    public bool LeftOut(Release release) => !Repairs(release) && File.Exists(Skipped) && File.ReadAllText(Skipped).Trim() == release.Version;
 
     /// <summary>Updates without the studio. Only when nothing else uses this copy.</summary>
     public async Task InstallHere(Release release, IProgress<double>? progress = null)
     {
         CheckAlone();
-        string stage = await Download(release, progress ?? new Progress<double>(), default);
+        string stage = Kept() is { } kept && kept.Release.Version == release.Version ? kept.Stage : await Download(release, progress ?? new Progress<double>(), default);
         try
         {
             await TryOut(stage);
+            File.Delete(Path.Combine(stage, "ready"));      // as in HandOver
             Install(root, stage, last: CheckAlone);
         }
         catch { Drop(stage); throw; }
@@ -224,15 +420,22 @@ public sealed partial class Updates(string root, string address, string key, Ver
 
     void CheckAlone()
     {
+        if (InUse(true)) throw new IOException("AetherFrame is open. Close its window, or wait until its other picture runs have finished, then update again.");
+    }
+
+    /// <summary>Whether another AetherFrame uses this copy: beside the studio, that is a picture run.</summary>
+    /// <param name="unsure">What to say of one that is run by someone else, perhaps from here.</param>
+    public virtual bool InUse(bool unsure = false)
+    {
         foreach (var other in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Program)))
             using (other)
             {
                 if (other.Id == Environment.ProcessId) continue;
-                try { if (!Path.Combine(root, Program).Equals(other.MainModule?.FileName, StringComparison.OrdinalIgnoreCase)) continue; }
-                catch (InvalidOperationException) { continue; }     // closed by now
-                catch (System.ComponentModel.Win32Exception) { }        // run by someone else, perhaps from here
-                throw new IOException("AetherFrame is open. Close its window, or wait until its other picture runs have finished, then update again.");
+                try { if (Path.Combine(root, Program).Equals(other.MainModule?.FileName, StringComparison.OrdinalIgnoreCase)) return true; }
+                catch (InvalidOperationException) { }       // closed by now
+                catch (System.ComponentModel.Win32Exception) { if (unsure) return true; }
             }
+        return false;
     }
 
     // ---- in the new version, started from its folder ----------------------------------
@@ -303,6 +506,13 @@ public sealed partial class Updates(string root, string address, string key, Ver
 
     public static string ProgramIn(string root) => Hash(Path.Combine(root, Program));
 
+    /// <summary>The version of the program in a folder. 0.0 if there is none.</summary>
+    public static Version VersionIn(string folder)
+    {
+        try { return FileVersionInfo.GetVersionInfo(Path.Combine(folder, Program)) is var v ? Short(new(v.FileMajorPart, v.FileMinorPart, v.FileBuildPart)) : new(); }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return new(); }
+    }
+
     /// <summary>One update at a time.</summary>
     static FileStream Alone(string root)
     {
@@ -325,7 +535,7 @@ public sealed partial class Updates(string root, string address, string key, Ver
         string source = Path.Combine(root, "runtime", name), installed = Path.Combine(root, "benchmark", "game", name);
         if (Hash(installed) == hash) return;
         if (Hash(source) != hash)
-            throw new InvalidDataException($"The engine file {name} is missing or isn't the one of this version. A virus scanner may have removed it. The button at the top left or pictures.cmd --update brings it back. Without those, extract the AetherFrame ZIP over this folder again.");
+            throw new InvalidDataException($"The engine file {name} is missing or isn't the one of this version. A virus scanner may have removed it. The line at the bottom left or pictures.cmd --update brings it back. Without those, extract the AetherFrame ZIP over this folder again.");
         try { Replace(source, installed); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -334,10 +544,21 @@ public sealed partial class Updates(string root, string address, string key, Ver
     }
 
     /// <summary>Deletes what updates left behind. The program of the last one may still be closing.</summary>
-    public static void Tidy(string root)
+    /// <param name="worked">This version has shown her for a while. Until then the files of the earlier one stay, for going back to it.</param>
+    /// <param name="current">Another version than this one, for tests.</param>
+    public static void Tidy(string root, bool worked = true, Version? current = null)
     {
-        foreach (string folder in Directory.GetDirectories(root, ".update-*"))
+        string[] folders = Directory.GetDirectories(root, ".update-*");
+        string? back = worked ? null : folders.Where(f => VersionIn(Path.Combine(f, "old")) is var v && v > new Version() && v < (current ?? This)).MaxBy(f => VersionIn(Path.Combine(f, "old")));
+        foreach (string folder in folders.Where(f => f != back && !Waits(f)))
             for (int tries = 20; tries > 0 && !Delete(folder); tries--) Thread.Sleep(500);
+    }
+
+    /// <summary>Whether a newer version is ready in this folder and only waits for the studio to open.</summary>
+    static bool Waits(string folder)
+    {
+        try { return Version.TryParse(File.ReadAllText(Path.Combine(folder, "ready")), out var version) && Short(version) > This; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
     /// <summary>All or nothing: a folder can't be renamed while a program in it runs, such as an update that waits for a picture run.</summary>

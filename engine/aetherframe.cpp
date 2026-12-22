@@ -324,11 +324,12 @@ static std::string g_dropped;      // files dropped on the view, separated by |
 static WNDPROC g_windowProc;
 static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
     static POINT last; static int button;
+    auto used = [&] { PostMessageW(GetParent(window), WM_APP + 1, 0, 0); };       // for the app: someone is at work in the picture
     if (g_ready) switch (message) {
     case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN:
         button = message == WM_LBUTTONDOWN ? 1 : 2;
         last = {static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l))};
-        SetFocus(window); SetCapture(window);
+        SetFocus(window); SetCapture(window); used();
         return 0;
     case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP:
         button = 0; ReleaseCapture();
@@ -351,7 +352,7 @@ static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM w, LPARAM l
         POINT p{static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l))}; ScreenToClient(window, &p);
         RECT r; GetClientRect(window, &r);
         float width = static_cast<float>(std::max(1L, r.right)), height = static_cast<float>(std::max(1L, r.bottom));
-        zoom(static_cast<short>(HIWORD(w)) / 120.f, 2 * p.x / width - 1, 1 - 2 * p.y / height, width / height);
+        zoom(static_cast<short>(HIWORD(w)) / 120.f, 2 * p.x / width - 1, 1 - 2 * p.y / height, width / height); used();
         return 0;
     }
     case WM_DROPFILES: {
@@ -369,6 +370,7 @@ static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM w, LPARAM l
         if (w == VK_SPACE) g_jump = true;
         if (w == VK_DIVIDE) g_walks = !g_walks;
         if (w == 'L' || w == VK_ESCAPE) PostMessageW(GetParent(window), message, w, l);       // the app's own keys
+        else used();
         return 0;
     case WM_KEYUP: case WM_CHAR: case WM_LBUTTONDBLCLK: case WM_RBUTTONDBLCLK: case WM_CONTEXTMENU: return 0;
     }

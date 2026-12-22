@@ -26,11 +26,16 @@ https://www.xivmodarchive.com/modid/29029
 3. Drop your clothing .pmp onto the window. Drag to turn, right-drag to
    move and scroll to zoom. Save a Design to keep a look for next time.
 
-When there is a newer version, an Update button appears at the top left of the
-studio. Click it: AetherFrame downloads the new version, closes and opens again.
+The line at the bottom left of the studio says which version you have, and when
+there is a newer one. Click it to see what is new. If you then click Update now,
+AetherFrame downloads the new version, closes and opens again, and she comes back
+as you left her.
 Your outfits, designs and settings stay. Most updates are small, but one with a
 new Lake is about 120 MB. Looking for a newer version sends nothing about you or
 your outfits.
+
+If the game engine doesn't start after an update, the studio offers to go back to
+the version before.
 
 To update by hand, close AetherFrame, extract the new ZIP over the same folder
 and run Setup.cmd again.

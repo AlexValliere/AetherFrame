@@ -112,16 +112,10 @@
     </Grid.RowDefinitions>
 
     <DockPanel x:Name="Side" Grid.RowSpan="2" Width="282" Margin="14">
-      <Border x:Name="UpdateCard" DockPanel.Dock="Top" Style="{StaticResource Card}" Margin="0,0,0,16" Visibility="Collapsed">
-        <StackPanel>
-          <DockPanel>
-            <Button x:Name="UpdateButton" DockPanel.Dock="Right" Content="Update" Margin="8,0,0,0" Click="OnUpdate"
-                    ToolTip="Downloads the new version, closes the studio and opens it again. Your outfits, designs and settings stay" />
-            <TextBlock x:Name="UpdateText" TextWrapping="Wrap" VerticalAlignment="Center" />
-          </DockPanel>
-          <ProgressBar x:Name="UpdateProgress" Maximum="1" Margin="0,8,0,2" Visibility="Collapsed" />
-        </StackPanel>
-      </Border>
+      <af:UpdateLine x:Name="Line" DockPanel.Dock="Bottom" Margin="0,12,0,0" Visibility="Collapsed" />
+      <!-- in a low window all of this scrolls, so that the list of outfits always has room -->
+      <ScrollViewer x:Name="Above" VerticalScrollBarVisibility="Auto" Focusable="False" Margin="0,0,-14,0">
+      <DockPanel Height="{Binding ActualHeight, ElementName=Above}" MinHeight="660" Margin="0,0,14,0">
       <TextBlock DockPanel.Dock="Top" Text="Design" Style="{StaticResource Label}" />
       <DockPanel DockPanel.Dock="Top" Margin="0,0,0,16">
         <DockPanel.Resources>
@@ -174,7 +168,7 @@
       <CheckBox x:Name="GroundShadows" DockPanel.Dock="Top" Content="On the ground too" Margin="36,0,0,0" Click="OnExtras"
                 ToolTip="The place casts real shadows on the ground and on itself too, as fine as the sun makes them. Under trees, the game's bright spots become softer light. Off: the game's own soft shadows there">
         <CheckBox.Style>
-          <Style TargetType="CheckBox">
+          <Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
             <Setter Property="IsEnabled" Value="False" />
             <Style.Triggers>
               <MultiDataTrigger>
@@ -220,6 +214,8 @@
           <ItemsControl x:Name="Outfits" ItemTemplate="{StaticResource OutfitCard}" />
         </StackPanel>
       </ScrollViewer>
+      </DockPanel>
+      </ScrollViewer>
     </DockPanel>
 
     <Popup x:Name="Chooser" Placement="Right" HorizontalOffset="12" StaysOpen="False">
@@ -235,9 +231,13 @@
     <Border Grid.Column="1" Background="Black">
       <Grid>
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+          <StackPanel x:Name="Arrival" Width="460" Margin="0,0,0,32" Visibility="Collapsed" />
           <TextBlock x:Name="Message" Text="Starting the game engine…" FontSize="16" HorizontalAlignment="Center" Foreground="#C0FFFFFF" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="560" />
           <ProgressBar x:Name="Busy" IsIndeterminate="True" Width="220" Margin="0,14" />
-          <Button x:Name="Restart" Content="Start again" HorizontalAlignment="Center" Margin="0,14" Visibility="Collapsed" Click="OnRestart" />
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14">
+            <Button x:Name="GoBack" Margin="0,0,8,0" Visibility="Collapsed" Click="OnGoBack" />
+            <Button x:Name="Restart" Content="Start again" Visibility="Collapsed" Click="OnRestart" />
+          </StackPanel>
         </StackPanel>
         <af:ViewHost x:Name="View" Width="1" Height="1" />
       </Grid>

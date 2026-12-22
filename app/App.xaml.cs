@@ -24,6 +24,8 @@ public partial class App : Application
             return;
         }
         if (!Single.WaitOne(0)) { Shutdown(); return; }
+        var updates = Updates.For(AppContext.BaseDirectory);
+        if (e.Args is not ["over", ..] && PutInPlace(updates)) { Shutdown(); return; }
         DispatcherUnhandledException += (_, x) =>
         {
             MessageBox.Show(x.Exception.Message, "AetherFrame");
@@ -45,7 +47,24 @@ public partial class App : Application
             }
         }
         saved.Game = GameFiles.Folder;
-        new MainWindow(saved).Show();
+        var window = new MainWindow(saved, updates);
+        if (e.Args is ["over", var installer, ..] && int.TryParse(installer, out int over)) WindowPlace.Of(over)?.Give(window);     // after an update
+        window.Show();
+    }
+
+    /// <summary>
+    /// What was downloaded in an earlier session replaces this version now, before the engine starts. Pictures go first.
+    /// Not in a studio that an installing window opens: that one shows the version its user has just been told.
+    /// </summary>
+    static bool PutInPlace(Updates? updates)
+    {
+        try
+        {
+            if (updates?.Kept() is not { } kept || updates.InUse(true)) return false;
+            Task.Run(() => updates.HandOver(kept.Stage)).GetAwaiter().GetResult();
+            return true;
+        }
+        catch (Exception) { return false; }     // the studio offers it again
     }
 
     /// <summary>Replaces the Windows accent colour with the icon's.</summary>

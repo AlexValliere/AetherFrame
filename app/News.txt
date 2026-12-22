@@ -1,0 +1,8 @@
+1.1
+Updates have a place of their own at the bottom left. It shows what is new, and nothing restarts while you are working.
+From now on she comes back after an update as you left her, with her pose, light and view.
+If a new version doesn't start on your PC, one click brings the earlier one back.
+Fixed: "On the ground too", under Ray-traced light, was almost invisible.
+
+1.0
+The first version for everybody.

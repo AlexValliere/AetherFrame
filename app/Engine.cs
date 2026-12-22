@@ -53,13 +53,29 @@ sealed class Engine(string root)
         process = Process.GetProcessById(started.Id);
         process.EnableRaisingEvents = true;
         var current = process;
-        process.Exited += (_, _) => Stopped?.Invoke();
+        process.Exited += (_, _) => { if (process == current) Stopped?.Invoke(); };
         new Thread(() => Run(current)) { IsBackground = true }.Start();
     }
 
-    public void Close() { try { process?.Kill(); process?.WaitForExit(); } catch (InvalidOperationException) { } }
+    public void Close()
+    {
+        var old = process;
+        process = null;         // nobody needs to hear that this one stopped
+        try { old?.Kill(); old?.WaitForExit(); } catch (InvalidOperationException) { }
+    }
 
-    public IntPtr Window { get { process!.Refresh(); return process.HasExited ? 0 : process.MainWindowHandle; } }
+    public IntPtr Window { get { process?.Refresh(); return process is { HasExited: false } running ? running.MainWindowHandle : 0; } }
+
+    /// <summary>Whether the studio or its engine is in front. The engine comes there by itself when it starts.</summary>
+    public bool InFront
+    {
+        get
+        {
+            IntPtr front = GetForegroundWindow();
+            GetWindowThreadProcessId(front, out int owner);
+            return front == 0 || owner == Environment.ProcessId || owner == process?.Id;
+        }
+    }
 
     public Task<string> Ask(string line)
     {
@@ -96,6 +112,8 @@ sealed class Engine(string root)
     struct StartupInfo { [FieldOffset(0)] public int Size; [FieldOffset(16)] public IntPtr Desktop; }
     [StructLayout(LayoutKind.Explicit, Size = 24)]
     struct Started { [FieldOffset(16)] public int Id; }
+    [DllImport("user32")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
     [DllImport("user32", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateDesktopW(string name, IntPtr device, IntPtr mode, int flags, uint access, IntPtr security);
     [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CreateProcessW(string? exe, StringBuilder command, IntPtr process, IntPtr thread, bool inherit, int flags, IntPtr environment, string folder, in StartupInfo how, out Started started);
 }
@@ -116,6 +134,9 @@ sealed class ViewHost : HwndHost
         size = default;
         Fit();
     }
+
+    /// <summary>What the engine posts here when someone clicks, zooms or presses a key in the picture. Only the game gets those, and WPF never hears of them.</summary>
+    public const int Used = 0x8001;
 
     public void Press(int key) { if (view != 0) PostMessageW(view, 0x100, key, 0); }
 

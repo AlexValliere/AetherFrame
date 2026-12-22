@@ -121,7 +121,7 @@ static class Pictures
             {
                 engine.Start(hidden: true, start.Width, start.Height);
                 while (!Ask("status").Contains("ready=1")) Thread.Sleep(300);
-                if (Updates.For(root) != null) _ = Task.Run(() => Updates.Tidy(root));      // the last update works
+                if (Updates.For(root) != null) _ = Task.Run(() => Updates.Tidy(root, false));
             }
             catch { Close(); throw; }
         }
@@ -167,7 +167,7 @@ static class Pictures
         {
             if (how is not ([] or ["skip"])) throw new ArgumentException("Give --update alone, or with skip.");
             var updates = Updates.For(root) ?? throw new InvalidOperationException("This copy gets no updates. Only a released version does, once Setup.cmd has run.");
-            var release = Task.Run(updates.Check).GetAwaiter().GetResult();
+            var release = Task.Run(() => updates.Check()).GetAwaiter().GetResult();
             if (release == null) Console.WriteLine($"AetherFrame {updates.Current} is the newest version.");
             else if (how.Length > 0)
             {
@@ -179,7 +179,7 @@ static class Pictures
                 Console.WriteLine($"Downloading AetherFrame {release.Version} ({updates.Size(release)})…");
                 Task.Run(() => updates.InstallHere(release, new Quarters())).GetAwaiter().GetResult();
                 if (updates.Repairs(release)) Console.WriteLine("The missing files are back.");
-                else Console.WriteLine($"Updated from {updates.Current} to {release.Version}. Outfits, designs and settings stayed as they were.{(release.Notes == "" ? "" : $" What's new: {release.Notes}")}");
+                else Console.WriteLine($"Updated from {updates.Current} to {release.Version}. Outfits, designs and settings stayed as they were.{(string.Join(" ", release.Since(updates.Current)) is { Length: > 0 } fresh ? $" What's new: {fresh}" : "")}");
             }
             return 0;
         }

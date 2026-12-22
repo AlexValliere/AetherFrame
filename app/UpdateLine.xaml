@@ -1,0 +1,27 @@
+<UserControl x:Class="AetherFrame.UpdateLine"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Grid>
+    <!-- always as high, so that nothing above it ever moves -->
+    <Border x:Name="Line" Height="56" CornerRadius="8" Background="#0FFFFFFF">
+      <Grid>
+        <DockPanel Margin="12,0,10,0">
+          <Button x:Name="Act" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="8,0,0,0" Click="OnAct" />
+          <TextBlock x:Name="Mark" DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,10,0" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" />
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock x:Name="Main" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
+            <TextBlock x:Name="Sub" FontSize="12" Opacity="0.65" Margin="0,1,0,0" TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+        </DockPanel>
+        <Border x:Name="Track" VerticalAlignment="Bottom" Height="3" Margin="8,0" CornerRadius="1.5" Background="#30FFFFFF">
+          <Border x:Name="Bar" HorizontalAlignment="Left" CornerRadius="1.5" Width="0" />
+        </Border>
+      </Grid>
+    </Border>
+    <Popup x:Name="Panel" AllowsTransparency="True" StaysOpen="True" PopupAnimation="Fade">
+      <Border Width="400" CornerRadius="8" Padding="20" Background="#FF2C2C2C" BorderBrush="#30FFFFFF" BorderThickness="1" KeyboardNavigation.TabNavigation="Cycle">
+        <StackPanel x:Name="Inside" />
+      </Border>
+    </Popup>
+  </Grid>
+</UserControl>
