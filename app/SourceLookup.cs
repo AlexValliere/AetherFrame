@@ -1,0 +1,58 @@
+using System.Numerics;
+
+namespace AetherFrame;
+
+/// <summary>Exact bind-space correspondence between submitted triangles and equipment MDLs.
+/// Coordinates stay in metres. Only the three positions identify a triangle across reordered
+/// draws, so coincident candidates must remain ambiguous, even on the same material.</summary>
+internal sealed class SourceLookup
+{
+    public readonly record struct Weight(string Bone, int Packed);
+    public sealed record Corner(int Vertex, Weight[] Weights);
+    public sealed record Face(string Slot, string PartId, string Material, string Region,
+        int Lod, int Mesh, int Triangle, Corner[] Corners);
+
+    internal sealed record Source(string Slot, int Lod, int Mesh, MeshParts.Part Part);
+    readonly record struct Entry(Source? Source, int Triangle, Corner A, Corner B, Corner C);
+    readonly record struct Key(Vector3 A, Vector3 B, Vector3 C);
+    readonly Dictionary<Key, Entry> faces = [];
+    public string[] MissingSlots { get; private set; } = [];
+    internal void Missing(string slot) => MissingSlots = [.. MissingSlots, slot];
+
+    static Key Ordered(Vector3 a, Vector3 b, Vector3 c)
+    {
+        static bool After(Vector3 p, Vector3 q) =>
+            p.X > q.X || p.X == q.X && (p.Y > q.Y || p.Y == q.Y && p.Z > q.Z);
+        if (After(a, b)) (a, b) = (b, a);
+        if (After(b, c)) (b, c) = (c, b);
+        if (After(a, b)) (a, b) = (b, a);
+        return new(a, b, c);
+    }
+
+    internal void Add(Source source, int triangle, Vector3 a, Vector3 b, Vector3 c,
+        Corner first, Corner second, Corner third)
+    {
+        var key = Ordered(a, b, c);
+        Corner At(Vector3 p) => p == a ? first : p == b ? second : third;
+        if (a == b || b == c || c == a ||
+            !faces.TryAdd(key, new(source, triangle, At(key.A), At(key.B), At(key.C))))
+            faces[key] = default;
+    }
+
+    public bool IsAmbiguous(Vector3 a, Vector3 b, Vector3 c) =>
+        faces.TryGetValue(Ordered(a, b, c), out var entry) && entry.Source == null;
+
+    // Per-triangle scans need only the stable island ID. No per-query allocations.
+    public string? PartId(Vector3 a, Vector3 b, Vector3 c) =>
+        faces.GetValueOrDefault(Ordered(a, b, c)).Source?.Part.Id;
+
+    public Face? Lookup(Vector3 a, Vector3 b, Vector3 c)
+    {
+        var key = Ordered(a, b, c);
+        if (!faces.TryGetValue(key, out var entry) || entry.Source is not { } s) return null;
+        // Barycentric coefficients refer to the submitted order, not MDL index order.
+        Corner At(Vector3 p) => p == key.A ? entry.A : p == key.B ? entry.B : entry.C;
+        return new(s.Slot, s.Part.Id, s.Part.Material, s.Part.Region, s.Lod, s.Mesh,
+            entry.Triangle, [At(a), At(b), At(c)]);
+    }
+}

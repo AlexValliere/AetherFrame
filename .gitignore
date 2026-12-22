@@ -1,0 +1,7 @@
+/benchmark/
+/build/
+/library/
+/app/bin/
+/app/obj/
+/AetherFrame.exe
+__pycache__/

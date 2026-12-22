@@ -1,0 +1,107 @@
+<Window x:ClassModifier="internal" x:Class="AetherFrame.RegressionDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Motion comparison" Icon="icon.ico" Width="870" Height="750" MinWidth="660" MinHeight="460"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner" Background="#11161C">
+  <Window.Resources>
+    <Style x:Key="Hint" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="#C0CFDC"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="FontSize" Value="13"/>
+    </Style>
+  </Window.Resources>
+  <DockPanel>
+    <Border DockPanel.Dock="Top" Background="#20262F" Padding="18,12">
+      <StackPanel>
+        <TextBlock Text="Compare outfit revisions" FontSize="18" FontWeight="SemiBold" Foreground="White"/>
+        <TextBlock Style="{StaticResource Hint}" Margin="0,3,0,0"
+                   Text="Check the same frames and camera angles on two packages. The report ranks new and worsening skin overlaps first."/>
+      </StackPanel>
+    </Border>
+    <Border DockPanel.Dock="Bottom" Background="#20262F" Padding="18,12">
+      <StackPanel>
+        <ProgressBar x:Name="Progress" Height="3" Visibility="Collapsed" Margin="0,0,0,10"
+                     AutomationProperties.Name="Comparison in progress"/>
+        <DockPanel x:Name="Result" Visibility="Collapsed" Margin="0,0,0,10">
+          <Button DockPanel.Dock="Right" Content="_Open report" Click="OnOpen" Margin="10,0,0,0"/>
+          <TextBox x:Name="ReportPath" IsReadOnly="True" VerticalContentAlignment="Center"
+                   AutomationProperties.Name="Completed report path" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+        </DockPanel>
+        <DockPanel>
+          <Button x:Name="Start" DockPanel.Dock="Right" Content="_Run comparison" MinWidth="140" Click="OnStart"/>
+          <Button x:Name="Stop" DockPanel.Dock="Right" Content="Close" MinWidth="96" Click="OnStop" Margin="8,0"/>
+          <ScrollViewer MaxHeight="76" VerticalAlignment="Center" VerticalScrollBarVisibility="Auto">
+            <TextBlock x:Name="Status" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"
+                       Text="Choose two PMP files and a folder for the report."/>
+          </ScrollViewer>
+        </DockPanel>
+      </StackPanel>
+    </Border>
+    <ScrollViewer x:Name="Form" VerticalScrollBarVisibility="Auto">
+      <Grid Height="{Binding ViewportHeight, ElementName=Form}" MinHeight="495">
+        <Grid Margin="18,12">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+          <StackPanel>
+            <UniformGrid Columns="2" Margin="-7,0">
+              <StackPanel Margin="7,0">
+                <Label Target="{Binding ElementName=Baseline}" Content="_Baseline package" FontWeight="SemiBold" Padding="0,0,0,6"/>
+                <DockPanel>
+                  <Button DockPanel.Dock="Right" Content="Browse…" Click="OnBrowse" Tag="Before"
+                          AutomationProperties.Name="Browse for baseline package" Margin="8,0,0,0"/>
+                  <TextBox x:Name="Baseline" VerticalContentAlignment="Center" AutomationProperties.Name="Baseline package"/>
+                </DockPanel>
+                <TextBox x:Name="BeforeOptions" Margin="0,8,0,0" Height="60" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
+                         AutomationProperties.Name="Baseline options" ToolTip="Baseline options, one Group=Choice per line"/>
+              </StackPanel>
+              <StackPanel Margin="7,0">
+                <Label Target="{Binding ElementName=Candidate}" Content="_Candidate package" FontWeight="SemiBold" Padding="0,0,0,6"/>
+                <DockPanel>
+                  <Button DockPanel.Dock="Right" Content="Browse…" Click="OnBrowse" Tag="After"
+                          AutomationProperties.Name="Browse for candidate package" Margin="8,0,0,0"/>
+                  <TextBox x:Name="Candidate" VerticalContentAlignment="Center" AutomationProperties.Name="Candidate package"/>
+                </DockPanel>
+                <TextBox x:Name="AfterOptions" Margin="0,8,0,0" Height="60" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
+                         AutomationProperties.Name="Candidate options" ToolTip="Candidate options, one Group=Choice per line"/>
+              </StackPanel>
+            </UniformGrid>
+            <DockPanel Margin="0,6,0,0">
+              <Button DockPanel.Dock="Right" Content="Copy baseline options →" Click="OnCopy" Margin="10,0,0,0"
+                      ToolTip="Replace the candidate options with the baseline options"/>
+              <TextBlock Style="{StaticResource Hint}" VerticalAlignment="Center">
+                Enter one <Run FontFamily="Consolas" Foreground="#A5DFDE">Group=Choice</Run> per line below each path.
+                Leave blank for package defaults.
+              </TextBlock>
+            </DockPanel>
+          </StackPanel>
+          <DockPanel Grid.Row="1" Margin="0,14,0,6">
+            <Button DockPanel.Dock="Right" Content="_Save suite…" Click="OnSave" Margin="8,0,0,0"/>
+            <Button DockPanel.Dock="Right" Content="_Load suite…" Click="OnLoad"/>
+            <Label Content="Test suite (JSON)" Target="{Binding ElementName=Plan}" FontWeight="SemiBold"
+                   VerticalAlignment="Center" Padding="0"/>
+          </DockPanel>
+          <TextBox Grid.Row="2" x:Name="Plan" FontFamily="Consolas" FontSize="14" Padding="10,8"
+                   HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                   AcceptsReturn="True" SpellCheck.IsEnabled="False" AutomationProperties.Name="Test suite JSON"/>
+          <StackPanel Grid.Row="3" Margin="0,14,0,0">
+            <DockPanel>
+              <Label Target="{Binding ElementName=Folder}" Content="Output _folder" FontWeight="SemiBold"
+                     VerticalAlignment="Center" Padding="0,0,10,0"/>
+              <ComboBox x:Name="Repeat" DockPanel.Dock="Right" Width="77" AutomationProperties.Name="Repeats per package"/>
+              <Label Target="{Binding ElementName=Repeat}" DockPanel.Dock="Right" Content="Repeats" VerticalAlignment="Center" Margin="14,0,4,0"/>
+              <Button DockPanel.Dock="Right" Content="Browse…" Click="OnFolder" Margin="8,0,0,0"
+                      AutomationProperties.Name="Browse for output folder"/>
+              <TextBox x:Name="Folder" VerticalContentAlignment="Center" AutomationProperties.Name="Output folder"/>
+            </DockPanel>
+            <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0"
+                       Text="Run each package twice or more to check variation between captures. A nonempty folder gets a new subfolder."/>
+          </StackPanel>
+        </Grid>
+      </Grid>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

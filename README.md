@@ -1,0 +1,62 @@
+# AetherFrame
+
+A studio for checking Final Fantasy XIV outfits in the real game engine, without logging in. Drop a Penumbra package (`.pmp`) on the window to see it worn, in motion, in any light, and measure where it doesn't fit.
+
+It runs a copy of the Dawntrail benchmark in its own window. It only reads from your installed game and never changes it. The character editor can save a character, on your click, where the game's character creator finds it: in the game's folder under Documents. If you replace one there, the old file stays beside it as `.old`.
+
+## Install
+
+You need Windows x64, about 7 GB of free space and:
+
+- your installed copy of Final Fantasy XIV,
+- the original Dawntrail benchmark v1.1 as a ZIP (4 GB),
+- the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) for Windows x64.
+
+Then:
+
+1. From [Releases](https://github.com/AlexValliere/AetherFrame/releases/latest), download the ZIP whose name starts with `AetherFrame-Friend`, and extract all of it. The other files there are for the Update button.
+2. Run `Setup.cmd`. It asks for the benchmark ZIP and the game folder, checks every benchmark file, and makes a copy of its own.
+3. Open `AetherFrame.exe` and drop an outfit on it.
+
+[START-HERE.txt](tools/share/START-HERE.txt) comes with the ZIP and says where to find the benchmark.
+
+When there is a newer version, an **Update** button appears. AetherFrame asks GitHub for the newest version when it opens and with every picture run, and sends nothing about you or your outfits. It only installs updates signed by its makers.
+
+## For AI agents
+
+`pictures.cmd` takes pictures of an outfit and measures its fit without opening a window, so an agent that builds outfits can check its own work:
+
+```powershell
+.\pictures.cmd "preview" "my-outfit.pmp" --moments Idle "Sprint 14" --views "front hips" "back hips" --materials Real Clipping
+```
+
+The [guide for AI agents](tools/share/AGENTS.md) says which check answers which question, and how to read it. It comes with every release.
+
+## Build it yourself
+
+You need Visual Studio 2022 or its Build Tools with **Desktop development with C++** and a Windows 11 SDK, and the .NET 10 SDK. Run:
+
+```powershell
+.\build.cmd
+```
+
+This makes `AetherFrame.exe` and `build\engine\dinput8.dll`. To try them, close AetherFrame, copy the program over the one in a folder that `Setup.cmd` prepared, and the DLL over the one in its `benchmark\game` folder. Copy both, because a released program puts its own engine back. A program you built yourself has no Update button.
+
+- `app/` is the window and the pictures, in C# with WPF.
+- `engine/` is the component that the benchmark loads, in C++. Its addresses fit benchmark v1.1 only.
+- `tools/make_skin.py` makes `skin.bin`, the small shapes of the skin, with Python and NumPy. You don't need it, because every release has the file.
+- `tools/share/` has the setup and the guides that come with a release.
+
+This is the source of the program and the engine in each release. The files of AetherFrame's own places, the Studio, Stripes, the Salon and the Lake, come with the releases only.
+
+## Good to know
+
+AetherFrame is made by fans. It isn't affiliated with or endorsed by Square Enix. FINAL FANTASY XIV is a trademark of Square Enix Holdings Co., Ltd. No files of the game or the benchmark are included, here or in the releases. Small parts of the engine component, such as light passing through surfaces and leaves bent by the wind, follow how the game's own shaders work, so that its rays match the game's picture. Walking and jumping use the game's own numbers. Square Enix licenses the benchmark for performance testing only, and other uses require its permission.
+
+Outfits belong to their authors. Follow their terms before you share pictures or changed versions. The pictures also show Square Enix's work, without the benchmark's logo and copyright line, so credit Square Enix when you share them.
+
+## Licence
+
+Copyright 2026 AlexValliere. AetherFrame is under the [Apache License 2.0](LICENSE.txt). You may use it, change it and publish it, also in a changed version. Whoever gets it from you must also get the licence and what [NOTICE.txt](NOTICE.txt) says. Keep the copyright notices, and mark the files that you changed. The licence doesn't include the name AetherFrame, so give a changed version a name of its own.
+
+AetherFrame uses [MinHook](https://github.com/TsudaKageyu/minhook) ([licence](engine/minhook/LICENSE.txt)) and [Lumina](https://github.com/NotAdam/Lumina). The body mod Bibo+ isn't included. Setup can install the [Bibo+ package](https://www.xivmodarchive.com/modid/29029) that you downloaded yourself.

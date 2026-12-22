@@ -1,0 +1,17 @@
+AetherFrame
+Copyright 2026 AlexValliere
+
+AetherFrame is licensed under the Apache License, Version 2.0. LICENSE.txt has
+the terms. The source is at https://github.com/AlexValliere/AetherFrame
+
+The licence covers what the authors of AetherFrame made. Other parts belong to
+others:
+- MinHook has its own licence, in engine/minhook of the source and in the
+  notices folder of a release.
+- Lumina and the .NET libraries that a release contains have their own licences,
+  in its notices folder.
+- Small parts of the engine follow the game's own shaders, such as light passing
+  through surfaces (engine/light.cpp, engine/light.hlsl) and leaves in the wind
+  (engine/scenery.cpp). Walking and jumping use the game's own numbers
+  (engine/aetherframe.cpp). No right is claimed in what is Square Enix's.
+- FINAL FANTASY XIV, the benchmark and the outfits belong to their owners.

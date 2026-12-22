@@ -1,0 +1,63 @@
+AetherFrame for Windows x64
+
+Extract the whole ZIP to a writable folder with at least 7 GB free.
+Install the .NET 10 Desktop Runtime for Windows x64 if it is missing.
+https://dotnet.microsoft.com/en-us/download/dotnet/10.0
+
+You will need your installed Windows version of FINAL FANTASY XIV and the
+original Dawntrail benchmark v1.1 ZIP (4 GB). Square Enix no longer offers it,
+but TechPowerUp keeps a copy. Take v1.1. Setup checks every file it uses.
+https://www.techpowerup.com/download/final-fantasy-xiv-dawn-trail-benchmark/
+Square Enix licenses the benchmark for performance testing only. Outfit
+preview use requires separate permission.
+
+If Setup has a field for Bibo+, choose your own Bibo+ Base Install .pmp for
+the Medium bra and underwear, or leave it empty to use the game body. You can
+run Setup.cmd again later to add it. The authors provide the base package and
+their permissions here.
+https://www.xivmodarchive.com/modid/29029
+
+1. Double-click Setup.cmd. Browse to the benchmark v1.1 ZIP and your
+   installed game folder, or paste their paths. Click Install. The console
+   shows each file as setup checks it and makes a separate benchmark copy.
+2. Open AetherFrame.exe. You start in the Studio with a female Miqo'te
+   and an empty outfit library.
+   The studio and pictures.cmd both start with the Smooth skin setting.
+3. Drop your clothing .pmp onto the window. Drag to turn, right-drag to
+   move and scroll to zoom. Save a Design to keep a look for next time.
+
+When there is a newer version, an Update button appears at the top left of the
+studio. Click it: AetherFrame downloads the new version, closes and opens again.
+Your outfits, designs and settings stay. Most updates are small, but one with a
+new Lake is about 120 MB. Looking for a newer version sends nothing about you or
+your outfits.
+
+To update by hand, close AetherFrame, extract the new ZIP over the same folder
+and run Setup.cmd again.
+
+AI agents can use AetherFrame too: pictures.cmd takes pictures of an outfit and
+measures its fit without opening a window. Tell your agent to read AGENTS.md in
+this folder. It explains everything it can do. Two examples, for a terminal in
+this folder:
+
+  pictures.cmd "preview" "my-outfit.pmp" --moments Idle --views front back
+  pictures.cmd "baseline" --moments Idle --views front
+
+pictures.cmd says at the end of a run when there is a newer version. An AI
+agent should ask you before it updates. These commands are for that.
+
+  pictures.cmd --update         updates AetherFrame. Close the studio first.
+  pictures.cmd --update skip    no more word of that version
+  pictures.cmd --version        this version, and whether there is a newer one
+
+For beautiful pictures, choose the Lake or the Salon under Place. At the Lake,
+Light direction also chooses what is behind her: the sunset, the tree or the
+moon. With pictures.cmd, add --place Lake or --place Salon.
+Try Stripes with the Mirror material to check the surface of an outfit.
+New Gridania and the ten stock benchmark locations are also available.
+Your imports, saved designs and local game path live in this copy's library
+folder. A character that you save in the character editor goes to the game's
+folder in Documents, where the game's character creator finds it.
+If you pass AetherFrame on, share the ZIP, not this folder, which also has the
+benchmark and your outfits. You may also pass on changed versions. The licence
+is in LICENSE.txt. Keep it and NOTICE.txt with every copy.

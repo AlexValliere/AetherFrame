@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <DebugType>none</DebugType>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationIcon>icon.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <NoWarn>WPF0001</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Lumina" Version="5.6.1" />
+    <Resource Include="icon.ico" />
+    <!-- the see-through window backdrop would wash out the game picture -->
+    <RuntimeHostConfigurationOption Include="Switch.System.Windows.Appearance.DisableFluentThemeWindowBackdrop" Value="true" />
+  </ItemGroup>
+  <!-- set by the packager for a released version: the engine it needs, and where its updates are -->
+  <ItemGroup Condition="'$(EngineHash)' != ''">
+    <AssemblyMetadata Include="dinput8.dll" Value="$(EngineHash)" />
+    <AssemblyMetadata Include="skin.bin" Value="$(SkinHash)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UpdateAddress)' != ''">
+    <AssemblyMetadata Include="UpdateAddress" Value="$(UpdateAddress)" />
+    <AssemblyMetadata Include="UpdateKey" Value="$(UpdateKey)" />
+  </ItemGroup>
+</Project>

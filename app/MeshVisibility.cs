@@ -1,0 +1,95 @@
+using System.IO;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Lumina;
+
+namespace AetherFrame;
+
+/// <summary>Session-only edits to the resolved preview. Each model starts from its original bytes.</summary>
+internal sealed class MeshVisibility(params string[] selectors)
+{
+    internal static readonly Lazy<GameData> Benchmark = new(() =>
+        new GameData(Path.Combine(AppContext.BaseDirectory, "benchmark", "game", "sqpack")));
+
+    public SkinSections Sections { get; private set; } = new();
+    public bool TraceSources { get; set; }
+    public SourceLookup? Sources { get; private set; }
+    public List<MeshParts.Part> Parts { get; } = [];
+    public HashSet<string> Hidden { get; set; } = [];
+    readonly Dictionary<string, string> identities = [];
+
+    public void Apply(Dictionary<string, string> files, string[] models, ulong[] gear, bool headOnly)
+    {
+        Parts.Clear();
+        Sections = new();
+        Sources = TraceSources ? new() : null;
+        var current = new Dictionary<string, string>();
+        var loaded = new Dictionary<string, MeshParts>();
+        for (int i = 0; i < models.Length; ++i)
+        {
+            string path = models[i], slot = GearTables.Parts[i];
+            bool bare = (gear[i] & 0xFFFF) == 0;
+            if (bare && (i is < 1 or > 4 || headOnly)) continue;
+            // The base skin can be in the benchmark's archives.
+            // Importing the installed game's stock skin instead would change the fit.
+            var bytes = files.TryGetValue(path, out string? disk) ? File.ReadAllBytes(disk) :
+                Benchmark.Value.GetFile(path)?.Data;
+            bool optional = Sources != null && selectors.Length == 0 && Hidden.Count == 0;
+            if (bytes == null)
+            {
+                Sources?.Missing(slot);
+                if (bare || optional) continue;
+                throw new InvalidDataException($"No preview model for {path}.");
+            }
+            MeshParts mesh;
+            try { mesh = new MeshParts(bytes, slot, Sections); }
+            catch (InvalidDataException) when (optional)
+            {
+                // An unsupported declaration can still render. Preserve the capture and
+                // trace other slots, but never use a partially decoded model as a source.
+                Sources!.Missing(slot);
+                continue;
+            }
+            current[slot] = Convert.ToHexString(SHA256.HashData(bytes));
+            loaded[path] = mesh;
+            Parts.AddRange(mesh.Parts);
+        }
+
+        // A rebuild can reuse the same mesh number for a different part. Keep a studio
+        // selection only while the specific underlying model is byte-for-byte identical.
+        Hidden.RemoveWhere(id =>
+        {
+            var slot = id.Split('.')[0];
+            return !current.TryGetValue(slot, out var hash) || identities.GetValueOrDefault(slot) != hash;
+        });
+        identities.Clear();
+        foreach (var (slot, hash) in current) identities.Add(slot, hash);
+        foreach (string selector in selectors)
+        {
+            var matches = Parts.Where(p => Matches(p, selector)).ToList();
+            if (matches.Count == 0)
+                throw new ArgumentException($"No mesh matches '{selector}'. Use --list-meshes with these options first.");
+            Hidden.UnionWith(matches.Select(p => p.Id));
+        }
+        foreach (var (path, mesh) in loaded)
+        {
+            if (Sources != null) mesh.IndexSources(Sources, Hidden);
+            if (mesh.Parts.Any(p => Hidden.Contains(p.Id)))
+                files[path] = Wardrobe.Keep(mesh.Hide(Hidden), path);
+        }
+    }
+
+    static bool Matches(MeshParts.Part p, string selector)
+    {
+        bool Is(string key) => key.Length > 0 && key.Equals(selector, StringComparison.OrdinalIgnoreCase);
+        return Is(p.Id) || Is(p.Group) || Is(p.Id.Split('.')[0]) || Is(p.Region) ||
+               Is(p.Material.TrimStart('/')) || Is(p.Material);
+    }
+
+    public void Write(string file)
+    {
+        var info = new { Models = identities, Parts, Hidden = Hidden.Order().ToArray() };
+        File.WriteAllText(file, JsonSerializer.Serialize(info, new JsonSerializerOptions { WriteIndented = true }));
+        Console.WriteLine(file);
+    }
+}

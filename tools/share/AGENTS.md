@@ -1,0 +1,323 @@
+# AetherFrame for AI agents
+
+AetherFrame shows Final Fantasy XIV outfits (Penumbra packages, `.pmp`) in the real
+game engine, without logging in to the game. `pictures.cmd` in this folder is made
+for you: it dresses a character in a package, takes pictures, measures the fit and
+prints the files to look at. It opens no window, doesn't take the keyboard, and
+never changes the package, the user's saved outfits or the game.
+
+Updates replace this file. Keep notes of your own in `CLAUDE.md` or another file, which
+updates leave alone.
+
+## Rules
+
+- **Look at the pictures.** Open each sheet that is printed, then the full-size
+  pictures of what matters. A number without its picture is not a result.
+- **Never close the game, the studio or another picture run.** FFXIV allows two open
+  copies on a PC, and the game, the studio and a picture run count as one each. If a
+  run says that two copies are open, tell the user or try again later.
+- **One run at a time.** Runs wait for each other, so starting several gains nothing.
+  Put several checks in one run with `--jobs` instead.
+- **Updating is the user's choice.** When a run says that a newer version is available,
+  tell the user what is new and how much it downloads, and ask. See [Updates](#updates).
+- **Don't open `AetherFrame.exe` for a check.** That is the user's window. Everything
+  below works without it.
+- **The user decides whether an outfit is good.** Say what you checked, in which poses
+  and from which sides, and what you did not check. Pictures here don't replace a look
+  in the game.
+
+## Start
+
+The user must have run `Setup.cmd` once. Then, from any folder, in PowerShell:
+
+```powershell
+$af = "C:\path\to\AetherFrame\pictures.cmd"
+& $af "out\first" "my-outfit.pmp"
+```
+
+The first word is the folder for the pictures, then come the packages to wear, then the
+options. A package can also be the folder of an installed mod. Without a package, the
+pictures show the character alone. Paths start from the folder you are in.
+
+This takes about a minute and saves 24 pictures: standing, sitting on a chair and on the
+ground, running and sprinting, from four sides. It prints one or more `sheet N.png`, each
+with up to twelve small pictures. The full-size pictures are beside them, named after the
+moment and the view, such as `Sprint 14, front hips.png`.
+
+- Give each run a new folder, so that old and new pictures don't mix.
+- The exit code is 0 when everything worked and 1 when something failed. The reason is
+  printed. Allow at least five minutes before you stop a run, because it may be waiting
+  for another one.
+- **A wrong name lists the right ones.** To see all places, dyes, moments, poses or haircuts
+  of this version, ask for one that doesn't exist: `& $af "out\names" --place ?`. Names are
+  checked before the engine starts, so this takes a second or two.
+- `pictures.cmd` alone prints every option.
+
+## Which check answers which question
+
+| Question | Options |
+|---|---|
+| Does it look right? | none, or `--moments` and `--views` |
+| Which piece is this? | `--materials Real Parts` |
+| What did my change do? | `--before old.pmp` |
+| Does skin come through the cloth? | `--materials Real Clipping` |
+| Which triangles meet there? | `--materials Clipping --source peak` |
+| How much room is under the cloth? | `--materials Clearance` |
+| Did my fix break another pose? | `--before old.pmp --regression --repeat 2` |
+| Do two pieces of the garment touch? | `--list-meshes`, then `--layers A B` |
+| Does a pose put a kink in this strap? | `--list-meshes`, then `--bend A` |
+| Is the surface smooth? | `--materials Mirror`, or `--sweep 24` |
+| How do the dyes look? | `--dyes "Jet Black" "Snow White"` |
+| Does it fit other bodies or faces? | `--bodies all`, or `--faces all` for head gear |
+| What does the package contain? | `--list-meshes` |
+
+## Choosing what to see
+
+**Options of the package.** `--options "Fit=Tight" "Sleeves=Long"`, written `Group=Option`.
+Repeat a group to turn on several of its options. What you don't name keeps the package's
+default. A wrong name lists the right ones.
+
+**Dyes.** `--dyes "Wine Red" "Pure White"` sets the first and second dye.
+
+**Moments.** `--moments Idle "On a chair" "On the ground" "Run 5" "Sprint 4" "Sprint 14"`.
+A moment is an animation and a frame, 30 a second, counted from 0. Others include Walk, Jump,
+"In the air", Kneel, Bow, Stretch, "Pose 1" to "Pose 6" and the dances.
+`--moments Sprint --frames 10 15` takes every frame from 10 to 15 and writes their exact
+times in `timeline.json`.
+
+**Views.** `front`, `left`, `back`, `right` or an angle such as `45` or `320`. Add `Face`,
+`Shoulders`, `Chest`, `Hips` or `Feet` to come closer, as in `--views "front hips" "320 hips"`.
+Skirts and trousers need `hips`; the whole figure is too small to judge a hem.
+`--camera <yaw> <pitch> <distance> <x> <y> <z> [follow]`, in degrees and millimetres from the
+feet, points anywhere: `--camera 0 2 230 0 1098 95` is close to the waist, from the front.
+
+**Poses.** `--pose "Left knee up" "Arms up" "Bend forward"`, or turns of single bones in
+degrees: `--pose "j_asi_a_l -70 0 0, j_asi_b_l 20 0 0"`. Bones that the clothes bring work
+too, such as `j_ex_top_a_l` for some sleeves. If she lacks a bone, the run lists hers.
+
+**Character.** Pictures show the character that the studio shows, at first a female Miqo'te.
+`--character` takes a name from the studio's Character list, or a file saved by the game's
+character creator, such as `FFXIV_CHARA_07`. Anyone but a female Miqo'te wears only the head
+gear, unless you add `--full-body`, which works for female Hyur, Elezen, Miqo'te, Au Ra and
+Viera. `--haircut 1` gives short hair that leaves straps and collars free. `--hide-tail` clears the
+view of the back. `--wet Rain`, `Waist-deep` or `Soaked` makes her wet.
+
+**Design.** `--design "Evening"` shows a design that the user saved: its character, gear,
+outfits, options and dyes. It reads each package again from where it was, so name no package if
+you want to see a new build with the user's own choices. A package that you name takes the place
+of the design's outfit of the same name. `--options` and `--dyes` only reach packages that you name,
+never the design's own outfits.
+
+**Place and light.** `--place Studio` is the default, even and quiet, and the right one to
+compare in. Outdoors, `Savanna`, `Meadow`, `Forest` and `"New Gridania"` show an outfit as
+players see it. `Lake` and `Salon` are for beautiful pictures. `Stripes` shows the shape of
+shiny surfaces. `--light 90` turns the light. For pictures to show, `--render-scale 2` or `3`
+takes them larger and `--landscape` takes 16:9.
+
+**Materials.** `Real` is the outfit as it is. `Parts` gives each piece its own colour. `Grey`
+shows the shape alone, `Mirror` shows dents. `Clipping`, `Clearance` and `Sections` measure.
+Several can follow each other: `--materials Real Parts Mirror`. Her skin has the studio's
+Smooth look. `--skin Game` shows it as the game does, to compare with a screenshot or to judge a
+seam between skin and cloth.
+
+**Which pieces.** `--hide top.3.2` hides a piece, `--only-set 6243` wears only one item of a
+package that has several.
+
+## Reading the checks
+
+### Before and after
+
+```powershell
+& $af "out\change" "new.pmp" --before "old.pmp" --moments Idle "Sprint 14" --views "front hips" "back hips"
+```
+
+The new package comes first. The sheets show both versions, cut to what changed. Pictures that
+look the same are left out and counted. Changes close to the head don't count, because hair
+moves, except in the `Shoulders` view or for head gear.
+
+Both sides get the same `--options`. If the old one needs others, give `--before-options`.
+Give the same package twice, with different options on each side, to compare two options.
+
+### Clipping: skin through the cloth
+
+Coloured spots show where skin lies outside the cloth in front of it, from 0.05 to 20 mm
+deep. Always ask for `Real` as well and look at the same spot there: transparent cloth, folds
+and cutouts can fool the measurement.
+
+Under each picture's name the run prints where on the body it happens, how many pixels, how
+deep and through which piece, for example `right hand 82 px 19.93 mm through top.2.1`.
+A hand that rests on a skirt goes through it because of the pose, and no change to the skirt
+can fix that. When a hand is in the list, read the last entry: it says what is left without
+hands, or `nothing but hands`.
+
+The `.json` beside each Clipping picture lists every spot under `Spots`, and the deepest pixel of
+each body part under `Regions`, with depth and piece. Their `X` and `Y` are what `--source` takes.
+
+No colour in one view means only that. Check the poses that stretch the piece: sitting for
+skirts and hips, `Sprint 4` and `Sprint 14` for legs, `Arms up` for tops.
+
+### Source: from a pixel to the mesh
+
+`--source peak` follows the deepest spot of each Clipping picture, or the widest gap of each
+Clearance picture, back to the model. The deepest spot may be a hand. For another body part, give the
+pixel from the `.json` instead. `--source 744 1130` does so for one pixel, counted from the
+top left of the full-size picture. The `.contact.json` beside the picture names for both surfaces the piece, material,
+mesh, triangle and vertices, with their positions at rest and their bone weights.
+
+- `Contact` is null when nothing was measured at that pixel.
+- `Source` is null when the triangle can't be told apart from others. Don't guess it then.
+- Mesh, triangle and vertex numbers start at 0, as in the model. The numbers in IDs start at 1:
+  `top.3.2` is the second piece of `Mesh` 2. Weights are shares of 255. Rest positions are in
+  millimetres on the axes of the model.
+- `NormalDistanceMm` of `Target` equals the depth when the two surfaces are parallel, and is
+  smaller the more they are tilted to each other. Neither number is the amount to move the cloth
+  by. Find the cause first: the pattern, the weights, or a missing cut in the skin.
+
+### Regression: the same poses for two versions
+
+```powershell
+& $af "out\check" "new.pmp" --before "old.pmp" --regression --repeat 2
+```
+
+Measures Clipping in 33 combinations of sitting, running and sprinting frames and views, for
+both packages, and ranks what got worse. Read `regression.json`, and look at the pictures that
+it names. `regression.html` is the same report for the user.
+
+- **New** and **Worse**: more skin shows in every repeat. **Cleared** and **Improved**: less.
+- **Variable**: the repeats overlap. Look before you decide, or repeat more often.
+- **Stable**: as much skin shows as before, so a fault is still there. **Clear**: none shows in
+  either version.
+- Use at least `--repeat 2`. One capture can't show how much the cloth's own motion varies.
+
+For checks of your own, give a file: `--regression suite.json`.
+
+```json
+{ "Cases": [
+  { "Name": "Stride", "Motion": "Run", "First": 11, "Last": 15, "Views": ["front hips", "320 hips"] },
+  { "Name": "High step", "Motion": "Idle", "First": 0, "Last": 0, "Pose": "Left knee up", "Views": ["55 hips"] }
+] }
+```
+
+### Pieces, gaps and straps
+
+`--list-meshes` writes `meshes.json` in a second, without the engine. It lists every piece with
+its ID, such as `top.3.2` (slot, mesh and piece, counted from 1), its material, place and number of
+triangles. IDs belong to one build of one package with one set of options, so list them again after
+a change. With `--before` it writes one list for each version. If the IDs of the earlier one differ,
+give them with `--before-layers` and `--before-hide`. For `--bend`, run each version by itself then.
+
+`--layers top.5.8 top.5.15` measures the smallest gap between two pieces in each moment and
+writes `layers.json`. Zero can mean an intended seam, a touch or a crossing: look at the
+picture. If `MeasuredTriangles` is below `ModelTriangles`, part of the piece wasn't measured.
+
+`--bend top.2.3` compares a strap or ribbon in the pose with the same strap at rest, prints by how
+many degrees the pose bends it and where, and writes `bend.json`. A few degrees are fine. From about 10 on, look
+for a kink. The same place in every pose points to the bone weights there. The two ends have a
+number of their own, because a strap hinges where it is attached. This works for a narrow band
+with two ends, not for a loop.
+
+### Clearance and Sections
+
+`--materials Clearance` colours the cloth by its distance to the skin below, in mm: blue 0,
+turquoise 2, green 5, yellow 10, orange 25, pink 100. Hatching wasn't measured, often because the
+skin under it was cut away. `--materials Sections` colours the skin by body part.
+
+### Shiny materials
+
+A shiny surface shows what is around it, and the quiet Studio gives it little to show. Check it
+in `--place Stripes` and outdoors, in `Real` first. `Mirror` makes small dents easier to see.
+`--sweep 24` turns the light once around her in 24 steps and writes `stripes.html`, which plays
+them. `--light-steps -6 -3 0 3 6` holds the angles you name in any place and writes
+`light-steps.html`.
+
+### Other bodies and faces
+
+`--bodies Seeker Rava "Au Ra"` or `all` tries a full outfit on female samples of other clans.
+`--faces Midlander-m-7 Keeper-f` or `all` tries head gear, on both sexes. `all` takes a while.
+A package without a model for a clan can show the game's own gear there.
+
+## Several checks in one run
+
+Starting the engine takes about 30 seconds, longer than most pictures. Write one check per
+line, a folder name first, and start them together:
+
+```
+# checks.txt
+standing  --moments Idle --views front 45 left back
+moving    --moments "On a chair" "On the ground" "Run 5" "Sprint 14" --views "front hips" "320 hips" "back hips" --materials Real Clipping
+straps    --haircut 1 --moments Idle "Sprint 4" --views "front Shoulders" "45 Shoulders" "back Shoulders"
+outdoors  --place Savanna --light 90 --moments Idle "Run 5" --views front 45 back
+dyed      --dyes "Snow White" --moments Idle --views front back
+```
+
+```powershell
+& $af "out\build-3" "my-outfit.pmp" --options "Fit=Tight" --jobs "checks.txt"
+```
+
+What stands before `--jobs` applies to every line, unless the line gives it again. All lines are
+checked before the engine starts. If one fails later, the others still run and the exit code is 1.
+
+## A way of working
+
+1. Build the package and run the checks above on it.
+2. Look at the sheets. Open the full-size picture of anything odd, and find the piece with
+   `--materials Real Parts` from the same view.
+3. Find what causes it, such as the pattern, the weights, a normal map or a dye row, and correct
+   that. Don't hide it from the camera.
+4. Compare with `--before`, then run `--regression`. A fix in one pose often moves the fault to
+   another.
+5. Show the user the pictures, with what is still open.
+
+What looks like a fault may not be one: she blinks, hair and skirts move with the game's physics,
+and leaves move in the wind. Compare versions in the Studio, and repeat before you believe a small
+difference.
+
+Outfits have authors. Keep pictures and `--keep-fit` files of somebody's mod private unless the
+user says otherwise. The pictures also show Square Enix's work, without the benchmark's logo and
+copyright line, so whoever shares them should credit Square Enix.
+
+## When something goes wrong
+
+| Message | What to do |
+|---|---|
+| The game engine stopped. It can't start while two copies of FFXIV are open | Leave them open. Tell the user, or try again later. |
+| Open AetherFrame.exe and select your installed ... folder | If `Setup.cmd` never ran, the user runs it. If the game was moved since, the user opens `AetherFrame.exe`, which asks for the folder. |
+| Only head gear is shown | Add `--full-body`. See **Character** above. |
+| "..." isn't one of: ... | Take a name from that list. |
+| A place such as Lake or Salon isn't in the list | Its files are missing. `pictures.cmd --version` says how to bring them back. |
+| Nothing is printed for minutes | Another picture run goes first. Wait. |
+
+`benchmark\aetherframe.log` has what the engine said last. Include it, and the exact command,
+when the user reports a problem.
+
+## Updates
+
+`pictures.cmd --version` prints this version and whether there is a newer one. After the user
+agreed, and with the studio closed, `pictures.cmd --update` installs it. Outfits, designs and
+settings stay. An update that brings a new Lake downloads about 120 MB, so allow it several
+minutes. If the user doesn't want it, `pictures.cmd --update skip` keeps later runs from asking
+until the version after.
+
+## What the user can do in the window
+
+Tell them about these when it helps. Some have no counterpart in `pictures.cmd`.
+
+- Drop a `.pmp` onto the window. When it is built again in place, it reloads by itself, so they
+  can watch your changes.
+- Save a **Design**: the character with all she wears, dyes and options. Use it with `--design`.
+- **Game gear** puts on any piece of the game's own gear, alone or under an outfit.
+- The pencil beside **Character** opens the character editor, with haircuts, poses and wetness.
+- **Weather**, **Time of day**, animations in slow motion or frame by frame, and walking around
+  with the keyboard.
+- **Inspect** has the measurements above except `--bend`, to point at with the mouse. **Inspect, Camera**
+  saves a view by name. Use it with `--views "@Name"`.
+
+## In a project of your own
+
+A project that builds outfits can carry this in its own instructions for agents:
+
+```
+Look at every new package in the game engine before showing it to the user:
+  & "C:\path\to\AetherFrame\pictures.cmd" <new folder> <package.pmp> --before <previous.pmp>
+Open the sheets it prints, and fix what you see. The guide is AGENTS.md in AetherFrame's folder.
+```

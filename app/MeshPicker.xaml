@@ -1,0 +1,84 @@
+<Window x:ClassModifier="internal" x:Class="AetherFrame.MeshPicker"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Mesh visibility" Icon="icon.ico" Width="800" Height="680" MinWidth="570" MinHeight="390"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner" Background="#11161C">
+  <DockPanel Background="#11161C">
+    <Border DockPanel.Dock="Top" Background="#20262F" Padding="16,12">
+      <StackPanel>
+        <TextBlock Text="Hide parts in this preview" FontSize="18" FontWeight="SemiBold" Foreground="White"/>
+        <TextBlock Foreground="#C0CFDC" Margin="0,3,0,10" TextWrapping="Wrap"
+                   Text="Check a part to hide it. Group checkboxes affect matching rows only. Isolate shows just the chosen parts. Changes are temporary and leave the package untouched."/>
+        <DockPanel>
+          <Button DockPanel.Dock="Right" Content="Clear" Click="OnClear" Margin="8,0,0,0"/>
+          <Label Target="{Binding ElementName=Filter}" Content="_Filter" VerticalAlignment="Center" Padding="0,0,10,0"/>
+          <TextBox x:Name="Filter" ToolTip="Search by slot, material, ID, region or position. Combine words with spaces."
+                   AutomationProperties.Name="Filter parts" VerticalContentAlignment="Center"/>
+        </DockPanel>
+      </StackPanel>
+    </Border>
+    <Border DockPanel.Dock="Bottom" Background="#20262F" Padding="16,12">
+      <DockPanel>
+        <Button Content="Apply" DockPanel.Dock="Right" MinWidth="90" Click="OnApply" IsDefault="True"/>
+        <Button Content="Cancel" DockPanel.Dock="Right" MinWidth="85" IsCancel="True" Margin="8,0"/>
+        <Button Content="Show all" Click="OnShowAll" Margin="0,0,12,0" ToolTip="Restore every part, including parts outside the filter"/>
+        <TextBlock x:Name="Summary" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#DDE8EF"/>
+      </DockPanel>
+    </Border>
+    <DockPanel DockPanel.Dock="Top" Margin="16,10">
+      <StackPanel x:Name="Actions" DockPanel.Dock="Right" Orientation="Horizontal">
+        <Button Content="Hide" Click="OnHideMatches" ToolTip="Hide all matching parts"/>
+        <Button Content="Show" Click="OnShowMatches" Margin="6,0" ToolTip="Show all matching parts"/>
+        <Button Content="Isolate" Click="OnIsolateMatches" ToolTip="Hide everything except the matching parts"/>
+      </StackPanel>
+      <TextBlock x:Name="MatchCount" VerticalAlignment="Center" Foreground="#C0CFDC"/>
+    </DockPanel>
+    <Grid Margin="12,0,12,10">
+      <ListBox x:Name="Rows" Background="Transparent" BorderThickness="0" IsTextSearchEnabled="False"
+               HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+               VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+               VirtualizingPanel.ScrollUnit="Pixel">
+        <ListBox.ItemContainerStyle>
+          <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="0"/>
+          </Style>
+        </ListBox.ItemContainerStyle>
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <Border x:Name="Band" CornerRadius="5" Padding="26,2,6,2">
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Isolate" Padding="9,3" Click="OnIsolate"
+                        ToolTip="{Binding IsolateTip}" AutomationProperties.Name="{Binding IsolateTip}"/>
+                <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Margin="10,0,12,0"
+                           FontSize="12" Foreground="#B6C7D5" VerticalAlignment="Center"/>
+                <CheckBox IsChecked="{Binding Checked, Mode=OneWay}" Click="OnToggle"
+                          HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                          VerticalContentAlignment="Center" ToolTip="{Binding Detail}"
+                          AutomationProperties.Name="{Binding Detail}">
+                  <DockPanel>
+                    <TextBlock Text="{Binding Id}" Width="98" FontFamily="Consolas" Foreground="#A5DFDE"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="Title" Text="{Binding Title}" TextTrimming="CharacterEllipsis"/>
+                  </DockPanel>
+                </CheckBox>
+              </DockPanel>
+            </Border>
+            <DataTemplate.Triggers>
+              <DataTrigger Binding="{Binding IsGroup}" Value="True">
+                <Setter TargetName="Band" Property="Background" Value="#243340"/>
+                <Setter TargetName="Band" Property="Padding" Value="6,4"/>
+                <Setter TargetName="Band" Property="Margin" Value="0,6,0,0"/>
+                <Setter TargetName="Title" Property="FontWeight" Value="SemiBold"/>
+              </DataTrigger>
+              <DataTrigger Binding="{Binding Checked}" Value="True">
+                <Setter TargetName="Title" Property="Opacity" Value=".6"/>
+              </DataTrigger>
+            </DataTemplate.Triggers>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+      <TextBlock x:Name="Empty" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="#C0CFDC"/>
+    </Grid>
+  </DockPanel>
+</Window>

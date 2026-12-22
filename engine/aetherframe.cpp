@@ -1,0 +1,987 @@
+// AetherFrame engine component. Loads inside the benchmark as dinput8.dll and
+// takes one-line commands from the AetherFrame window over a named pipe.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <shellapi.h>
+#include <d3d11.h>
+#include <MinHook.h>
+#include <algorithm>
+#include <atomic>
+#include <clocale>
+#include <cmath>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <fstream>
+#include <functional>
+#include <mutex>
+#include <shared_mutex>
+#include <span>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+#include "salon.h"
+#include "pose.h"
+#include "inspection.h"
+#include "normal_targets.h"
+
+using u8 = uint8_t; using u16 = uint16_t; using u32 = uint32_t; using u64 = uint64_t;
+
+// Addresses in the benchmark executable (v1.1, image base 0x140000000).
+static u64 g_slide;
+template <class T> T at(u64 address) { return reinterpret_cast<T>(address + g_slide); }
+template <class T> T &field(void *p, size_t offset) { return *reinterpret_cast<T *>(static_cast<u8 *>(p) + offset); }
+
+static void log(const char *format, ...) {
+    static std::mutex m; std::lock_guard l(m);
+    static FILE *f = _fsopen("aetherframe.log", "w", _SH_DENYWR);
+    if (!f) return;
+    va_list a; va_start(a, format); vfprintf(f, format, a); va_end(a);
+    fputc('\n', f); fflush(f);
+}
+
+template <class T> static bool hook(u64 address, void *replacement, T *original) {
+    void *target = at<void *>(address);
+    bool ok = MH_CreateHook(target, replacement, reinterpret_cast<void **>(original)) == MH_OK && MH_EnableHook(target) == MH_OK;
+    if (!ok) log("hook failed at %llx", address);
+    return ok;
+}
+
+// ---- loose outfit files -------------------------------------------------------
+
+static std::shared_mutex g_filesLock;
+static std::unordered_map<std::string, std::string> g_files;   // game path -> disk path
+static std::unordered_map<std::string, std::string> g_startupFiles;   // the same, for tables read while starting
+
+// The studio names files in UTF-8, and so does everything here (see setlocale in DllMain): folders can have any letters.
+static std::string narrow(const wchar_t *wide) {
+    char text[3 * MAX_PATH]{}; WideCharToMultiByte(CP_UTF8, 0, wide, -1, text, sizeof text, nullptr, nullptr);
+    return text;
+}
+
+static void readStartupFiles() {
+    char line[1024];
+    wchar_t list[MAX_PATH]{}; GetEnvironmentVariableW(L"AETHERFRAME_FILES", list, MAX_PATH);
+    FILE *f = _wfsopen(list, L"r", _SH_DENYNO);
+    if (!f) { log("no list of files"); return; }
+    while (fgets(line, sizeof line, f)) {
+        std::string s(line); s.erase(s.find_last_not_of("\r\n") + 1);
+        if (size_t bar = s.find('|'); bar != std::string::npos) g_startupFiles[s.substr(0, bar)] = s.substr(bar + 1);
+    }
+    fclose(f);
+}
+
+static u32 crcOf(const std::string &s) {
+    u32 c = 0xFFFFFFFF;
+    for (u8 b : s) { c ^= b; for (int i = 0; i < 8; i++) c = c >> 1 ^ (c & 1 ? 0xEDB88320 : 0); }
+    return c;
+}
+
+static std::string g_blank;   // a transparent texture, used in place of the benchmark's logos
+
+static void writeBlank() {
+    u8 tex[80 + 64]{};
+    u32 head[] = {0x00800000, 0x1450, 4 | 4 << 16, 1 | 1 << 16, 0, 0, 0, 80};
+    memcpy(tex, head, sizeof head);
+    wchar_t folder[MAX_PATH]{}; GetTempPathW(MAX_PATH, folder);
+    g_blank = narrow(folder) + "aetherframe-blank.tex";
+    // Written once: the game can't read it while another copy writes it, and then never finishes starting.
+    if (std::ifstream(g_blank, std::ios::ate | std::ios::binary).tellg() == sizeof tex) return;
+    if (FILE *f = _fsopen(g_blank.c_str(), "wb", _SH_DENYNO)) { fwrite(tex, 1, sizeof tex, f); fclose(f); }
+}
+
+static bool redirect(const char *path, std::string &out) {
+    if (!path) return false;
+    std::string key(path);
+    for (char &c : key) if (c >= 'A' && c <= 'Z') c += 32;
+    if (key.starts_with("common/bench/ingame/") && (key.ends_with("benlogo.tex") || key.ends_with("bencopyright.tex"))) {
+        out = g_blank;
+        return true;
+    }
+    std::shared_lock l(g_filesLock);
+    auto it = g_files.find(key);
+    if (it == g_files.end() && (it = g_startupFiles.find(key)) == g_startupFiles.end()) return false;
+    out = it->second;
+    return true;
+}
+
+using GetAsync = void *(*)(void *, u32 *, u32 *, u32 *, const char *, void *, u8);
+using GetSync = void *(*)(void *, u32 *, u32 *, u32 *, const char *, void *);
+static GetAsync g_getAsync; static GetSync g_getSync;
+
+static void *getAsync(void *m, u32 *category, u32 *type, u32 *hash, const char *path, void *params, u8 x) {
+    std::string disk;
+    if (!redirect(path, disk)) return g_getAsync(m, category, type, hash, path, params, x);
+    u32 h = crcOf(disk);
+    return g_getAsync(m, category, type, &h, disk.c_str(), params, x);
+}
+static void *getSync(void *m, u32 *category, u32 *type, u32 *hash, const char *path, void *params) {
+    std::string disk;
+    if (!redirect(path, disk)) return g_getSync(m, category, type, hash, path, params);
+    u32 h = crcOf(disk);
+    return g_getSync(m, category, type, &h, disk.c_str(), params);
+}
+
+static const char *nameOf(void *resource) {
+    return field<u64>(resource, 0x60) > 15 ? field<const char *>(resource, 0x48) : &field<char>(resource, 0x48);
+}
+static bool isDisk(const char *name) { return name && name[0] && name[1] == ':'; }
+
+using ReadSqPack = u64 (*)(void *, u8 *, int, u8);
+static ReadSqPack g_readSqPack;
+// Clothes, hair and places arrive over many frames, and a picture can stand still without them. So a picture knows when something was read.
+// Sound doesn't count: music is read all the time.
+static std::atomic<u32> g_reads;
+struct Reading {
+    bool counts;
+    explicit Reading(void *resource) : counts(!resource || !std::string_view(nameOf(resource)).ends_with(".scd")) { g_reads += counts; }
+    ~Reading() { g_reads += counts; }
+};
+static u64 readSqPack(void *thread, u8 *d, int priority, u8 sync) {
+    void *resource = field<void *>(d, 0x50);
+    Reading reading(resource);
+    if (*d == 0x0B && resource && isDisk(nameOf(resource))) {
+        // an unpacked file: mode 0, an empty file object and the path in UTF-16
+        std::vector<u8> file(0x400, 0);
+        std::string name = nameOf(resource);
+        for (char &c : name) if (c == '/') c = '\\';
+        wchar_t wide[260]{};
+        MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, wide, 260);
+        *d = 0;
+        field<void *>(d, 0x30) = file.data();
+        memcpy(d + 0x70, wide, (wcslen(wide) + 1) * 2);
+        return at<u64 (*)(void *, u8 *, int, u8)>(0x140217b90)(thread, d, priority, sync);
+    }
+    return g_readSqPack(thread, d, priority, sync);
+}
+
+using OnLoad = u64 (*)(void *, u8 *, u8);
+static OnLoad g_texLoad, g_mdlLoad;
+
+static u64 texLoad(void *handle, u8 *d, u8 sync) {
+    std::string name = nameOf(handle);
+    if (*d != 0 || !isDisk(name.c_str())) return g_texLoad(handle, d, sync);
+    std::vector<u8> raw;
+    if (FILE *f = _fsopen(name.c_str(), "rb", _SH_DENYNO)) {
+        fseek(f, 0, SEEK_END); raw.resize(ftell(f)); fseek(f, 0, SEEK_SET);
+        size_t n = fread(raw.data(), 1, raw.size(), f); fclose(f); raw.resize(n);
+    }
+    if (raw.size() < 80) { log("texture not readable: %s", name.c_str()); return 0xF6; }
+    memcpy(static_cast<u8 *>(handle) + 0xB0, raw.data(), 80);
+    u64 ok = at<u64 (*)(void *, void *, u8 *, int)>(0x140223f90)(handle, static_cast<u8 *>(handle) + 0x120, raw.data(), 0);
+    if (!(ok & 0xFF)) { log("texture rejected: %s", name.c_str()); return 0xF6; }
+    u8 &flags = field<u8>(handle, 0x104);
+    u16 category = field<u16>(handle, 8);
+    if (category == 1 || category == 2) flags |= 2;
+    size_t dot = name.rfind('.');
+    char kind = dot ? name[dot - 1] : 0;
+    flags |= kind == 'd' ? 4 : kind == 'n' ? 8 : kind == 's' ? 16 : 0;
+    return 1;
+}
+
+static u64 mdlLoad(void *handle, u8 *d, u8 sync) {
+    if (*d == 0 && isDisk(nameOf(handle))) return at<OnLoad>(0x140240ae0)(handle, d, sync);
+    return g_mdlLoad(handle, d, sync);
+}
+
+// ---- gear tables ---------------------------------------------------------------
+
+static std::shared_mutex g_gearLock;
+static std::unordered_map<u32, u64> g_eqp;      // gear set -> entry
+static std::unordered_map<u32, u16> g_eqdp;     // race code << 16 | gear set -> entry
+
+using EqpEntry = void *(*)(void *, u32);
+static EqpEntry g_eqpEntry;
+static void *eqpEntry(void *table, u32 set) {
+    thread_local u64 value[16]; thread_local int next;
+    {
+        std::shared_lock l(g_gearLock);
+        auto it = g_eqp.find(set);
+        if (it != g_eqp.end()) { u64 *p = &value[next++ & 15]; *p = it->second; return p; }
+    }
+    return g_eqpEntry(table, set);
+}
+
+using Eqdp = void (*)(void *, u16 *, u32, u32);
+static Eqdp g_eqdpEquip, g_eqdpAccessory;
+static void eqdpOverride(u16 *out, u32 key) {
+    std::shared_lock l(g_gearLock);
+    auto it = g_eqdp.find(key);
+    if (it != g_eqdp.end()) *out = it->second;
+}
+static void eqdpEquip(void *utility, u16 *out, u32 set, u32 race) {
+    g_eqdpEquip(utility, out, set, race);
+    eqdpOverride(out, race << 16 | set);
+}
+static void eqdpAccessory(void *utility, u16 *out, u32 set, u32 race) {
+    g_eqdpAccessory(utility, out, set, race);
+    eqdpOverride(out, race << 16 | 0x8000 | set);     // accessories are numbered from 0x8000 here
+}
+
+// ---- picture ------------------------------------------------------------------------
+
+// Eight bits draw steps in the reflections of smooth, shiny clothes, so give the normals sixteen.
+using CreateTarget = void *(*)(void *, void *, int, u32, u32, int);
+static CreateTarget g_createTarget;
+static void *createTarget(void *device, void *size, int mips, u32 format, u32 flags, int kind) {
+    static thread_local NormalTargets normals;
+    if (normals.next(device, mips, format, flags, kind)) format = 0x2460;
+    return g_createTarget(device, size, mips, format, flags, kind);
+}
+
+// ---- studio -------------------------------------------------------------------------
+
+struct Vec { float x, y, z; };
+static Vec operator+(Vec a, Vec b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+static Vec operator-(Vec a, Vec b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+static Vec operator*(Vec a, float s) { return {a.x * s, a.y * s, a.z * s}; }
+static float dot(Vec a, Vec b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
+static void *g_actor;              // the female Miqo'te the character creator keeps loaded
+static bool g_ready, g_loading;
+static std::string g_scene;
+static Vec g_spot; static float g_facing, g_turn, g_lift;   // high heels raise the actor
+static float g_hour = 12; static int g_weather = -1;
+
+struct View { float yaw, pitch, distance; Vec target; };
+static View g_view{0, 0.08f, 3.2f, {0, 0.85f, 0}}, g_shown = g_view;   // target is relative to the actor's feet
+static constexpr float FOV = 0.7f;
+
+static void viewAxes(const View &v, Vec &back, Vec &right, Vec &up) {
+    float cp = cosf(v.pitch), sp = sinf(v.pitch), sy = sinf(v.yaw + g_facing), cy = cosf(v.yaw + g_facing);
+    back = {sy * cp, sp, cy * cp}; right = {cy, 0, -sy}; up = {-sy * sp, cp, -cy * sp};
+}
+
+static constexpr int HIPS = 1, HEAD = 46;
+static Vec bone(int index) {       // from the actor's feet
+    u8 *o = static_cast<u8 *>(g_actor);
+    for (int next : {0x100, 0xA0, 0x68, 0x140, 0x18}) if (!(o = field<u8 *>(o, next))) return {};
+    Vec at = field<Vec>(o, 0x30 * index);
+    float s = sinf(g_facing), c = cosf(g_facing);
+    return {at.x * c + at.z * s, at.y, at.z * c - at.x * s};
+}
+
+static bool g_follow;              // keeps the hips where they are when standing
+static const Vec NECK{0, 1.222f, -0.025f};         // where the base of her neck is when standing
+static bool g_followNeck;          // the base of the neck instead: the hips say little about shoulders that lean forward
+static Vec aim() {
+    if (!g_follow) return g_shown.target;
+    int neck = g_followNeck ? pose::find("j_sebo_c") : -1;
+    return neck < 0 ? g_shown.target + bone(HIPS) - Vec{0, 0.99f, 0} : g_shown.target + bone(neck) - NECK;
+}
+
+// The head's place and size in the picture.
+static std::string headSpot(UINT width, UINT height) {
+    Vec back, right, up; viewAxes(g_shown, back, right, up);
+    Vec head = bone(HEAD) + Vec{0, 0.06f + g_lift, 0} - aim();
+    float scale = height / 2 / tanf(FOV / 2) / (g_shown.distance - dot(head, back));
+    return std::to_string(width / 2 + dot(head, right) * scale) + " " + std::to_string(height / 2 - dot(head, up) * scale) + " " + std::to_string(0.22f * scale);
+}
+
+// The benchmark's own camera runs first; this then sets the final position.
+using CameraUpdate = u64 (*)(u8 *, u64, u64, u64);
+static CameraUpdate g_cameraUpdate;
+static u64 cameraUpdate(u8 *lobby, u64 a, u64 b, u64 c) {
+    u64 result = g_cameraUpdate(lobby, a, b, c);
+    if (!g_ready) return result;
+    u8 *camera = lobby + 0x10;
+    Vec back, right, up; viewAxes(g_shown, back, right, up);
+    Vec target = g_spot + aim();
+    field<Vec>(camera, 0x50) = target + back * g_shown.distance;
+    field<Vec>(camera, 0x80) = target;
+    field<Vec>(camera, 0x90) = {0, 1, 0};
+    field<u64>(camera, 0x38) |= 2;
+    camera[0xEC] |= 1;
+    if (u8 *render = field<u8 *>(camera, 0xE0)) {
+        field<float>(render, 0x1E8) = FOV;
+        field<float>(render, 0x1F0) = std::clamp(g_shown.distance * 0.1f, 0.004f, 0.1f);
+    }
+    at<void (*)(u8 *)>(0x14057fa50)(camera);
+    return result;
+}
+
+static void zoom(float steps, float nx, float ny, float aspect) {
+    // keeps whatever is under the pointer under the pointer
+    Vec back, right, up; viewAxes(g_view, back, right, up);
+    float before = g_view.distance, after = std::clamp(before * powf(0.86f, steps), 0.03f, 40.f);
+    float half = tanf(FOV / 2) * (before - after);
+    g_view.target = g_view.target + right * (nx * half * aspect) + up * (ny * half);
+    g_view.distance = after;
+}
+
+static bool g_keys[256], g_jump, g_walks;   // keys held down, a jump asked for, and walking instead of running
+
+static std::mutex g_droppedLock;
+static std::string g_dropped;      // files dropped on the view, separated by |
+
+static WNDPROC g_windowProc;
+static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
+    static POINT last; static int button;
+    if (g_ready) switch (message) {
+    case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN:
+        button = message == WM_LBUTTONDOWN ? 1 : 2;
+        last = {static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l))};
+        SetFocus(window); SetCapture(window);
+        return 0;
+    case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP:
+        button = 0; ReleaseCapture();
+        return 0;
+    case WM_MOUSEMOVE: {
+        POINT p{static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l))};
+        float dx = static_cast<float>(p.x - last.x), dy = static_cast<float>(p.y - last.y); last = p;
+        if (button == 1) {
+            g_view.yaw -= dx * 0.006f;
+            g_view.pitch = std::clamp(g_view.pitch + dy * 0.006f, -1.5f, 1.5f);
+        } else if (button == 2) {
+            RECT r; GetClientRect(window, &r);
+            float scale = 2 * tanf(FOV / 2) * g_view.distance / std::max(1L, r.bottom);
+            Vec back, right, up; viewAxes(g_view, back, right, up);
+            g_view.target = g_view.target - right * (dx * scale) + up * (dy * scale);
+        }
+        return 0;
+    }
+    case WM_MOUSEWHEEL: {
+        POINT p{static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l))}; ScreenToClient(window, &p);
+        RECT r; GetClientRect(window, &r);
+        float width = static_cast<float>(std::max(1L, r.right)), height = static_cast<float>(std::max(1L, r.bottom));
+        zoom(static_cast<short>(HIWORD(w)) / 120.f, 2 * p.x / width - 1, 1 - 2 * p.y / height, width / height);
+        return 0;
+    }
+    case WM_DROPFILES: {
+        HDROP drop = reinterpret_cast<HDROP>(w); wchar_t wide[MAX_PATH]; char name[3 * MAX_PATH];
+        std::lock_guard k(g_droppedLock);
+        for (UINT i = 0, n = DragQueryFileW(drop, ~0u, nullptr, 0); i < n; i++)
+            if (DragQueryFileW(drop, i, wide, MAX_PATH) && WideCharToMultiByte(CP_UTF8, 0, wide, -1, name, sizeof name, nullptr, nullptr)) g_dropped += std::string(name) + "|";
+        DragFinish(drop);
+        return 0;
+    }
+    case WM_GETMINMAXINFO: return 0;
+    case WM_SETCURSOR: SetCursor(LoadCursor(nullptr, button ? IDC_SIZEALL : IDC_ARROW)); return TRUE;
+    case WM_KEYDOWN:
+        if (std::exchange(g_keys[w & 255], true)) return 0;     // a repeat
+        if (w == VK_SPACE) g_jump = true;
+        if (w == VK_DIVIDE) g_walks = !g_walks;
+        if (w == 'L' || w == VK_ESCAPE) PostMessageW(GetParent(window), message, w, l);       // the app's own keys
+        return 0;
+    case WM_KEYUP: case WM_CHAR: case WM_LBUTTONDBLCLK: case WM_RBUTTONDBLCLK: case WM_CONTEXTMENU: return 0;
+    }
+    return CallWindowProcW(g_windowProc, window, message, w, l);
+}
+
+static HWND gameWindow() { return *at<HWND *>(0x14258d488); }
+
+template <class... A> static u64 virtualCall(void *o, int index, A... a) {
+    return reinterpret_cast<u64 (*)(void *, A...)>((*static_cast<void ***>(o))[index])(o, a...);
+}
+static void *actorAt(int index) { return *at<void **>(0x14278ab40 + 0x10 + 16 * index); }
+
+static void hideMenus() {
+    void *ui = at<void *(*)(void *)>(0x14009ef80)(*at<void **>(0x14258d518));
+    if (!ui) return;
+    void *module = reinterpret_cast<void *>(virtualCall(ui, 8));
+    if (!(field<u8>(module, 0x1BB00) & 4)) at<void (*)(void *, u8)>(0x1400ed5e0)(module, 0);
+}
+
+static void place() {
+    at<void (*)(void *, float, float, float)>(0x14088ea10)(g_actor, g_spot.x, g_spot.y + g_lift, g_spot.z);
+    at<void (*)(void *, float)>(0x14088eac0)(g_actor, g_facing);
+}
+
+// Turns the character and the camera together: the picture stays, the light and the reflections move.
+static void turn(float by) {
+    float c = cosf(by), s = sinf(by);
+    g_facing += by;
+    for (View *v : {&g_view, &g_shown}) v->target = {v->target.x * c + v->target.z * s, v->target.y, v->target.z * c - v->target.x * s};
+    place();
+}
+
+// The benchmark swaps haircuts it doesn't know for its first one. The app supplies their files.
+using Appearance = bool (*)(u8 *, u8 *);
+static Appearance g_appearance;
+static u8 *g_applying;             // the appearance being changed a byte at a time, which keeps the haircut asked for
+static bool appearance(u8 *model, u8 *asked) {
+    bool result = g_appearance(model, asked);
+    if (!g_actor || model == g_applying) return result;
+    u8 *look = static_cast<u8 *>(g_actor) + 0x8B8;
+    if (!memcmp(asked, look, 6) && !memcmp(asked + 7, look + 7, 19)) model[6] = look[6];
+    return result;
+}
+
+static void redraw() {
+    virtualCall(g_actor, 13);
+    field<u32>(g_actor, 0x118) = 0;
+    virtualCall(g_actor, 12);
+    place();
+}
+
+// The benchmark never follows its window's size by itself. Only the studio's view needs it to. A picture keeps the size it was
+// asked for, though Windows also resizes hidden windows when a screen changes.
+static void followWindow() {
+    static int width, height, steady;
+    if (!GetParent(gameWindow())) return;       // not inside the studio
+    RECT r; GetClientRect(gameWindow(), &r);
+    u8 *device = *at<u8 **>(0x14258d8f0);
+    if (r.right < 64 || r.bottom < 64 || (field<int>(device, 0x8C) == r.right && field<int>(device, 0x90) == r.bottom)) return;
+    if (r.right != width || r.bottom != height) { width = r.right; height = r.bottom; steady = 0; }
+    if (++steady == 8) { field<int>(device, 0x830) = width; field<int>(device, 0x834) = height; device[0x7A] = 1; steady = -60; }
+}
+
+static void studioFrame() {
+    if (!g_ready) {
+        void *actor = actorAt(15);
+        if (!actor || !field<void *>(actor, 0x100) || field<u8>(actor, 0x8B8) != 4 || !gameWindow()) return;
+        g_actor = actor;
+        virtualCall(actorAt(0), 13);
+        g_windowProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(gameWindow(), GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(windowProc)));
+        DragAcceptFiles(gameWindow(), TRUE);
+        redraw();
+        pose::g_actor = actor;
+        g_ready = true;
+        log("studio ready");
+    }
+    hideMenus();
+    followWindow();
+    if (void *draw = field<void *>(g_actor, 0x100)) field<u8>(draw, 0x88) |= 9;
+    if (g_loading && (at<u64 (*)()>(0x140725500)() & 0xFF)) { g_loading = false; place(); }
+    if (u8 *env = *at<u8 **>(0x14258f328)) {
+        field<float>(env, 0x10) = g_hour * 3600;
+        if (g_weather >= 0 && env[0x27] != g_weather) { env[0x27] = static_cast<u8>(g_weather); field<float>(env, 0x28) = 0; }
+    }
+    float ease = 0.35f;
+    g_shown.yaw += (g_view.yaw - g_shown.yaw) * ease;
+    g_shown.pitch += (g_view.pitch - g_shown.pitch) * ease;
+    g_shown.distance += (g_view.distance - g_shown.distance) * ease;
+    g_shown.target = g_shown.target + (g_view.target - g_shown.target) * ease;
+}
+
+// ---- time -----------------------------------------------------------------------------
+
+constexpr float FRAME = 1 / 30.f;
+static float g_speed = 1, g_moment;     // the moment shown while paused, in seconds
+static bool g_paused;
+static int g_lead;                      // frames still to play up to that moment, so that hair and body hang as in motion
+
+// The animations playing on the body, newest last. There are several while one fades into another.
+static std::span<u8 *> animations() {
+    u8 *o = static_cast<u8 *>(g_actor);
+    for (int next : {0x100, 0xA0, 0x68, 0x130}) if (!(o = field<u8 *>(o, next))) return {};
+    return {field<u8 **>(o, 0x20), field<u32>(o, 0x28)};
+}
+static float &timeOf(u8 *animation) { return field<float>(animation, 0x10); }
+static float lengthOf(u8 *animation) { return field<float>(field<u8 *>(field<u8 *>(animation, 0x38), 0x18), 0x14); }
+
+static void passTime(void *framework) {
+    auto playing = animations();
+    bool loading = g_loading || playing.empty();        // needs time to pass, even while paused
+    if (loading && g_paused) g_lead = 20;
+    field<int>(framework, 0x17C8) = g_paused && !loading;
+    field<float>(framework, 0x16C4) = loading ? 1 : g_speed;
+    if (!g_paused || loading || !g_lead) return;
+    float length = lengthOf(playing.back()), from = g_moment - g_lead-- * FRAME;
+    for (u8 *animation : playing) timeOf(animation) = from - floorf(from / length) * length;
+    field<float>(framework, 0x17CC) = FRAME / g_speed;  // lets one frame pass
+}
+
+static void play(u16 timeline) {
+    u8 *container = static_cast<u8 *>(g_actor) + 0x9B0;
+    at<void (*)(void *, int, int)>(0x1408a0c30)(g_actor, 8, 0);     // lets the base animation be chosen freely
+    field<u16>(container, 0x2E0) = timeline;
+    at<void (*)(void *, u16, void *)>(0x1405e0ea0)(container + 0x10, timeline, nullptr);
+}
+
+// ---- walking --------------------------------------------------------------------------
+
+// The game's own numbers, in metres, radians and seconds.
+constexpr float RUN = 6, WALK = 2.4f, RUN_START = 30, WALK_START = 12, TURN = 2.355f, JUMP = 10.4f, GRAVITY = 30, FASTEST_FALL = 25, CROUCH = 0.0664f;
+
+// The numbers are the game's, for its choice of animation.
+enum Stage { GROUND, CROUCHING, RISING = 3, FALLING, LANDING };
+enum Way { STILL, AHEAD, AHEAD_SIDEWAYS = 4, LEFT, RIGHT, BACK };
+static Stage g_stage; static Way g_way;
+static int g_round;                     // 1 while turning left, -1 right
+static bool g_slow;
+static float g_since, g_pace, g_rise;   // time since the stage began, speed along the ground and upwards
+static float g_ground;                  // her height when she was last on the ground
+static Vec g_heading;
+
+static bool inAir() { return g_stage == RISING || g_stage == FALLING; }
+static void enter(Stage stage) { g_stage = stage; g_since = 0; }
+
+// The game's way of moving a character: along walls, up steps and down slopes. Returns what she met, and whether a wall stopped her.
+enum Met { WALL = 2, LANDED, LEDGE, STEEP = 6 };
+static std::pair<int, bool> slide(Vec to) {
+    static u8 stuck;                    // frames spent falling without getting lower, after which the game lets her land
+    u8 how[0x14]{}, result[0x160]{};
+    field<float>(how, 0) = 1.01f;
+    how[4] = how[5] = inAir(); how[6] = g_stage == CROUCHING; how[10] = stuck;
+    field<float>(how, 12) = g_ground;   // she cannot land much higher than this
+    Vec &reached = field<Vec>(result, 0); int &met = field<int>(result, 0x10);
+    if (g_scene.ends_with("/room")) {   // a flat floor without walls
+        reached = {std::clamp(to.x, -150.f, 150.f), std::max(to.y, 0.f), std::clamp(to.z, -150.f, 150.f)};
+        met = inAir() && to.y <= 0 ? LANDED : 0;
+    } else at<void (*)(u8 *, u8 *, Vec *, Vec *)>(0x1416686f0)(how, result, &g_spot, &to);
+    stuck = g_stage == FALLING && g_since > 0.3f && fabsf(g_spot.y - reached.y) <= 0.01f ? std::min(stuck + 1, 3) : 0;
+    g_shown.target.y += g_spot.y - reached.y;       // the camera follows up and down more softly
+    g_spot = reached;
+    place();
+    return {met, result[0x14] & 1};
+}
+
+static void walk(float time) {
+    // The window only passes on presses, because a release can go to another program.
+    for (int key = 0; key < 256; key++) g_keys[key] &= GetAsyncKeyState(key) < 0;
+    auto keys = [](int one, int other) { return g_keys[one] - g_keys[other]; };
+    int ahead = keys('Z', 'S'), left = keys('A', 'E');
+    g_round = keys('Q', 'D');
+    bool jump = std::exchange(g_jump, false);
+    if (g_loading || g_paused) return;
+    if (u16 &chosen = field<u16>(g_actor, 0x9B0 + 0x2E0); chosen && (ahead || left || g_round || jump)) {
+        at<void (*)(void *, int, int)>(0x1408a0c30)(g_actor, 1, 0);
+        chosen = 0;                     // the game chooses the animation again
+    }
+    if (g_round) turn(g_round * TURN * time);
+    g_since += time;
+    if (!inAir()) {
+        g_ground = g_spot.y;
+        float angle = atan2f(left, ahead), side = fabsf(angle);
+        g_way = !ahead && !left ? STILL : !left && ahead > 0 ? AHEAD : side < 0.82f ? AHEAD_SIDEWAYS : side > 2.32f ? BACK : left > 0 ? LEFT : RIGHT;
+        g_slow = g_walks || g_way == BACK;
+        g_pace = g_way ? std::min(g_pace + (g_slow ? WALK_START : RUN_START) * time, g_slow ? WALK : RUN) : 0;
+        g_heading = {sinf(g_facing + angle), 0, cosf(g_facing + angle)};
+        if (g_stage == LANDING && g_since >= CROUCH) enter(GROUND);
+        if (g_stage == CROUCHING && g_since >= CROUCH) { enter(RISING); g_rise = JUMP; }
+        if (jump && g_stage != CROUCHING && !inAir()) enter(CROUCHING);
+    }
+    Vec to = g_spot + g_heading * (g_pace * time);
+    if (inAir()) {
+        to.y += (g_rise - GRAVITY * time / 2) * time;
+        g_rise = std::max(g_rise - GRAVITY * time, -FASTEST_FALL);
+        if (g_stage == RISING && g_rise <= 0) enter(FALLING);
+        auto [met, wall] = slide(to);
+        if (met == LANDED) enter(LANDING); else if (met == WALL || wall) g_pace = 0;
+    } else if (g_pace > 0) {
+        auto [met, wall] = slide(to);
+        if (met == LEDGE || met == STEEP) { enter(FALLING); g_rise = -0.5f; g_pace *= 0.75f; }         // a ledge
+    }
+}
+
+// The game chooses the animation from these.
+using Animate = void (*)(u8 *);
+static Animate g_animate;
+static void animate(u8 *timelines) {
+    u8 *move = static_cast<u8 *>(g_actor) + 0x210;
+    if (!g_ready || timelines != static_cast<u8 *>(g_actor) + 0x9B0) return g_animate(timelines);
+    field<int>(move, 0xD0) = g_stage;
+    field<float>(move, 0x1D8) = g_pace;
+    field<int>(move, 0x1F4) = g_way;
+    field<int>(move, 0x1F8) = g_round > 0 ? LEFT : RIGHT;
+    move[0x1FE] = g_slow;
+    move[0x2F4] = g_way != STILL;
+    move[0x2F5] = g_round != 0;
+    g_animate(timelines);
+    field<int>(move, 0xD0) = GROUND;    // or the game would make her jump by itself
+}
+
+// ---- pictures -------------------------------------------------------------------------
+
+struct Picture { UINT width, height; std::vector<u32> pixels; };
+static std::mutex g_pictureLock;
+static std::condition_variable g_pictureDone;
+static Picture g_picture;
+static bool g_inspect;
+static inspection::Bind g_bind;
+static std::string g_inspectError;
+static int g_wait;                      // frames left to wait at most
+static int g_age;                       // frames since everything was loaded and played up to the moment
+static double g_shift;                  // how far the picture moved between the last two comparisons
+static bool g_settled;
+static u32 g_readsSeen;
+static bool g_fullWait;                 // always take all the frames
+
+static Picture frameOf(IDXGISwapChain *chain) {
+    ID3D11Texture2D *frame, *copy; ID3D11Device *device; ID3D11DeviceContext *context;
+    chain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void **>(&frame));
+    frame->GetDevice(&device); device->GetImmediateContext(&context);
+    D3D11_TEXTURE2D_DESC d; frame->GetDesc(&d);
+    d.Usage = D3D11_USAGE_STAGING; d.BindFlags = d.MiscFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    device->CreateTexture2D(&d, nullptr, &copy);
+    context->CopyResource(copy, frame);
+    Picture p{d.Width, d.Height, std::vector<u32>(d.Width * d.Height)};
+    D3D11_MAPPED_SUBRESOURCE m; context->Map(copy, 0, D3D11_MAP_READ, 0, &m);
+    for (UINT y = 0; y < d.Height; y++) memcpy(&p.pixels[y * d.Width], static_cast<u8 *>(m.pData) + y * m.RowPitch, d.Width * 4);
+    context->Unmap(copy, 0);
+    copy->Release(); context->Release(); device->Release(); frame->Release();
+    return p;
+}
+
+// A finished picture never stands still. The edge smoothing moves the camera by less than a dot in each frame, so dots along hair,
+// lashes and leaves flicker for ever, and how much depends on the place. So every 16 frames this measures how far the means of cells
+// of 16 x 16 dots moved since the last time. While something still settles, that shrinks. Once it no longer does, only flicker is left.
+static constexpr int STEP = 16, CELL = 16;
+struct Shift { double cells, all; };    // of 255: the mean over the cells, and of the whole picture
+static Shift shiftOf(const Picture &a, const Picture &b) {
+    if (a.width != b.width || a.height != b.height) return {255, 255};
+    double all[3]{}, cells = 0;
+    int count = 0;
+    for (UINT top = 0; top < a.height; top += CELL)
+        for (UINT left = 0; left < a.width; left += CELL) {
+            UINT bottom = std::min(top + CELL, a.height), right = std::min(left + CELL, a.width);
+            int sum[3]{}, most = 0;
+            for (UINT y = top; y < bottom; y++)
+                for (UINT x = left; x < right; x++) {
+                    u32 p = a.pixels[y * a.width + x], q = b.pixels[y * a.width + x];
+                    for (int c = 0; c < 3; c++) sum[c] += static_cast<int>(p >> 8 * c & 255) - static_cast<int>(q >> 8 * c & 255);
+                }
+            for (int c = 0; c < 3; c++) { most = std::max(most, abs(sum[c])); all[c] += sum[c]; }
+            cells += double(most) / ((bottom - top) * (right - left));
+            count++;
+        }
+    double most = std::max({std::abs(all[0]), std::abs(all[1]), std::abs(all[2])});
+    return {cells / count, most / (double(a.width) * a.height)};
+}
+
+void mirrorStart(), mirrorFrame();      // mirror.cpp
+extern int g_rays, g_hair;
+void chooseSkin(int number);      // skin.cpp
+namespace rays { void elsewhere(); void arriving(); std::string held(); }       // scenery.cpp
+namespace rays { void say(const char *text) { log(text); } }
+namespace hair { bool growing(); }
+
+// Runs just before a finished frame is shown.
+using Present = void (*)(u8 *);
+static Present g_present;
+static void present(u8 *output) {
+    if (std::lock_guard l(g_pictureLock); g_wait) {
+        auto *chain = field<IDXGISwapChain *>(output, 0x68);
+        if (inspection::recording()) {
+            g_picture = frameOf(chain);
+            g_inspectError = inspection::finish();
+            g_wait = 0;
+        } else {
+            u32 reads = g_reads;
+            bool read = reads != std::exchange(g_readsSeen, reads);
+            if (g_loading || (g_paused && g_lead) || hair::growing()) g_age = 0;
+            else if (--g_wait, read && g_wait) g_age = 0;
+            else if (++g_age % STEP == 0 || !g_wait) {
+                Picture now = frameOf(chain);
+                Shift shift = g_age > STEP ? shiftOf(now, g_picture) : Shift{255, 255};
+                // much more than last time isn't flicker: something new has come
+                g_settled = g_age >= 4 * STEP && std::max(g_shift, shift.cells) < 1 && shift.cells >= .85 * g_shift && shift.cells <= 1.5 * g_shift + .02 && shift.all < .1;
+                g_shift = shift.cells;
+                g_picture = std::move(now);
+                if (g_settled && !g_fullWait) g_wait = 0;
+            }
+            // Start at a frame boundary. The next picture and triangles then have the same pose.
+            if (!g_wait && g_inspect) { inspection::begin(g_bind); g_wait = 1; }
+        }
+        if (!g_wait) {
+            log("capture width=%u height=%u frames=%d settled=%d", g_picture.width, g_picture.height, g_age, int(g_settled));
+            g_pictureDone.notify_all();
+        }
+    }
+    g_present(output);
+    if (g_loading) rays::arriving();
+    mirrorFrame();
+}
+
+// The game sometimes replaces its DLSS upscaler, even while starting, and uses the graphics card from its main thread to do so.
+// Its drawing thread may still be using the card then, which made NVIDIA's driver hang or crash, so this waits for that thread first.
+using WaitForCard = void (*)(u8 *);
+static WaitForCard g_waitForCard;
+static void waitForCard(u8 *device) {
+    if (device[0x78] && field<int>(device, 0x88) == 1) {        // a frame is being drawn
+        HANDLE drawn = field<HANDLE>(field<u8 *>(device, 0x10), 0x30);
+        WaitForSingleObject(drawn, INFINITE);
+        SetEvent(drawn);                // the game waits for it too, before it shows the frame
+    }
+    g_waitForCard(device);
+}
+
+// ---- main thread ------------------------------------------------------------------
+
+static std::mutex g_jobsLock;
+static std::deque<std::function<void()>> g_jobs;
+
+using Tick = u8 (*)(void *);
+static Tick g_tick;
+static u8 tick(void *framework) {
+    for (;;) {
+        std::function<void()> job;
+        {
+            std::lock_guard l(g_jobsLock);
+            if (g_jobs.empty()) break;
+            job = std::move(g_jobs.front()); g_jobs.pop_front();
+        }
+        job();
+    }
+    studioFrame();
+    if (g_ready) { walk(std::min(field<float>(framework, 0x16B8), 0.083f)); passTime(framework); }
+    return g_tick(framework);
+}
+
+static std::string onMainThread(std::function<std::string()> work) {
+    std::mutex m; std::condition_variable cv; bool done = false; std::string result;
+    {
+        std::lock_guard l(g_jobsLock);
+        g_jobs.push_back([&] { std::string r = work(); std::lock_guard k(m); result = std::move(r); done = true; cv.notify_one(); });
+    }
+    std::unique_lock l(m);
+    cv.wait(l, [&] { return done; });
+    return result;
+}
+
+// ---- commands -----------------------------------------------------------------------
+
+static std::string command(const std::string &line) {
+    std::istringstream in(line); std::string verb; in >> verb;
+    if (verb == "file") {      // file <game path>|<disk path>
+        std::string rest; std::getline(in >> std::ws, rest);
+        size_t bar = rest.find('|');
+        std::unique_lock l(g_filesLock);
+        if (rest == "clear") g_files.clear();
+        else if (bar != std::string::npos) g_files[rest.substr(0, bar)] = rest.substr(bar + 1);
+        return "ok";
+    }
+    if (verb == "eqp") { u32 s; u64 v; in >> s >> std::hex >> v; std::unique_lock l(g_gearLock); g_eqp[s] = v; return "ok"; }
+    if (verb == "eqdp") { u32 r, s, v; in >> r >> s >> std::hex >> v; std::unique_lock l(g_gearLock); g_eqdp[r << 16 | s] = static_cast<u16>(v); return "ok"; }
+    if (verb == "status") {
+        std::string out = std::string("ready=") + (g_ready ? "1" : "0") + " loading=" + (g_loading ? "1" : "0") + " window=" + std::to_string(reinterpret_cast<u64>(gameWindow())) + " weathers=";
+        if (u8 *env = *at<u8 **>(0x14258f328)) if (u8 *scene = field<u8 *>(env, 8))
+            for (int i = 0; i < 32; i++) if (scene[0x2C + i]) out += std::to_string(scene[0x2C + i]) + ",";
+        return out;
+    }
+    if (!g_ready) return "error not ready";
+    if (verb == "settle") {    // waits until everything is loaded and played up to the moment
+        std::unique_lock l(g_pictureLock);
+        g_inspect = false; g_wait = 1; g_age = 0;
+        g_pictureDone.wait(l, [] { return !g_wait; });
+        return "ok";
+    }
+    if (verb == "wait") {      // wait full | wait ready      whether a picture takes all 300 frames, or only until it has settled
+        std::string how; in >> how;
+        std::lock_guard l(g_pictureLock);
+        g_fullWait = how == "full";
+        return g_fullWait || how == "ready" ? "ok" : "error expected full or ready";
+    }
+    if (verb == "frames") { std::lock_guard l(g_pictureLock); return std::to_string(g_age) + (g_settled ? " settled" : " moving"); }     // of the last picture
+    if (verb == "rays") { in >> g_rays; return "ok"; }
+    if (verb == "scenery") return rays::held();        // how much of the place the rays hold
+    if (verb == "skin") { int number = 0; in >> number; chooseSkin(number); return "ok"; }
+    if (verb == "hair") { in >> g_hair; return "ok"; }
+    if (verb == "time") { in >> g_hour; return "ok"; }
+    if (verb == "weather") { in >> g_weather; return "ok"; }
+    if (verb == "camera") {    // camera [yaw pitch distance x y z follow] in radians and metres, actor-local
+        View v{}; int follow = 0;
+        in >> std::ws;
+        bool set = !in.eof();
+        if (set) {
+            if (!(in >> v.yaw >> v.pitch >> v.distance >> v.target.x >> v.target.y >> v.target.z >> follow) ||
+                !std::isfinite(v.yaw) || !(std::abs(v.pitch) <= 1.5f) ||
+                !(v.distance >= 0.03f && v.distance <= 40.f) || !(std::abs(v.target.x) <= 1000.f) ||
+                !(std::abs(v.target.y) <= 1000.f) || !(std::abs(v.target.z) <= 1000.f) || (follow != 0 && follow != 1))
+                return "error invalid camera";
+            in >> std::ws;
+            if (!in.eof()) return "error unexpected camera values";
+        }
+        return onMainThread([&] {
+            float s = sinf(g_facing), c = cosf(g_facing);
+            if (set) {
+                Vec p = v.target;
+                v.target = {p.x * c + p.z * s, p.y, p.z * c - p.x * s};
+                g_view = g_shown = v;
+                g_follow = follow != 0; g_followNeck = false;
+            }
+            // Read the intended endpoint, independent of easing and animated hip offsets.
+            Vec p = g_view.target;
+            std::ostringstream out;
+            out.precision(9);
+            out << g_view.yaw << ' ' << g_view.pitch << ' ' << g_view.distance << ' '
+                << p.x * c - p.z * s << ' ' << p.y << ' ' << p.z * c + p.x * s << ' ' << g_follow;
+            return out.str();
+        });
+    }
+    if (verb == "view") {      // view <yaw> <pitch> <distance> <x> <y> <z> [follow [neck]]
+        View v; std::string follow, what; in >> v.yaw >> v.pitch >> v.distance >> v.target.x >> v.target.y >> v.target.z >> follow >> what;
+        g_view = v; g_followNeck = what == "neck"; g_follow = !follow.empty(); return "ok";
+    }
+    if (verb == "scene") {     // scene <x> <y> <z> <facing> <level path>
+        Vec p; float facing; std::string path; in >> p.x >> p.y >> p.z >> facing >> path;
+        return onMainThread([&] {
+            g_spot = p; g_facing = facing + g_turn; enter(GROUND);
+            if (path != g_scene) {
+                salon::active = salon::room(path);
+                g_scene = path; g_loading = true; g_weather = -1; rays::elsewhere();
+                at<void (*)(const char *, int, u64, u32, int *, int, u32)>(0x140725340)(g_scene.c_str(), 0, 0, 0, nullptr, -1, 0);
+            }
+            place();
+            return std::string("ok");
+        });
+    }
+    if (verb == "look") {      // look <26 appearance bytes in hex>
+        std::string hex; in >> hex;
+        if (hex.size() != 52) return "error expected 26 bytes";
+        u8 b[26]; for (int i = 0; i < 26; i++) b[i] = static_cast<u8>(std::stoul(hex.substr(2 * i, 2), nullptr, 16));
+        return onMainThread([&] {
+            u8 *now = static_cast<u8 *>(g_actor) + 0x8B8;
+            // With the same race, sex, body and clan, only what differs changes, as in the game's character creator, and she isn't drawn anew.
+            if (u8 *draw = field<u8 *>(g_actor, 0x100); draw && !memcmp(now, b, 3) && now[4] == b[4]) {
+                auto change = at<bool (*)(void *, u8, u8)>(0x14160dac0);
+                bool changed = true;
+                g_applying = draw + 0x9C0;
+                for (u8 i = 0; i < 26 && changed; i++) if (now[i] != b[i]) changed = change(static_cast<u8 *>(g_actor) + 0x708, i, b[i]);
+                g_applying = nullptr;
+                if (changed) return std::string("ok");
+            }
+            memcpy(now, b, 26); redraw(); return std::string("ok");
+        });
+    }
+    if (verb == "wear") {      // wear <10 gear values in hex>, head to rings
+        u64 gear[10]{}; for (u64 &g : gear) in >> std::hex >> g;
+        return onMainThread([&] { memcpy(static_cast<u8 *>(g_actor) + 0x868, gear, sizeof gear); redraw(); return std::string("ok"); });
+    }
+    if (verb == "lift") { in >> g_lift; return onMainThread([] { place(); return std::string("ok"); }); }
+    if (verb == "turn") { float angle; in >> angle; return onMainThread([&] { turn(angle - std::exchange(g_turn, angle)); return std::string("ok"); }); }
+    if (verb == "picture" || verb == "inspect" || verb == "sections" || verb == "trace") {
+        std::string path; std::getline(in >> std::ws, path);
+        std::unique_lock l(g_pictureLock);
+        g_bind = verb == "trace" ? inspection::Bind::All :
+                 verb == "sections" ? inspection::Bind::Body : inspection::Bind::None;
+        g_inspect = verb != "picture";
+        g_wait = 300; g_age = 0; g_shown = g_view;
+        g_pictureDone.wait(l, [] { return !g_wait; });
+        if (g_inspect) {
+            if (!g_inspectError.empty()) return "error " + g_inspectError;
+            if (!inspection::save(path + ".fit")) return "error cannot write inspection";
+        }
+        for (u32 &pixel : g_picture.pixels) pixel = _byteswap_ulong(pixel) >> 8;        // the game puts red first, the file blue
+        BITMAPFILEHEADER file{0x4D42, 0, 0, 0, 54};
+        BITMAPINFOHEADER info{40, static_cast<LONG>(g_picture.width), -static_cast<LONG>(g_picture.height), 1, 32};
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<char *>(&file), 14).write(reinterpret_cast<char *>(&info), 40).write(reinterpret_cast<char *>(g_picture.pixels.data()), g_picture.pixels.size() * 4);
+        return out ? headSpot(g_picture.width, g_picture.height) : "error can't write " + path;
+    }
+    if (verb == "pose") {      // pose clear | pose <bone> <x> <y> <z>...   see pose.cpp
+        std::string reply = pose::posing(in);
+        return onMainThread([&] { if (g_paused) g_lead = std::max(g_lead, 30); return reply; });      // hair and skirts settle into it
+    }
+    if (verb == "bones") return onMainThread(pose::bones);
+    if (verb == "wet") return pose::wetting(in);       // wet off | wet <from rain> <from water> <up to>
+    if (verb == "dropped") { std::lock_guard l(g_droppedLock); return std::exchange(g_dropped, ""); }
+    if (verb == "play") { u32 id; in >> id; return onMainThread([&] { g_paused = false; play(static_cast<u16>(id)); return std::string("ok"); }); }
+    if (verb == "speed") { in >> g_speed; return "ok"; }
+    if (verb == "pause") { bool on; in >> on; return onMainThread([&] {
+        if (on && !g_paused && !animations().empty()) { g_moment = timeOf(animations().back()); g_lead = 0; }
+        g_paused = on; return std::string("ok");
+    }); }
+    if (verb == "moment") {    // moment [<seconds> [<frames played up to it>]]     pauses there; returns the moment, the animation's length and number
+        float moment; int lead = 1; bool go(in >> moment);
+        if (!(in >> lead)) lead = 1;
+        return onMainThread([&] {
+            if (go) { g_moment = moment; g_lead = std::max(g_lead, lead); g_paused = true; }
+            auto playing = animations();
+            return playing.empty() ? std::string("0 0 0") : std::to_string(timeOf(playing.back())) + " " + std::to_string(lengthOf(playing.back())) + " " + std::to_string(field<u16>(g_actor, 0xAA0));
+        });
+    }
+    return "error unknown command";
+}
+
+static void serve(HANDLE pipe) {
+    std::string pending; char chunk[65536]; DWORD n;
+    while (ReadFile(pipe, chunk, sizeof chunk, &n, nullptr) && n) {
+        pending.append(chunk, n);
+        for (size_t end; (end = pending.find('\n')) != std::string::npos;) {
+            std::string line = pending.substr(0, end); pending.erase(0, end + 1);
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            std::string reply = command(line) + "\n";
+            DWORD w;
+            if (!WriteFile(pipe, reply.data(), static_cast<DWORD>(reply.size()), &w, nullptr)) break;
+        }
+    }
+    CloseHandle(pipe);
+}
+
+static void run() {
+    char parent[16]{};
+    if (GetEnvironmentVariableA("AETHERFRAME", parent, sizeof parent))     // never outlives the program that started it
+        if (HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, atoi(parent)))
+            std::thread([process] { WaitForSingleObject(process, INFINITE); TerminateProcess(GetCurrentProcess(), 0); }).detach();
+    void *framework;
+    while (!(framework = *at<void **>(0x14258d518))) Sleep(20);
+    void *tickAddress = (*static_cast<void ***>(framework))[4];
+    if (MH_CreateHook(tickAddress, tick, reinterpret_cast<void **>(&g_tick)) != MH_OK || MH_EnableHook(tickAddress) != MH_OK) log("tick hook failed");
+    log("ready");
+    for (;;) {
+        HANDLE pipe = CreateNamedPipeA(("\\\\.\\pipe\\AetherFrame" + std::string(parent)).c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS, 8, 1 << 16, 1 << 16, 0, nullptr);
+        if (pipe == INVALID_HANDLE_VALUE) { Sleep(500); continue; }
+        if (ConnectNamedPipe(pipe, nullptr) || GetLastError() == ERROR_PIPE_CONNECTED) std::thread(serve, pipe).detach();
+        else CloseHandle(pipe);
+    }
+}
+
+// The benchmark keeps its settings in Documents\My Games\FINAL FANTASY XIV - A Realm Reborn (Benchmark)\FFXIV.cfg, which
+// other benchmarks write too: the one the Evercold benchmark leaves stops this one from ever loading anything. It gets
+// a file of its own instead, in the benchmark folder. The settings that matter are given each time it starts anyway.
+static wchar_t g_settings[MAX_PATH];
+using CreateFileW_ = HANDLE (WINAPI *)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
+static CreateFileW_ g_createFile;
+static HANDLE WINAPI createFile(LPCWSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES security, DWORD how, DWORD flags, HANDLE model) {
+    if (size_t n = name ? wcslen(name) : 0; n > 10 && (name[n - 10] == L'\\' || name[n - 10] == L'/') && !_wcsicmp(name + n - 9, L"FFXIV.cfg")) name = g_settings;
+    return g_createFile(name, access, share, security, how, flags, model);
+}
+
+static void ownSettings() {
+    GetModuleFileNameW(nullptr, g_settings, MAX_PATH);         // ...\benchmark\game\ffxiv_dx11.exe
+    for (int up = 0; up < 2; up++) if (wchar_t *cut = wcsrchr(g_settings, L'\\')) *cut = 0;
+    wcscat_s(g_settings, L"\\FFXIV.cfg");
+    void *open = reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "CreateFileW"));
+    if (!open || MH_CreateHook(open, reinterpret_cast<void *>(createFile), reinterpret_cast<void **>(&g_createFile)) != MH_OK || MH_EnableHook(open) != MH_OK) log("settings hook failed");
+}
+
+extern "C" HRESULT WINAPI DirectInput8Create(HINSTANCE instance, DWORD version, REFIID iid, void **out, void *outer) {
+    static auto real = [] {
+        wchar_t path[MAX_PATH]; GetSystemDirectoryW(path, MAX_PATH); wcscat_s(path, L"\\dinput8.dll");
+        return reinterpret_cast<HRESULT(WINAPI *)(HINSTANCE, DWORD, REFIID, void **, void *)>(GetProcAddress(LoadLibraryW(path), "DirectInput8Create"));
+    }();
+    return real(instance, version, iid, out, outer);
+}
+
+BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, void *) {
+    if (reason != DLL_PROCESS_ATTACH) return TRUE;
+    DisableThreadLibraryCalls(module);
+    setlocale(LC_CTYPE, ".UTF8");       // for opening files. Only in here: this component has a C runtime of its own
+    g_slide = reinterpret_cast<u64>(GetModuleHandleW(nullptr)) - 0x140000000;
+    MH_Initialize();
+    ownSettings();
+    if (!pose::start()) log("pose hooks failed");
+    mirrorStart();
+    hook(0x140234a40, getAsync, &g_getAsync);
+    hook(0x140234ce0, getSync, &g_getSync);
+    hook(0x140217740, readSqPack, &g_readSqPack);
+    hook(0x140221af0, texLoad, &g_texLoad);
+    hook(0x14023dfb0, mdlLoad, &g_mdlLoad);
+    hook(0x140402960, createTarget, &g_createTarget);
+    hook(0x1405bfd30, eqpEntry, &g_eqpEntry);
+    hook(0x14058b0c0, eqdpEquip, &g_eqdpEquip);
+    hook(0x14058b1a0, eqdpAccessory, &g_eqdpAccessory);
+    hook(0x141687d80, cameraUpdate, &g_cameraUpdate);
+    hook(0x141604c70, appearance, &g_appearance);
+    hook(0x1403f9b00, present, &g_present);
+    hook(0x140404fb0, waitForCard, &g_waitForCard);
+    hook(0x141615360, animate, &g_animate);
+    // The benchmark allows one copy of itself: a lock of its own lets pictures be taken while the studio is open.
+    // The game's limit of two copies, the real one included, stays.
+    char *lock = at<char *>(0x141e696b8); DWORD before;
+    VirtualProtect(lock, 16, PAGE_READWRITE, &before);
+    sprintf_s(lock, 16, "b%lu", GetCurrentProcessId());
+    writeBlank();
+    readStartupFiles();
+    std::thread(run).detach();
+    return TRUE;
+}
