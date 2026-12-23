@@ -1,10 +1,55 @@
 using System.Globalization;
 using System.IO;
+using System.Text.Json.Serialization;
 
 namespace AetherFrame;
 
+/// <summary>A longer lens stands further away and shows as much. The near end of a shoe then isn't drawn larger than its far end.</summary>
+internal static class Lens
+{
+    /// <summary>The engine's angle of view from top to bottom, in degrees.</summary>
+    public const double Usual = .7 * 180 / Math.PI;
+    /// <summary>A long one, for proportions as in a photograph.</summary>
+    public const double Long = 14;
+    static double Half(double angle) => Math.Tan(angle * Math.PI / 360);
+    /// <summary>How many times further away it stands.</summary>
+    public static double Further(double angle) => Half(Usual) / Half(angle);
+
+    public static double? Parse(string[] values) => values switch
+    {
+        [] => null,
+        [var value] when double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double angle) && angle is >= 5 and <= 60 => angle,
+        _ => throw new ArgumentException($"Give --lens one angle of view from 5 to 60 degrees. The usual one is {Usual.ToString("0", CultureInfo.InvariantCulture)}, and a smaller one is longer.")
+    };
+
+    /// <summary>The engine's view command through another lens.</summary>
+    public static string Through(string view, double? angle)
+    {
+        if (angle is not { } lens) return view;
+        string[] fields = view.Split(' ');
+        fields[3] = (double.Parse(fields[3], CultureInfo.InvariantCulture) * Further(lens)).ToString("R", CultureInfo.InvariantCulture);
+        return string.Join(' ', fields) + FormattableString.Invariant($" lens {lens * Math.PI / 180:R}");
+    }
+}
+
+/// <summary>The words of a view: an angle or a side, then what to come closer to. The left and the right foot are two words.</summary>
+internal static class ViewWords
+{
+    public static string[] Split(string view)
+    {
+        if (view.Trim().ToLowerInvariant() is "left foot" or "right foot")
+            throw new ArgumentException($"Put an angle or a side before {view.Trim()}, as in \"45 {view.Trim()}\".");
+        string[] words = view.Split(' ');
+        return words.Length == 3 && $"{words[1]} {words[2]}".ToLowerInvariant() is "left foot" or "right foot" ? [words[0], words[1] + " " + words[2]] : words;
+    }
+}
+
 /// <summary>Angles in degrees, lengths in millimetres. Axes rotate with the character.</summary>
-internal sealed record CameraPose(double Yaw, double Pitch, double Distance, double X, double Y, double Z, bool Follow)
+/// <param name="Lens">The angle of view from top to bottom, if it isn't the usual one.</param>
+/// <param name="Foot">"left" or "right" goes along with that foot. X, Y and Z are then a point of the resting model: to her left, up and forward.</param>
+internal sealed record CameraPose(double Yaw, double Pitch, double Distance, double X, double Y, double Z, bool Follow,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? Lens = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Foot = null)
 {
     const double Rad = Math.PI / 180;
     static double Angle(double yaw) => Math.IEEERemainder(yaw, 360);
@@ -24,20 +69,53 @@ internal sealed record CameraPose(double Yaw, double Pitch, double Distance, dou
             throw new ArgumentException("Distance must be between 30 and 40,000 mm.");
         if (!(Math.Abs(X) <= 1e6 && Math.Abs(Y) <= 1e6 && Math.Abs(Z) <= 1e6))
             throw new ArgumentException("Use finite target coordinates within 1,000 metres of the character.");
+        if (Lens is { } lens && !(lens >= 2 && lens <= 90)) throw new ArgumentException("The angle of view must be between 2° and 90°.");
+        if (Foot is not (null or "left" or "right") || Foot != null && !Follow) throw new ArgumentException("Follow the left or the right foot.");
     }
 
     public string Command()
     {
         Validate();
-        return FormattableString.Invariant($"camera {Angle(Yaw)*Rad:R} {Pitch*Rad:R} {Distance/1000:R} {X/1000:R} {Y/1000:R} {Z/1000:R} {(Follow ? 1 : 0)}");
+        return FormattableString.Invariant($"camera {Angle(Yaw)*Rad:R} {Pitch*Rad:R} {Distance/1000:R} {X/1000:R} {Y/1000:R} {Z/1000:R} {(Foot == "right" ? 3 : Foot == "left" ? 2 : Follow ? 1 : 0)}")
+            + (Lens is { } lens ? FormattableString.Invariant($" {lens*Rad:R}") : "");
+    }
+
+    /// <summary>As much as this shows, from further away. A view that was kept may have a lens of its own.</summary>
+    public CameraPose Through(double? angle)
+    {
+        if (angle is not { } lens) return this;
+        var pose = this with { Distance = Distance * AetherFrame.Lens.Further(lens) / AetherFrame.Lens.Further(Lens ?? AetherFrame.Lens.Usual), Lens = lens };
+        if (pose.Distance is < 30 or > 40000)
+            throw new ArgumentException(FormattableString.Invariant($"With --lens {lens:0.##} the camera would stand {pose.Distance:0} mm away instead of {Distance:0}. It can stand 30 to 40,000 mm away: change the distance or the lens."));
+        pose.Validate();
+        return pose;
+    }
+
+    /// <summary>The same view, moved so that one dot of the picture is in its middle, and near. Through a longer lens, near is further away.</summary>
+    /// <remarks>Not for a view that goes along with a foot: its target is a point of the character at rest.</remarks>
+    public CameraPose Closer(FitMap map, int x, int y, double distance = 650)
+    {
+        double lens = Lens ?? AetherFrame.Lens.Usual;
+        double depth = 1000 / map.Visible[y * map.Width + x].InverseW;       // straight ahead, in millimetres
+        double half = Math.Tan(lens * Rad / 2) * depth, right = (2 * (x + .5) / map.Width - 1) * half * map.Width / map.Height, up = (1 - 2 * (y + .5) / map.Height) * half;
+        double yaw = Yaw * Rad, pitch = Pitch * Rad, back = Distance - depth;
+        double sy = Math.Sin(yaw), cy = Math.Cos(yaw), sp = Math.Sin(pitch), cp = Math.Cos(pitch);
+        return this with
+        {
+            Distance = Math.Min(distance * AetherFrame.Lens.Further(lens), Distance),
+            X = X + back * sy * cp + right * cy - up * sy * sp,
+            Y = Y + back * sp + up * cp,
+            Z = Z + back * cy * cp - right * sy - up * cy * sp,
+        };
     }
 
     public static CameraPose Parse(string[] values)
     {
-        if (values.Length is not (6 or 7) || (values.Length == 7 && !values[6].Equals("follow", StringComparison.OrdinalIgnoreCase)))
-            throw new ArgumentException("Use --camera yaw pitch distance x y z [follow] in degrees and millimetres.");
+        string along = string.Join(' ', values.Skip(6)).ToLowerInvariant();
+        if (values.Length < 6 || along is not ("" or "follow" or "follow left foot" or "follow right foot"))
+            throw new ArgumentException("Use --camera yaw pitch distance x y z [follow [left foot | right foot]] in degrees and millimetres.");
         double N(int i) => double.Parse(values[i], NumberStyles.Float, CultureInfo.InvariantCulture);
-        var pose = new CameraPose(N(0), N(1), N(2), N(3), N(4), N(5), values.Length == 7);
+        var pose = new CameraPose(N(0), N(1), N(2), N(3), N(4), N(5), along != "", Foot: along.Contains("left") ? "left" : along.Contains("right") ? "right" : null);
         pose.Validate();
         return pose;
     }
@@ -45,12 +123,12 @@ internal sealed record CameraPose(double Yaw, double Pitch, double Distance, dou
     public static CameraPose Read(string reply)
     {
         var a = reply.Split(' ');
-        if (a.Length != 7 || a[6] is not ("0" or "1"))
+        if (a.Length is not (7 or 8) || a[6] is not ("0" or "1" or "2" or "3"))
             throw new InvalidDataException($"The renderer did not return a camera position. {reply}");
         double N(int i) => double.Parse(a[i], NumberStyles.Float, CultureInfo.InvariantCulture);
         // The native minimum distance of 0.03f rounds to just under 30 mm.
         var pose = new CameraPose(Angle(N(0)/Rad), N(1)/Rad, Math.Clamp(N(2)*1000, 30, 40000),
-            N(3)*1000, N(4)*1000, N(5)*1000, a[6] == "1");
+            N(3)*1000, N(4)*1000, N(5)*1000, a[6] != "0", a.Length == 8 ? N(7)/Rad : null, a[6] switch { "2" => "left", "3" => "right", _ => null });
         pose.Validate();
         return pose;
     }
@@ -59,7 +137,8 @@ internal sealed record CameraPose(double Yaw, double Pitch, double Distance, dou
     {
         if (Math.Abs(Angle(Yaw - actual.Yaw)) > .0001 || Math.Abs(Pitch - actual.Pitch) > .0001 ||
             Math.Abs(Distance - actual.Distance) > .01 || Math.Abs(X - actual.X) > .01 ||
-            Math.Abs(Y - actual.Y) > .01 || Math.Abs(Z - actual.Z) > .01 || Follow != actual.Follow)
+            Math.Abs(Y - actual.Y) > .01 || Math.Abs(Z - actual.Z) > .01 || Follow != actual.Follow ||
+            Foot != actual.Foot || Math.Abs((Lens ?? AetherFrame.Lens.Usual) - (actual.Lens ?? AetherFrame.Lens.Usual)) > .0001)
             throw new InvalidDataException($"Camera readback differs from the requested view. Received {actual}.");
     }
 }

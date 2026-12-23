@@ -38,6 +38,9 @@ The window has four sections on the left:
               that look closer.
 Save picture, above the picture, puts it into your Pictures folder, in a folder
 AetherFrame. The arrow beside it has other shapes and larger sizes.
+My views, beside the close-ups, has a view of the left and of the right foot
+that stays on that shoe in every pose, and a longer lens for true proportions.
+It also keeps views of your own.
 
 The line at the bottom left of the studio says which version you have, and when
 there is a newer one. Click it to see what is new. If you then click Update now,

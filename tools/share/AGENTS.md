@@ -62,6 +62,7 @@ moment and the view, such as `Sprint 14, front hips.png`.
 | What did my change do? | `--before old.pmp` |
 | Does skin come through the cloth? | `--materials Real Clipping` |
 | Which triangles meet there? | `--materials Clipping --source peak` |
+| How does one shoe look in every pose? | `--views "45 left foot" "90 left foot" --hide right` |
 | How much room is under the cloth? | `--materials Clearance` |
 | Did my fix break another pose? | `--before old.pmp --regression --repeat 2` |
 | Do two pieces of the garment touch? | `--list-meshes`, then `--layers A B` |
@@ -88,8 +89,15 @@ times in `timeline.json`.
 **Views.** `front`, `left`, `back`, `right` or an angle such as `45` or `320`. Add `Face`,
 `Shoulders`, `Chest`, `Hips` or `Feet` to come closer, as in `--views "front hips" "320 hips"`.
 Skirts and trousers need `hips`; the whole figure is too small to judge a hem.
+For shoes, `left foot` and `right foot`, after an angle as in `45 left foot`, go along with that foot, so
+the shoe is in the picture in every pose. The cuff of a tall boot can be outside it. `feet` stays under
+the hips and often holds no shoe when the character sits or runs.
 `--camera <yaw> <pitch> <distance> <x> <y> <z> [follow]`, in degrees and millimetres from the
-feet, points anywhere: `--camera 0 2 230 0 1098 95` is close to the waist, from the front.
+feet, points anywhere: `--camera 0 2 230 0 1098 95` is close to the waist, from the front. With `follow left foot`
+or `follow right foot` at the end, `x y z` is a point of the resting model instead: to the character's left, up and
+forward, in millimetres. For the right foot `x` is negative. The camera looks at that point wherever the foot takes it. Blender's (x, y, z) in metres is 1000x 1000z -1000y.
+`--lens 14` looks through a longer lens from further away and shows as much. Use it to compare
+proportions with a product photograph: up close, the near end of a boot is drawn a third larger than the far end.
 
 **Poses.** `--pose "Left knee up" "Arms up" "Bend forward"`, or turns of single bones in
 degrees: `--pose "j_asi_a_l -70 0 0, j_asi_b_l 20 0 0"`. Bones that the clothes bring work
@@ -120,8 +128,8 @@ Several can follow each other: `--materials Real Parts Mirror`. The skin has the
 Smooth look. `--skin Game` shows it as the game does, to compare with a screenshot or to judge a
 seam between skin and cloth.
 
-**Which pieces.** `--hide top.3.2` hides a piece, `--only-set 6243` wears only one item of a
-package that has several.
+**Which pieces.** `--hide top.3.2` hides a piece, `--hide right` all that is worn on the right, with the skin of that arm and leg, and
+`--hide sho.right` one shoe. `--only-set 6243` wears only one item of a package that has several.
 
 ## Reading the checks
 
@@ -152,6 +160,12 @@ hands, or `nothing but hands`.
 
 The `.json` beside each Clipping picture lists every spot under `Spots`, and the deepest pixel of
 each body part under `Regions`, with depth and piece. Their `X` and `Y` are what `--source` takes.
+
+`Not measured: shoes (sho) not in this picture` means that nothing was checked: choose another view.
+`hidden in this picture` says that something is in front, and `with only 1% of the shoes (sho) in it` that
+next to nothing was checked. In the JSON files `Pixels` is `null` when nothing was measured. In
+`timeline.json`, `Unseen` is `true` for a picture without the clothes, or with hardly any of them, also where
+`Pixels` is 0: don't count it as clean. In the `.json` of a picture, `Unseen` lists the slots that nobody sees.
 
 No colour in one view means only that. Check the poses that stretch the piece: sitting for
 skirts and hips, `Sprint 4` and `Sprint 14` for legs, `Arms up` for tops.
@@ -187,6 +201,7 @@ it names. `regression.html` is the same report for the user.
 - **Variable**: the repeats overlap. Look before you decide, or repeat more often.
 - **Stable**: as much skin shows as before, so a fault is still there. **Clear**: none shows in
   either version.
+- **Unseen**: none shows because the clothes aren't in the picture, or hardly. Give that case another view.
 - Use at least `--repeat 2`. One capture can't show how much the cloth's own motion varies.
 
 For checks of your own, give a file: `--regression suite.json`.
@@ -288,7 +303,9 @@ copyright line, so whoever shares them should credit Square Enix.
 | Warning: ... without the skin of another body | The outfit was made for a body that `Setup.cmd` can't add. It shows only if its package brings that skin along. |
 | Warning: ... a file of the skin isn't here | The package brings a skin that uses this file, but not the file. Whoever makes the outfit has to add it. |
 | A clan, `before` or `after` in front of such a warning | It is only about those pictures. The others are complete. |
-| "Not measured" or "parts are missing" beside a measurement | One of these warnings is at the start of the run. `LeftOut` in the `.json` file names the missing pieces. |
+| "Not measured: parts are missing", or "parts are missing" beside a measurement | One of these warnings is at the start of the run. `LeftOut` in the `.json` file names the missing pieces. |
+| "Not measured: ... not in this picture" or "Not measured: ... hidden in this picture" | Nothing was checked, so this says nothing about the fit. The camera doesn't see those clothes: choose another view. |
+| "not in this picture" or "hidden in this picture" beside a measurement | Those clothes weren't checked in this picture: choose another view for them. The others were, and overlap that is listed is real. A piece that is all under the skin is hidden too. |
 | "..." isn't one of: ... | Take a name from that list. |
 | A place such as Lake or Salon isn't in the list | Its files are missing. `pictures.cmd --version` says how to bring them back. |
 | Nothing is printed for minutes | Another picture run goes first. Wait. |
@@ -319,7 +336,11 @@ Tell them about these when it helps. Some have no counterpart in `pictures.cmd`.
 - **Check fit** looks for skin that shows through in five poses from four sides, and brings the
   user to the worst spots. **Look closer** has the measurements above except `--bend`, to point at with
   the mouse, and compares two packages.
-- **My views, Keep this view** saves a view by name. Use it with `--views "@Name"`.
+- **My views** has **Left foot** and **Right foot**, which stay on that foot in every pose, and **Long lens**, which
+  shows as much from further away. **Keep this view** saves a view by name, with its foot and its lens. Use it
+  with `--views "@Name"`.
+- **Check fit, Hide parts** hides parts of the clothes and of the skin. **Hide left side** and **Hide right side** leave
+  one shoe of a pair.
 - **Save picture** saves what the picture shows, up to three times larger, in the user's Pictures folder.
 - **Ctrl+Z** undoes what the user changed in the window, up to 100 steps back, and **Ctrl+Y** redoes it.
 

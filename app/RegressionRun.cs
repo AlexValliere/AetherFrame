@@ -9,7 +9,8 @@ namespace AetherFrame;
 /// <summary>Paired native captures, with a new simulation lead-in for every case and repeat.</summary>
 internal static class RegressionRun
 {
-    internal sealed record Version(List<Outfit> Outfits, string[] Hide)
+    /// <param name="Given">How many of the outfits, the last ones, were given as packages. The others are a design's own. 0 for all.</param>
+    internal sealed record Version(List<Outfit> Outfits, string[] Hide, int Given = 0)
     {
         public string Label => string.Join(" + ", Outfits.Select(o => Path.GetFileName(o.Source)));
         public object[] Manifest() => Outfits.Select(o => new
@@ -31,10 +32,10 @@ internal static class RegressionRun
     sealed record View(string Name, string Command, CameraPose? Preset);
     sealed record Test(RegressionSuite.Case Case, int Id, BoneTurn[] Turns, View[] Views);
     sealed record Capture(string Picture, string Original, int Motion, MotionSample Time, CameraPose Camera,
-        int Take, string Version, Dictionary<string, Sample> Regions)
+        int Take, string Version, Dictionary<string, Sample> Regions, bool Unseen)
     {
         public Sample Region(string name) => Regions.GetValueOrDefault(name) ??
-            new(Picture, Original, 0, 0, null, null, null);
+            new(Picture, Original, 0, 0, null, null, null, Unseen: Unseen);
     }
 
     static Test[] Prepare(RegressionSuite suite, Dictionary<string, CameraPose> presets, int wearer)
@@ -43,7 +44,7 @@ internal static class RegressionRun
         {
             if (!name.StartsWith('@'))
             {
-                if (name.Split(' ').Length > 2 || name.Any(char.IsControl))
+                if (ViewWords.Split(name).Length > 2 || name.Any(char.IsControl))
                     throw new ArgumentException($"Invalid view {name}.");
                 string command = Pictures.ViewOf(name, wearer);
                 if (command.Contains("Infinity") || command.Contains("NaN")) throw new ArgumentException("Use a finite camera angle.");
@@ -129,6 +130,7 @@ internal static class RegressionRun
                 var mesh = new MeshVisibility(version.Hide) { TraceSources = true };
                 foreach (string line in Wardrobe.Commands(version.Outfits, gear, look, Display.Real, headOnly, onlySet, hideTail, mesh))
                     await Ask(line);
+                string[] pieces = Pictures.Pieces(version.Outfits, version.Given, onlySet, headOnly);
                 // A redraw can truncate the first motion lead-in while equipment loads.
                 // Finish that redraw in an unscored idle frame on both packages.
                 await Ask("pose clear");
@@ -161,13 +163,13 @@ internal static class RegressionRun
                             if (c.Last >= actual.Count) throw new ArgumentException($"{c.Motion} ends at {actual.Count - 1}.");
                             string stem = $"case-{t+1:D2}-f{f:D4}-v{v+1:D2}-r{r:D2}-{label}";
                             string picture = stem + ".png", original = stem + "-original.png";
-                            var overlay = new FitOverlay(path, names: (mesh.Sections, mesh.Sources));
+                            var overlay = new FitOverlay(path, names: (mesh.Sections, mesh.Sources), pieces: pieces);
                             overlay.Save(Path.Combine(folder, picture));
                             using (var file = File.Create(Path.Combine(folder, original)))
                                 new PngBitmapEncoder { Frames = { BitmapFrame.Create(overlay.Original) } }.Save(file);
                             var groups = Measure(overlay.Map, mesh, picture, original);
                             if (!captures.TryGetValue((t, f, v), out var list)) captures[(t, f, v)] = list = [];
-                            list.Add(new(picture, original, test.Id, actual, camera, r, label, groups));
+                            list.Add(new(picture, original, test.Id, actual, camera, r, label, groups, overlay.Unseen));
                         }
                     }
                 }

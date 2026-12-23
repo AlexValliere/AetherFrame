@@ -11,6 +11,8 @@ std::string posing(std::istream &in);   // the pose command
 bool changed();                         // whether the pose changed since last asked
 std::string bones();                    // main thread
 int find(const char *bone);             // its number in the body's skeleton, or -1
+bool carry(const char *bone, float (&point)[3]);    // moves a point of the resting model to where the bone has taken it. False without that bone. Main thread
+bool carryBack(const char *bone, float (&way)[3]);  // the way that such a point has to go in the resting model, to go this way where the bone has taken it
 std::string wetting(std::istream &in);  // the wet command
 
 }

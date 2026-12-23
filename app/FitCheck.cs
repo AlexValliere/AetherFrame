@@ -32,7 +32,8 @@ internal static class FitCheck
 
     /// <param name="Looked">How many pictures were measured.</param>
     /// <param name="Hands">In some, only a hand goes into the clothes, as when it rests on a skirt. Those don't count.</param>
-    public sealed record Result(int Looked, Fault[] Faults, int Hands)
+    /// <param name="Unseen">In some, the clothes aren't in the picture, or hardly. Nothing is known about those.</param>
+    public sealed record Result(int Looked, Fault[] Faults, int Hands, int Unseen = 0)
     {
         /// <summary>The animation that was looked at, how many frames it has, and how many frames lie between two that were measured.</summary>
         public int Motion { get; init; }
@@ -68,16 +69,16 @@ internal static class FitCheck
     }
 
     /// <summary>The animation that plays, as it is seen now.</summary>
-    public static async Task<Result> Motion(Func<string, Task<string>> ask, MeshVisibility mesh, MotionSample now, Action<int, int> progress)
+    /// <param name="pieces">The slots of the clothes that are checked, as in sho. The camera may look elsewhere.</param>
+    public static async Task<Result> Motion(Func<string, Task<string>> ask, MeshVisibility mesh, string[] pieces, MotionSample now, Action<int, int> progress)
     {
         int step = Math.Max(1, (int)Math.Ceiling(now.Count / (double)MostFrames)), count = (now.Count + step - 1) / step;
-        using var measure = new Measuring(ask, mesh, count, progress);
-        var view = CameraPose.Read(await ask("camera"));
+        using var measure = new Measuring(ask, mesh, count, progress, pieces);
         for (int i = 0; i < count; i++)
         {
             // hair and cloth play through what lies between, so that they hang as in motion
             await ask(FormattableString.Invariant($"moment {i * step / 30.0:R} {(i == 0 ? 80 : step)}"));
-            await measure.Take(-1, 0, now.Motion, i * step, view);
+            await measure.Take(-1, 0, now.Motion, i * step);
         }
         return await measure.Done() with { Motion = now.Motion, Count = now.Count, Step = step };
     }
@@ -92,31 +93,34 @@ internal static class FitCheck
     }
 
     /// <summary>Measures the pictures while the engine already makes the next ones: it is much faster than the measuring.</summary>
-    sealed class Measuring(Func<string, Task<string>> ask, MeshVisibility mesh, int count, Action<int, int> progress) : IDisposable
+    sealed class Measuring(Func<string, Task<string>> ask, MeshVisibility mesh, int count, Action<int, int> progress, string[]? pieces = null) : IDisposable
     {
         readonly DirectoryInfo folder = Directory.CreateTempSubdirectory(Folder);
         readonly List<Fault> faults = [];
-        readonly Queue<Task<(Fault? Fault, bool Hand)>> looking = [];
-        int taken, done, hands;
+        readonly Queue<Task<(Fault? Fault, bool Hand, bool Unseen)>> looking = [];
+        int taken, done, hands, unseen;
         bool quick;
 
         async Task Collect(int left)
         {
             while (looking.Count > left)
             {
-                var (fault, hand) = await looking.Dequeue();
+                var (fault, hand, away) = await looking.Dequeue();
                 if (fault != null) faults.Add(fault);
                 if (hand) hands++;
+                if (away) unseen++;
                 progress(++done, count);
             }
         }
 
-        public async Task Take(int moment, int side, int motion, int frame, CameraPose view)
+        /// <param name="view">From where it is seen, if that is known. A camera that goes along with a foot is somewhere else in each frame.</param>
+        public async Task Take(int moment, int side, int motion, int frame, CameraPose? view = null)
         {
             string path = Path.Combine(folder.FullName, $"{taken}.bmp");
             await ask("trace " + path);
             var shown = MotionSample.Parse(await ask("moment"));
             shown.Verify(motion, frame);
+            view ??= CameraPose.Read(await ask("camera now"));
             // The first picture waited until everything was loaded and settled. The others only need her shape.
             if (!quick) { quick = true; await ask("wait none"); }
             taken++;
@@ -126,23 +130,29 @@ internal static class FitCheck
             looking.Enqueue(Task.Run(() => Look(path, moment, side, motion, frame, view)));
         }
 
-        (Fault?, bool) Look(string path, int moment, int side, int motion, int frame, CameraPose view)
+        (Fault?, bool, bool) Look(string path, int moment, int side, int motion, int frame, CameraPose view)
         {
             var (width, height) = PictureSize.Of(path);
             var map = new FitMap(width, height, FitMap.Read(path + ".fit"));
             map.Name(mesh.Sections, mesh.Sources);
+            bool away = false;
+            if (pieces != null && mesh.Sources is { } sources)
+            {
+                map.Find(sources);
+                away = new Sight(map, pieces) is { Nothing: true } or { Hardly: true };
+            }
             File.Delete(path);
             File.Delete(path + ".fit");
             double least = Math.Max(4, LeastPixels * Math.Pow(height / PictureHeight, 2));
             var seen = map.Shares.Where(s => s.Millimetres >= Least && s.Pixels >= least).ToList();
-            if (seen.Find(s => !s.Hand) is not { } worst) return (null, seen.Count > 0);
-            return (new(moment, side, motion, frame, worst.Region, worst.Millimetres, worst.Pixels, Closer(view, map, worst.X, worst.Y)), false);
+            if (seen.Find(s => !s.Hand) is not { } worst) return (null, seen.Count > 0, away);
+            return (new(moment, side, motion, frame, worst.Region, worst.Millimetres, worst.Pixels, view.Closer(map, worst.X, worst.Y)), false, false);
         }
 
         public async Task<Result> Done()
         {
             await Collect(0);
-            return new(taken, [.. faults], hands);
+            return new(taken, [.. faults], hands, unseen);
         }
 
         public void Dispose()
@@ -150,24 +160,5 @@ internal static class FitCheck
             // a picture that is still being measured has its files open
             Task.WhenAll(looking).ContinueWith(_ => { try { folder.Delete(true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } });
         }
-    }
-
-    /// <summary>The engine's angle of view from top to bottom, in radians.</summary>
-    const double Fov = .7;
-
-    /// <summary>The same view, moved so that one dot of the picture is in its middle, and near.</summary>
-    public static CameraPose Closer(CameraPose view, FitMap map, int x, int y, double distance = 650)
-    {
-        double depth = 1000 / map.Visible[y * map.Width + x].InverseW;       // straight ahead, in millimetres
-        double half = Math.Tan(Fov / 2) * depth, right = (2 * (x + .5) / map.Width - 1) * half * map.Width / map.Height, up = (1 - 2 * (y + .5) / map.Height) * half;
-        double yaw = view.Yaw * Math.PI / 180, pitch = view.Pitch * Math.PI / 180, back = view.Distance - depth;
-        double sy = Math.Sin(yaw), cy = Math.Cos(yaw), sp = Math.Sin(pitch), cp = Math.Cos(pitch);
-        return view with
-        {
-            Distance = Math.Min(distance, view.Distance),
-            X = view.X + back * sy * cp + right * cy - up * sy * sp,
-            Y = view.Y + back * sp + up * cp,
-            Z = view.Z + back * cy * cp - right * sy - up * cy * sp,
-        };
     }
 }

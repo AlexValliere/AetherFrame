@@ -8,7 +8,9 @@ namespace AetherFrame;
 public record Weather(string Name, int Id) { public sealed override string ToString() => Name; }
 public record Motion(string Kind, string Name, int Id) { public sealed override string ToString() => Name; }
 public record Dye(string Name, int Id, Brush Color) { public sealed override string ToString() => Name; }
-public record Shot(string Name, string View);
+/// <param name="Lens">An angle of view, for a shot that needs a longer lens. The distance is as with the usual one.</param>
+/// <param name="Along">What the camera goes along with in any pose, as the engine calls it, if that isn't the hips.</param>
+public record Shot(string Name, string View, double? Lens = null, string Along = "");
 /// <summary>A character: her name, her 26 appearance bytes, and her voice when it is known (0 when it isn't).</summary>
 public record Appearance(string Name, byte[] Bytes, int Voice = 0)
 {
@@ -21,12 +23,13 @@ public record Appearance(string Name, byte[] Bytes, int Voice = 0)
 /// <summary>What the benchmark's data offers.</summary>
 static class Lists
 {
-    /// <summary>Yaw, pitch, distance, and the point looked at from the feet.</summary>
+    /// <summary>Yaw, pitch, distance, and the point looked at from the feet. For one foot, a point of the resting model.</summary>
     public static readonly Shot[] Shots =
     [
         new("Full", "0.25 0.08 3.2 0 0.85 0"), new("Back", "3.4 0.08 3.2 0 0.85 0"), new("Face", "0.2 0.03 0.7 0 1.42 0"),
         new("Chest", "0.25 0.05 0.95 0 1.15 0"), new("Hips", "0.25 0.05 1.1 0 0.8 0"), new("Feet", "0.6 0.2 0.9 0 0.12 0"),
-        new("Shoulders", "0.25 0.12 0.62 0 1.27 0"),
+        new("Shoulders", "0.25 0.12 0.62 0 1.27 0", Along: "neck"),
+        new("Left foot", "0.6 0.12 0.9 0.095 0.07 0.03", Lens.Long, "left"), new("Right foot", "-0.6 0.12 0.9 -0.095 0.07 0.03", Lens.Long, "right"),
     ];
 
     public static readonly Motion[] Motions =

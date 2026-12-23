@@ -10,23 +10,30 @@ namespace AetherFrame;
 
 internal sealed partial class MotionViewer : Window
 {
-    sealed record Capture(MotionSample Time, string Real, string Map, int Pixels, float Peak);
+    /// <param name="Says">What was found, or why nothing is known.</param>
+    /// <param name="Unseen">The clothes aren't in the picture, or hardly.</param>
+    sealed record Capture(MotionSample Time, string Real, string Map, int Pixels, float Peak, string Says, bool Unseen);
     readonly List<Capture> frames = [];
     readonly Func<string, Task<string>> send;
     readonly MotionSample current;
-    readonly Func<SourceLookup> resolve;
-    SourceLookup? sources;
+    readonly Func<MeshVisibility> resolve;
+    readonly string[] pieces;
+    (SkinSections Sections, SourceLookup? Sources) names;
+    bool kept;              // the geometry of the frames with contact
     readonly DirectoryInfo cache;
     readonly Dispatcher worker;
     bool scanning, stop, closing;
     volatile int revision;
 
-    public MotionViewer(Func<string, Task<string>> send, MotionSample current, string title, Func<SourceLookup> resolve)
+    /// <param name="resolve">What is worn, with the source of each triangle.</param>
+    /// <param name="pieces">The slots of the clothes that are checked, as in sho.</param>
+    public MotionViewer(Func<string, Task<string>> send, MotionSample current, string title, Func<MeshVisibility> resolve, string[] pieces)
     {
         InitializeComponent();
         this.send = send;
         this.current = current;
         this.resolve = resolve;
+        this.pieces = pieces;
         ClipName.Text = title;
         Limits.Text = $"Frames 0–{current.Count - 1}   ·   30 fps   ·   paused at {current.Frame}";
         First.Text = Math.Max(0, current.Frame - 5).ToString();
@@ -54,9 +61,9 @@ internal sealed partial class MotionViewer : Window
         return reply;
     }
 
-    static Capture Measure(MotionSample actual, string bmp, bool trace)
+    static Capture Measure(MotionSample actual, string bmp, bool trace, (SkinSections, SourceLookup?) names, string[] pieces)
     {
-        var overlay = new FitOverlay(bmp);
+        var overlay = new FitOverlay(bmp, names: names, pieces: pieces);
         string real = Path.ChangeExtension(bmp, ".png"), map = Path.ChangeExtension(bmp, ".heat.png");
         using (var output = File.Create(real))
             new PngBitmapEncoder { Frames = { BitmapFrame.Create(overlay.Original) } }.Save(output);
@@ -65,7 +72,7 @@ internal sealed partial class MotionViewer : Window
         if (trace && overlay.Map.Spots.Count != 0) File.Move(bmp + ".fit", real + ".fit");
         else File.Delete(bmp + ".fit");
         var spots = overlay.Map.Spots;
-        return new(actual, real, map, spots.Sum(s => s.Pixels), spots.FirstOrDefault()?.Millimetres ?? 0);
+        return new(actual, real, map, spots.Sum(s => s.Pixels), spots.FirstOrDefault()?.Millimetres ?? 0, overlay.Summary, overlay.Unseen);
     }
 
     async void OnScan(object sender, RoutedEventArgs e)
@@ -91,16 +98,18 @@ internal sealed partial class MotionViewer : Window
         try
         {
             await worker.InvokeAsync(ClearFiles);
-            sources = Trace.IsChecked == true ? resolve() : null;
+            kept = Trace.IsChecked == true;
+            var mesh = resolve();
+            names = (mesh.Sections, mesh.Sources);
             for (int i = first; !stop && i <= last; i++)
             {
                 Status.Text = $"Scanning frame {i}   ·   {i - first + 1} of {last - first + 1}";
                 string path = Path.Combine(cache.FullName, $"{i}.bmp");
                 await Ask(MotionSample.Seek(i, i == first));
-                await Ask((sources == null ? "inspect " : "trace ") + path);
+                await Ask("trace " + path);
                 var actual = MotionSample.Parse(await Ask("moment"));
                 actual.Verify(current.Motion, i);
-                var capture = await worker.InvokeAsync(() => Measure(actual, path, sources != null));
+                var capture = await worker.InvokeAsync(() => Measure(actual, path, kept, names, pieces));
                 bool follow = frames.Count == 0 || Timeline.Value == frames.Count - 1;
                 frames.Add(capture);
                 Empty.Visibility = Visibility.Collapsed;
@@ -111,7 +120,8 @@ internal sealed partial class MotionViewer : Window
                 else if (frames.Count == 1) ShowFrame();
                 else Chart();
             }
-            Status.Text = $"{(stop ? "Stopped" : "Done")}   ·   {frames.Count} captured   ·   {frames.Count(f => f.Pixels > 0)} with contact";
+            Status.Text = $"{(stop ? "Stopped" : "Done")}   ·   {frames.Count} captured   ·   {frames.Count(f => f.Pixels > 0)} with contact" +
+                (frames.Count(f => f.Unseen) is > 0 and var unseen ? $"   ·   {unseen} without the clothes in the picture" : "");
         }
         catch (Exception ex) { Status.Text = $"Scan stopped. {ex.Message}"; }
         finally
@@ -125,6 +135,8 @@ internal sealed partial class MotionViewer : Window
         }
     }
 
+    static readonly Brush Unknown = new SolidColorBrush(Color.FromRgb(0x2B, 0x36, 0x42));
+
     void Chart()
     {
         var bars = new DrawingGroup();
@@ -134,8 +146,8 @@ internal sealed partial class MotionViewer : Window
             for (int i = 0; i < frames.Count; i++)
             {
                 float depth = frames[i].Peak;
-                double height = depth == 0 ? 2 : 5 + 20 * depth / FitMap.Limit;
-                var colour = depth switch { 0 => Brushes.SlateGray, < 1 => Brushes.Gold, < 3 => Brushes.Orange, _ => Brushes.Tomato };
+                double height = frames[i].Unseen ? 25 : depth == 0 ? 2 : 5 + 20 * depth / FitMap.Limit;
+                var colour = depth switch { 0 when frames[i].Unseen => Unknown, 0 => Brushes.SlateGray, < 1 => Brushes.Gold, < 3 => Brushes.Orange, _ => Brushes.Tomato };
                 dc.DrawRectangle(colour, null, new Rect(i + .04, 25 - height, .92, height));
             }
             dc.DrawRectangle(Brushes.White, null, new Rect(Timeline.Value, 0, 1, 3));
@@ -148,7 +160,7 @@ internal sealed partial class MotionViewer : Window
         if (frames.Count == 0) return;
         int index = (int)Timeline.Value, request = ++revision;
         var shot = frames[index];
-        InspectFrame.IsEnabled = !scanning && sources != null && shot.Pixels > 0;
+        InspectFrame.IsEnabled = !scanning && kept && shot.Pixels > 0;
         Previous.IsEnabled = index > 0;
         Next.IsEnabled = index + 1 < frames.Count;
         Chart();
@@ -164,16 +176,16 @@ internal sealed partial class MotionViewer : Window
             });
             if (request != revision) return;
             Picture.Source = image;
-            Metrics.Text = $"Frame {shot.Time.Frame}   ·   {shot.Time.Seconds:F3} s   ·   {shot.Pixels:N0} pixels   ·   peak {shot.Peak:F2} mm";
+            Metrics.Text = $"Frame {shot.Time.Frame}   ·   {shot.Time.Seconds:F3} s   ·   " + (shot.Unseen ? shot.Says : $"{shot.Pixels:N0} pixels   ·   peak {shot.Peak:F2} mm");
         }
         catch (Exception ex) { if (request == revision) Status.Text = ex.Message; }
     }
 
     void OnInspectFrame(object sender, RoutedEventArgs e)
     {
-        if (scanning || sources == null || frames.Count == 0) return;
+        if (scanning || !kept || frames.Count == 0) return;
         string path = frames[(int)Timeline.Value].Real;
-        try { new FitViewer(new FitOverlay(path), sources, path + ".fit") { Owner = this }.ShowDialog(); }
+        try { new FitViewer(new FitOverlay(path, names: names, pieces: pieces), names.Sources, path + ".fit") { Owner = this }.ShowDialog(); }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Inspect captured frame"); }
     }
 

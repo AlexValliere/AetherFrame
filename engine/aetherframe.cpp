@@ -250,38 +250,65 @@ static std::string g_scene;
 static Vec g_spot; static float g_facing, g_turn, g_lift;   // high heels raise the actor
 static float g_hour = 12; static int g_weather = -1;
 
-struct View { float yaw, pitch, distance; Vec target; };
+static constexpr float FOV = 0.7f;      // the angle of view from top to bottom, unless a view has another lens
+struct View { float yaw, pitch, distance; Vec target; float lens = FOV; };
 static View g_view{0, 0.08f, 3.2f, {0, 0.85f, 0}}, g_shown = g_view;   // target is relative to the actor's feet
-static constexpr float FOV = 0.7f;
 
 static void viewAxes(const View &v, Vec &back, Vec &right, Vec &up) {
     float cp = cosf(v.pitch), sp = sinf(v.pitch), sy = sinf(v.yaw + g_facing), cy = cosf(v.yaw + g_facing);
     back = {sy * cp, sp, cy * cp}; right = {cy, 0, -sy}; up = {-sy * sp, cp, -cy * sp};
 }
 
+// From her own axes to those of the place, or back with the opposite angle.
+static Vec turned(Vec v, float angle) { float s = sinf(angle), c = cosf(angle); return {v.x * c + v.z * s, v.y, v.z * c - v.x * s}; }
+
 static constexpr int HIPS = 1, HEAD = 46;
 static Vec bone(int index) {       // from the actor's feet
     u8 *o = static_cast<u8 *>(g_actor);
     for (int next : {0x100, 0xA0, 0x68, 0x140, 0x18}) if (!(o = field<u8 *>(o, next))) return {};
-    Vec at = field<Vec>(o, 0x30 * index);
-    float s = sinf(g_facing), c = cosf(g_facing);
-    return {at.x * c + at.z * s, at.y, at.z * c - at.x * s};
+    return turned(field<Vec>(o, 0x30 * index), g_facing);
 }
 
-static bool g_follow;              // keeps the hips where they are when standing
+// What the camera goes along with. WITH_HIPS keeps the hips where they are when standing, and WITH_NECK the base of the neck: the hips
+// say little about shoulders that lean forward. With a foot, the target is a point of the resting model instead, in the model's own axes, and the
+// camera looks at it wherever the foot has taken it. The shoe then keeps its place in the picture, seated or in the air.
+enum Along { NOTHING, WITH_HIPS, WITH_NECK, WITH_LEFT_FOOT, WITH_RIGHT_FOOT };
+static Along g_along;
 static const Vec NECK{0, 1.222f, -0.025f};         // where the base of her neck is when standing
-static bool g_followNeck;          // the base of the neck instead: the hips say little about shoulders that lean forward
-static Vec aim() {
-    if (!g_follow) return g_shown.target;
-    int neck = g_followNeck ? pose::find("j_sebo_c") : -1;
-    return neck < 0 ? g_shown.target + bone(HIPS) - Vec{0, 0.99f, 0} : g_shown.target + bone(neck) - NECK;
+static const Vec STANDING{0, 0.99f, 0};            // where the hips are then
+static const char *foot() { return g_along == WITH_LEFT_FOOT ? "j_asi_d_l" : g_along == WITH_RIGHT_FOOT ? "j_asi_d_r" : nullptr; }
+// She has no skeleton for a while when her clothes change. Until she is there again, the camera stays where she had it, or it would drop under the floor.
+static Vec hips() {
+    static Vec last = STANDING;
+    Vec now = bone(HIPS);
+    return now.y == 0 ? last : last = now;
+}
+static Vec aim(const View &v = g_shown) {
+    if (g_along == NOTHING) return v.target;
+    if (foot()) {
+        static Vec way{};               // how far the foot took the point, in the model's axes
+        Vec p = turned(v.target, -g_facing);
+        float point[]{p.x, p.y, p.z};
+        if (pose::carry(foot(), point)) way = Vec{point[0], point[1], point[2]} - p;
+        return turned(p + way, g_facing) + Vec{0, g_lift, 0};
+    }
+    int neck = g_along == WITH_NECK ? pose::find("j_sebo_c") : -1;
+    return neck < 0 ? v.target + hips() - STANDING : v.target + bone(neck) - NECK;
+}
+
+// How the target has to move for the camera to move like this. With a foot these differ, because the foot has turned the point since it was at rest.
+static Vec ofTarget(Vec move) {
+    if (!foot()) return move;
+    Vec m = turned(move, -g_facing);
+    float way[]{m.x, m.y, m.z};
+    return pose::carryBack(foot(), way) ? turned({way[0], way[1], way[2]}, g_facing) : move;
 }
 
 // The head's place and size in the picture.
 static std::string headSpot(UINT width, UINT height) {
     Vec back, right, up; viewAxes(g_shown, back, right, up);
     Vec head = bone(HEAD) + Vec{0, 0.06f + g_lift, 0} - aim();
-    float scale = height / 2 / tanf(FOV / 2) / (g_shown.distance - dot(head, back));
+    float scale = height / 2 / tanf(g_shown.lens / 2) / (g_shown.distance - dot(head, back));
     return std::to_string(width / 2 + dot(head, right) * scale) + " " + std::to_string(height / 2 - dot(head, up) * scale) + " " + std::to_string(0.22f * scale);
 }
 
@@ -300,7 +327,7 @@ static u64 cameraUpdate(u8 *lobby, u64 a, u64 b, u64 c) {
     field<u64>(camera, 0x38) |= 2;
     camera[0xEC] |= 1;
     if (u8 *render = field<u8 *>(camera, 0xE0)) {
-        field<float>(render, 0x1E8) = FOV;
+        field<float>(render, 0x1E8) = g_shown.lens;
         field<float>(render, 0x1F0) = std::clamp(g_shown.distance * 0.1f, 0.004f, 0.1f);
     }
     at<void (*)(u8 *)>(0x14057fa50)(camera);
@@ -311,8 +338,8 @@ static void zoom(float steps, float nx, float ny, float aspect) {
     // keeps whatever is under the pointer under the pointer
     Vec back, right, up; viewAxes(g_view, back, right, up);
     float before = g_view.distance, after = std::clamp(before * powf(0.86f, steps), 0.03f, 40.f);
-    float half = tanf(FOV / 2) * (before - after);
-    g_view.target = g_view.target + right * (nx * half * aspect) + up * (ny * half);
+    float half = tanf(g_view.lens / 2) * (before - after);
+    g_view.target = g_view.target + ofTarget(right * (nx * half * aspect) + up * (ny * half));
     g_view.distance = after;
 }
 
@@ -345,9 +372,9 @@ static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM w, LPARAM l
             g_view.pitch = std::clamp(g_view.pitch + dy * 0.006f, -1.5f, 1.5f);
         } else if (button == 2) {
             RECT r; GetClientRect(window, &r);
-            float scale = 2 * tanf(FOV / 2) * g_view.distance / std::max(1L, r.bottom);
+            float scale = 2 * tanf(g_view.lens / 2) * g_view.distance / std::max(1L, r.bottom);
             Vec back, right, up; viewAxes(g_view, back, right, up);
-            g_view.target = g_view.target - right * (dx * scale) + up * (dy * scale);
+            g_view.target = g_view.target + ofTarget(up * (dy * scale) - right * (dx * scale));
         }
         return 0;
     }
@@ -467,6 +494,7 @@ static void studioFrame() {
     g_shown.pitch += (g_view.pitch - g_shown.pitch) * ease;
     g_shown.distance += (g_view.distance - g_shown.distance) * ease;
     g_shown.target = g_shown.target + (g_view.target - g_shown.target) * ease;
+    g_shown.lens += (g_view.lens - g_shown.lens) * ease;
 }
 
 // ---- time -----------------------------------------------------------------------------
@@ -536,7 +564,7 @@ static std::pair<int, bool> slide(Vec to) {
         met = inAir() && to.y <= 0 ? LANDED : 0;
     } else at<void (*)(u8 *, u8 *, Vec *, Vec *)>(0x1416686f0)(how, result, &g_spot, &to);
     stuck = g_stage == FALLING && g_since > 0.3f && fabsf(g_spot.y - reached.y) <= 0.01f ? std::min(stuck + 1, 3) : 0;
-    g_shown.target.y += g_spot.y - reached.y;       // the camera follows up and down more softly
+    if (g_spot.y != reached.y) g_shown.target = g_shown.target + ofTarget({0, g_spot.y - reached.y, 0});       // the camera follows up and down more softly
     g_spot = reached;
     place();
     return {met, result[0x14] & 1};
@@ -790,43 +818,69 @@ static std::string command(const std::string &line) {
     if (verb == "hair") { in >> g_hair; return "ok"; }
     if (verb == "time") { in >> g_hour; return "ok"; }
     if (verb == "weather") { in >> g_weather; return "ok"; }
-    if (verb == "camera") {    // camera [yaw pitch distance x y z follow] in radians and metres, actor-local
+    // camera [<yaw> <pitch> <distance> <x> <y> <z> <follow> [<lens>]] in radians and metres, actor-local. follow is 0, 1 for the hips, and 2 or 3
+    // for the left or the right foot. The answer has the lens only if it isn't the usual one.
+    // camera now     answers what shows the same at this moment without a foot, going along with the hips. Measurements go on from there.
+    if (verb == "camera") {
         View v{}; int follow = 0;
         in >> std::ws;
-        bool set = !in.eof();
+        bool now = in.peek() == 'n', set = !now && !in.eof();
+        if (std::string word; now && (!(in >> word) || word != "now" || in >> word)) return "error unexpected camera values";
         if (set) {
             if (!(in >> v.yaw >> v.pitch >> v.distance >> v.target.x >> v.target.y >> v.target.z >> follow) ||
                 !std::isfinite(v.yaw) || !(std::abs(v.pitch) <= 1.5f) ||
                 !(v.distance >= 0.03f && v.distance <= 40.f) || !(std::abs(v.target.x) <= 1000.f) ||
-                !(std::abs(v.target.y) <= 1000.f) || !(std::abs(v.target.z) <= 1000.f) || (follow != 0 && follow != 1))
+                !(std::abs(v.target.y) <= 1000.f) || !(std::abs(v.target.z) <= 1000.f) || follow < 0 || follow > 3)
                 return "error invalid camera";
+            in >> std::ws;
+            if (!in.eof() && (!(in >> v.lens) || !(v.lens >= 0.02f && v.lens <= 2.f))) return "error invalid lens";
             in >> std::ws;
             if (!in.eof()) return "error unexpected camera values";
         }
         return onMainThread([&] {
-            float s = sinf(g_facing), c = cosf(g_facing);
             if (set) {
-                Vec p = v.target;
-                v.target = {p.x * c + p.z * s, p.y, p.z * c - p.x * s};
+                v.target = turned(v.target, g_facing);
                 g_view = g_shown = v;
-                g_follow = follow != 0; g_followNeck = false;
+                g_along = follow == 3 ? WITH_RIGHT_FOOT : follow == 2 ? WITH_LEFT_FOOT : follow ? WITH_HIPS : NOTHING;
             }
             // Read the intended endpoint, independent of easing and animated hip offsets.
-            Vec p = g_view.target;
+            bool plain = !now || g_along == NOTHING;
+            Vec p = turned(plain ? g_view.target : aim(g_view) - hips() + STANDING, -g_facing);
             std::ostringstream out;
             out.precision(9);
             out << g_view.yaw << ' ' << g_view.pitch << ' ' << g_view.distance << ' '
-                << p.x * c - p.z * s << ' ' << p.y << ' ' << p.z * c + p.x * s << ' ' << g_follow;
+                << p.x << ' ' << p.y << ' ' << p.z << ' ' << (!plain ? 1 : g_along == WITH_RIGHT_FOOT ? 3 : g_along == WITH_LEFT_FOOT ? 2 : g_along != NOTHING);
+            if (g_view.lens != FOV) out << ' ' << g_view.lens;
             return out.str();
         });
     }
-    if (verb == "view") {      // view <yaw> <pitch> <distance> <x> <y> <z> [follow [neck]]
-        View v; std::string follow, what; in >> v.yaw >> v.pitch >> v.distance >> v.target.x >> v.target.y >> v.target.z >> follow >> what;
-        g_view = v; g_followNeck = what == "neck"; g_follow = !follow.empty(); return "ok";
+    if (verb == "view") {      // view <yaw> <pitch> <distance> <x> <y> <z> [follow [neck | left | right]] [lens <radians>]     left and right are the feet
+        View v; Along along = NOTHING; std::string word;
+        in >> v.yaw >> v.pitch >> v.distance >> v.target.x >> v.target.y >> v.target.z;
+        while (in >> word) {
+            if (word == "follow") along = WITH_HIPS;
+            else if (word == "neck") along = WITH_NECK;
+            else if (word == "left") along = WITH_LEFT_FOOT;
+            else if (word == "right") along = WITH_RIGHT_FOOT;
+            else if (word != "lens" || !(in >> v.lens) || !(v.lens >= 0.02f && v.lens <= 2.f)) return "error unexpected " + word;
+        }
+        v.target = turned(v.target, g_facing);
+        g_view = v; g_along = along; return "ok";
+    }
+    if (verb == "lens") {      // lens [<radians>]     looks through another lens, from as far away as shows as much. The usual one without a number
+        float lens = FOV;
+        in >> std::ws;
+        if (!in.eof() && (!(in >> lens) || !(lens >= 0.02f && lens <= 2.f))) return "error invalid lens";
+        g_view.distance = std::clamp(g_view.distance * tanf(g_view.lens / 2) / tanf(lens / 2), 0.03f, 40.f);
+        g_view.lens = lens;
+        return "ok";
     }
     if (verb == "scene") {     // scene <x> <y> <z> <facing> <level path>
         Vec p; float facing; std::string path; in >> p.x >> p.y >> p.z >> facing >> path;
         return onMainThread([&] {
+            // The camera's target turns with her, as in turn(). One beside her, such as a foot, would be on her other side in a place that turns her round.
+            float by = facing + g_turn - g_facing;
+            for (View *v : {&g_view, &g_shown}) v->target = turned(v->target, by);
             g_spot = p; g_facing = facing + g_turn; enter(GROUND);
             if (path != g_scene) {
                 salon::active = salon::room(path);

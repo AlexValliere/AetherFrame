@@ -30,6 +30,8 @@
         <Button Content="Hide" Click="OnHideMatches" ToolTip="Hide all matching parts"/>
         <Button Content="Show" Click="OnShowMatches" Margin="6,0" ToolTip="Show all matching parts"/>
         <Button Content="Isolate" Click="OnIsolateMatches" ToolTip="Hide everything except the matching parts"/>
+        <Button x:Name="HideLeft" Content="Hide left side" Click="OnHideSide" Tag="left" Margin="18,0,6,0" ToolTipService.ShowOnDisabled="True" ToolTip="Hide the matching parts on the character’s left, such as one shoe of a pair. A part that crosses the middle stays"/>
+        <Button x:Name="HideRight" Content="Hide right side" Click="OnHideSide" Tag="right" ToolTipService.ShowOnDisabled="True" ToolTip="Hide the matching parts on the character’s right, such as one shoe of a pair. A part that crosses the middle stays"/>
       </StackPanel>
       <TextBlock x:Name="MatchCount" VerticalAlignment="Center" Foreground="#C0CFDC"/>
     </DockPanel>

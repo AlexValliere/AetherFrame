@@ -48,6 +48,10 @@ internal sealed class FitMap
     public Pixel[] Visible { get; }
     public List<Spot> Spots { get; } = [];
     public List<Share> Shares { get; } = [];
+    /// <summary>How much of what is worn in a slot is seen here, and which share of its triangles is within the picture, hidden or not.</summary>
+    public sealed record Presence(int Pixels, double Within);
+    /// <summary>By slot, once Find has run. A slot that isn't here wasn't drawn as solid cloth, so nothing is known about it.</summary>
+    public SortedDictionary<string, Presence> Worn { get; } = [];
     /// <summary>What is left of the overlap when hands don't count, if there is a hand among it.</summary>
     public (int Pixels, float Millimetres)? WithoutHands => Clearance != null || !Shares.Any(s => s.Hand) ? null :
         (Shares.Where(s => !s.Hand).Sum(s => s.Pixels), Shares.FirstOrDefault(s => !s.Hand)?.Millimetres ?? 0);
@@ -203,6 +207,35 @@ internal sealed class FitMap
         }
     }
 
+    /// <summary>Finds what is worn in this picture. A shoe that isn't in it has no overlap either.</summary>
+    public void Find(SourceLookup sources)
+    {
+        var slots = new string?[Pieces.Length];         // each draw is of one model
+        var found = new Dictionary<string, (int Pixels, int Within, int All)>();
+        for (int d = 0; d < Pieces.Length; d++)
+        {
+            if (Pieces[d] is not { Kind: Surface.Garment, Bind: { } p, Vertices: var v }) continue;
+            for (int i = 0; i < p.Length && slots[d] == null; i += 3) slots[d] = sources.SlotOf(p[i], p[i + 1], p[i + 2]);
+            if (slots[d] is not { } slot) continue;
+            var (pixels, within, all) = found.GetValueOrDefault(slot);
+            for (int i = 0; i < v.Length; i += 3)
+            {
+                if (p[i] == p[i + 1] || p[i + 1] == p[i + 2] || p[i + 2] == p[i]) continue;        // a hidden part
+                all++;
+                if (Inside(v[i].Clip) || Inside(v[i + 1].Clip) || Inside(v[i + 2].Clip)) within++;
+            }
+            found[slot] = (pixels, within, all);
+        }
+        foreach (ref readonly var pixel in Visible.AsSpan())
+            if (pixel.InverseW > 0 && slots[pixel.Draw] is { } slot)
+                found[slot] = found[slot] with { Pixels = found[slot].Pixels + 1 };
+        Worn.Clear();
+        foreach (var (slot, (pixels, within, all)) in found)
+            if (all > 0) Worn[slot] = new(pixels, Math.Round(within / (double)all, 4));
+
+        static bool Inside(Vector4 clip) => clip.W > 0 && Math.Abs(clip.X) <= clip.W && Math.Abs(clip.Y) <= clip.W;
+    }
+
     public bool GarmentAt(int i) => Visible[i].InverseW > 0 && Pieces[Visible[i].Draw].Kind == Surface.Garment;
 
     Hit Sample(int draw, int triangle, Vector3 weights, float scale)
@@ -306,4 +339,58 @@ internal sealed class FitMap
         }
         Spots.Sort((a, b) => b.Millimetres.CompareTo(a.Millimetres));
     }
+}
+
+/// <summary>What a picture can say about the clothes that are checked. A shoe that isn't in it has no overlap either.</summary>
+internal sealed class Sight
+{
+    static readonly Dictionary<string, string> Names = new()
+    {
+        ["met"] = "head gear", ["top"] = "top", ["glv"] = "gloves", ["dwn"] = "legwear", ["sho"] = "shoes",
+        ["ear"] = "earrings", ["nek"] = "necklace", ["wrs"] = "bracelets", ["rir"] = "right ring", ["ril"] = "left ring"
+    };
+    /// <summary>What the clothes of a slot are called, such as "shoes".</summary>
+    public static string Called(string slot) => Names.GetValueOrDefault(slot, slot);
+    /// <summary>With less than this share of a piece within the picture, and less than this share of the picture filled with it, next to
+    /// nothing is known about it: the tip of a heel, or a cuff. A close view of a strap fills the picture.</summary>
+    const double Least = .1, LeastOfPicture = .03;
+
+    readonly FitMap map;
+    readonly bool incomplete;
+    readonly string[] known;        // see-through or hidden parts aren't captured, so nothing can be said of them
+    readonly bool found;
+    /// <summary>The slots of those clothes that nobody sees here.</summary>
+    public string[] Unseen { get; }
+
+    /// <param name="incomplete">The engine couldn't show some of the clothes, so they aren't captured either.</param>
+    public Sight(FitMap map, string[] pieces, bool incomplete = false)
+    {
+        (this.map, this.incomplete) = (map, incomplete);
+        known = [.. pieces.Where(map.Worn.ContainsKey)];
+        found = map.Spots.Count > 0 || map.Clearance is { Pixels: > 0 };
+        Unseen = [.. known.Where(s => map.Worn[s].Pixels == 0)];
+    }
+
+    /// <summary>None of the clothes is seen, and nothing was measured: "no overlap" would sound as if they fitted. Overlap can be found
+    /// without them, on a stocking that is all under the skin or on the rest of the outfit.</summary>
+    public bool Nothing => !found && known.Length > 0 && Unseen.Length == known.Length;
+    /// <summary>Why nothing is known, if nothing was found and that says nothing. Skin that is found is always reported, and so is a map of the skin's sections.</summary>
+    public string Unknown => found || map.Regions != null ? "" :
+        string.Join("; ", new[] { incomplete ? "parts are missing" : "", Nothing ? Missing : "" }.Where(t => t != ""));
+    public bool Hardly => !found && !Nothing && known.Length > 0 && known.All(Barely);
+    bool Barely(string slot) => map.Worn[slot] is var worn &&
+        (worn.Pixels == 0 || worn.Within < Least && worn.Pixels < LeastOfPicture * map.Width * map.Height);
+
+    /// <summary>Which clothes aren't seen, and whether something hides them or the camera looks elsewhere.</summary>
+    public string Missing
+    {
+        get
+        {
+            var behind = Unseen.Where(s => map.Worn[s].Within > 0).ToArray();
+            var outside = Unseen.Except(behind).ToArray();
+            return string.Join("; ", new[] { outside.Length > 0 ? Said(outside) + " not in this picture" : "", behind.Length > 0 ? Said(behind) + " hidden in this picture" : "" }.Where(t => t != ""));
+        }
+    }
+    public string Little => string.Join(", ", known.Except(Unseen).Select(s => FormattableString.Invariant($"only {map.Worn[s].Within * 100:0.#}% of the {Said([s])}")));
+    static string Said(string[] slots) => string.Join(", ", slots.Select(s => $"{Names.GetValueOrDefault(s, s)} ({s})"));
 }

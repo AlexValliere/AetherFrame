@@ -20,6 +20,7 @@ internal partial class CameraEditor : Window
         this.preview = preview;
         Presets = new(presets, StringComparer.OrdinalIgnoreCase);
         InitializeComponent();
+        Follow.ItemsSource = new[] { "Nothing", "Hips", "Left foot", "Right foot" };
         Height = Math.Min(Height, SystemParameters.WorkArea.Height - 20);
         Loaded += (_, _) =>
         {
@@ -32,11 +33,17 @@ internal partial class CameraEditor : Window
         RefreshViews();
         later.Tick += (_, _) => Preview();
         Closed += (_, _) => later.Stop();
-        foreach (var box in new[] { Yaw, Pitch, Distance, Side, HeightField, Depth })
+        foreach (var box in new[] { Yaw, Pitch, Distance, Side, HeightField, Depth, LensField })
             box.TextChanged += (_, _) => { later.Stop(); later.Start(); };
-        Follow.Click += (_, _) => Preview();
+        Follow.SelectionChanged += (_, _) => { ShowTarget(); if (!filling) Preview(); };
         ViewName.TextChanged += (_, _) => UpdateSave();
     }
+
+    bool filling;
+    double lens = Lens.Usual;           // that the distance in its field belongs to
+
+    /// <summary>With a foot, the target is a point of the character at rest.</summary>
+    void ShowTarget() => TargetTitle.Text = Follow.SelectedIndex > 1 ? "Target on the character at rest, from between the feet" : "Target relative to the character’s feet";
 
     // Keep the exact captured value when an unrelated field changes.
     static string Format(double value) => value.ToString("0.####", CultureInfo.CurrentCulture);
@@ -48,14 +55,22 @@ internal partial class CameraEditor : Window
             box.Tag = value;
             box.Text = Format(value);
         }
+        filling = true;
         Set(Yaw, p.Yaw);
         Set(Pitch, p.Pitch);
         Set(Distance, p.Distance);
         Set(Side, p.X);
         Set(HeightField, p.Y);
         Set(Depth, p.Z);
-        Follow.IsChecked = p.Follow;
+        lens = p.Lens ?? Lens.Usual;
+        LensField.Tag = lens;
+        LensField.Text = p.Lens == null ? UsualText : Format(lens);
+        Follow.SelectedIndex = p.Foot switch { "left" => 2, "right" => 3, _ => p.Follow ? 1 : 0 };
+        filling = false;
+        ShowTarget();
     }
+
+    static readonly string UsualText = Lens.Usual.ToString("0", CultureInfo.CurrentCulture);
 
     static double Number(TextBox box)
     {
@@ -76,9 +91,20 @@ internal partial class CameraEditor : Window
         later.Stop();
         try
         {
+            bool usual = LensField.Text.Trim() == UsualText;
+            double through = usual ? Lens.Usual : Number(LensField);
             var pose = new CameraPose(Number(Yaw), Number(Pitch), Number(Distance),
-                Number(Side), Number(HeightField), Number(Depth), Follow.IsChecked == true);
+                Number(Side), Number(HeightField), Number(Depth), Follow.SelectedIndex > 0, usual ? null : through,
+                Follow.SelectedIndex switch { 2 => "left", 3 => "right", _ => null });
             pose.Validate();
+            if (through != lens)        // as much as before, from further away or closer
+            {
+                pose = pose with { Distance = pose.Distance * Lens.Further(through) / Lens.Further(lens) };
+                pose.Validate();
+                lens = through;
+                Distance.Tag = pose.Distance;
+                Distance.Text = Format(pose.Distance);
+            }
             preview(pose);
             ShowError("");
             return pose;

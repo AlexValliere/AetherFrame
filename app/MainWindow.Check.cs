@@ -99,6 +99,9 @@ public partial class MainWindow
         else _ = Run(false);
     }
 
+    /// <summary>The slots of the clothes that are checked, as in sho.</summary>
+    string[] Checked => Pictures.Pieces(Worn, 0, null, false, WornGear);
+
     void OnMotionCheck(object sender, RoutedEventArgs e) => _ = Run(true);
 
     /// <param name="motion">The animation that plays, instead of the five poses.</param>
@@ -133,7 +136,7 @@ public partial class MainWindow
                 var camera = CameraPose.Read(await Tell("camera"));
                 if (close != null && from != null && Same(camera, close.Near)) await Tell(from.Command());      // a fault brought her close. The next check is from the same side as the last
                 else from = camera;
-                found = await FitCheck.Motion(Tell, mesh, MotionSample.Parse(await Tell("moment")), ShowProgress);
+                found = await FitCheck.Motion(Tell, mesh, Checked, MotionSample.Parse(await Tell("moment")), ShowProgress);
             }
             else
             {
@@ -242,7 +245,7 @@ public partial class MainWindow
         string what = through ? "frame" : "view";
         FoundInside.Children.Add(new TextBlock
         {
-            Text = bad == 0 ? "No skin shows through" : $"Skin shows through in {bad} of {found.Looked} {what}s",
+            Text = found.Unseen == found.Looked ? "The clothes aren't in the picture" : bad == 0 ? found.Unseen > 0 ? "No skin shows through where the clothes are seen" : "No skin shows through" : $"Skin shows through in {bad} of {found.Looked} {what}s",
             FontSize = 14, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, LineHeight = 20,
         });
         if (through)
@@ -260,6 +263,9 @@ public partial class MainWindow
             FoundInside.Children.Add(row);
             lines.Add((fault, row));
         }
+        if (found.Unseen > 0)
+            FoundInside.Children.Add(Say(found.Unseen == found.Looked ? "So nothing was checked. Choose a view that shows them, and check again."
+                : $"In {found.Unseen} {what}{(found.Unseen == 1 ? "" : "s")} the clothes aren't in the picture, or hardly, so nothing is known about {(found.Unseen == 1 ? "it" : "those")}.", "Small", 8));
         if (found.Hands > 0) FoundInside.Children.Add(Say($"In {found.Hands} {what}{(found.Hands == 1 ? "" : "s")} only a hand goes into the clothes, as when it rests on them. That isn't counted.", "Small", 8));
         if (through)
         {
@@ -377,7 +383,9 @@ public partial class MainWindow
             bool regions = what == "Sections";
             var choice = InspectionMeshes(!regions);
             await Ask((regions ? "sections " : "trace ") + path);
-            new FitViewer(new FitOverlay(path, what == "Clearance", regions ? choice.Sections : null, regions ? null : (choice.Sections, choice.Sources), [.. needs.SelectMany(n => n.Pieces).Distinct()]), choice.Sources, path + ".fit") { Owner = this, Title = regions ? "Skin by body part" : what == "Clearance" ? "Room under the cloth" : "This picture" }.ShowDialog();
+            var overlay = new FitOverlay(path, what == "Clearance", regions ? choice.Sections : null, regions ? null : (choice.Sections, choice.Sources),
+                pieces: Checked, leftOut: [.. needs.SelectMany(n => n.Pieces).Distinct()]);
+            new FitViewer(overlay, choice.Sources, path + ".fit") { Owner = this, Title = regions ? "Skin by body part" : what == "Clearance" ? "Room under the cloth" : "This picture" }.ShowDialog();
         }
         finally
         {
@@ -390,7 +398,7 @@ public partial class MainWindow
     {
         var now = MotionSample.Parse(await Ask("moment"));
         string title = Lists.Motions.FirstOrDefault(m => m.Id == now.Motion)?.Name ?? $"Animation {now.Motion}";
-        new MotionViewer(engine.Ask, now, title, () => InspectionMeshes(true).Sources!) { Owner = this }.ShowDialog();
+        new MotionViewer(engine.Ask, now, title, () => InspectionMeshes(true), Checked) { Owner = this }.ShowDialog();
     });
 
     void OnLayers(object sender, RoutedEventArgs e) => _ = Still("Gap between two pieces", async () =>

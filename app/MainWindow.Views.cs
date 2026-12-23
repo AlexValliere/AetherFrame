@@ -23,7 +23,7 @@ public partial class MainWindow
     {
         SidePicks.Fill([new(0, "Front"), new(1, "Left", "The character's left side"), new(2, "Back"), new(3, "Right", "The character's right side")]);
         SidePicks.Picked += value => ShowSide(value, near);
-        NearPicks.Fill([new(0, "Whole"), new(1, "Face"), new(2, "Chest"), new(3, "Hips"), new(4, "Feet")]);
+        NearPicks.Fill([new(0, "Whole"), new(1, "Face"), new(2, "Chest"), new(3, "Hips"), new(4, "Feet", "Both feet. One foot, in any pose, is in My views")]);
         NearPicks.Picked += value => ShowSide(side, value);
         ShapePicks.Fill([new((int)PictureShape.Window, "As the window"), new((int)PictureShape.Portrait, "Portrait 4:5"), new((int)PictureShape.Square, "Square"), new((int)PictureShape.Wide, "Wide 16:9")]);
         ShapePicks.Value = (int)saved.Shape;
@@ -282,28 +282,49 @@ public partial class MainWindow
 
     // ---- views ------------------------------------------------------------------------
 
-    static readonly string[] Nears = ["Full", "Face", "Chest", "Hips", "Feet"], Yaws = ["", "1.5708", "3.4", "4.7124"];
+    // Those after the feet are in My views, and in the bar only while they are on
+    const int Feet = 4;
+    static readonly string[] Nears = ["Full", "Face", "Chest", "Hips", "Feet", "Left foot", "Right foot"], Yaws = ["", "1.5708", "3.4", "4.7124"];
     int side, near, viewed;
+    bool? longLens;                     // whether someone chose the long lens. Until then each view has its own
     (int Side, int Near)? marked;       // the view that was chosen, until someone turns the camera
     CameraPose? settled;                // where the camera is then
 
     bool Sitting => Motions.SelectedItem is Motion { Kind: "Sitting" };
 
+    static Shot ShotOf(int part) => Lists.Shots.First(s => s.Name == Nears[part]);
+    double? LensOf(Shot shot) => longLens switch { true => shot.Lens ?? Lens.Long, false => null, _ => shot.Lens };
+
     void ShowSide(int from, int part)
     {
         (side, near) = (from, part);
-        string[] shot = Lists.Shots.First(s => s.Name == Nears[part]).View.Split(' ');
+        var chosen = ShotOf(part);
+        string[] shot = chosen.View.Split(' ');
         if (from > 0) shot[0] = Yaws[from];
         string view = preview != null && part == 0 ? RacePreview.FullView(shot[0]) : string.Join(' ', shot);
-        Send("view " + view + (Sitting ? " follow" : ""));       // seated, all of her is lower
+        string along = chosen.Along != "" ? $" follow {chosen.Along}" : Sitting ? " follow" : "";       // seated, all of her is lower
+        Send(Lens.Through("view " + view + along, LensOf(chosen)));
         Mark((from, part));
+    }
+
+    /// <summary>The same view through the long lens or the usual one, from as far away as shows as much.</summary>
+    void TakeLens(bool longer)
+    {
+        // Only the views of a foot have it by themselves. Without it they stay so, and elsewhere there is nothing to remember
+        longLens = longer ? true : ShotOf(near).Lens != null ? false : null;
+        Send(longer ? FormattableString.Invariant($"lens {Lens.Long * Math.PI / 180:R}") : "lens");
+        settled = null;         // it is the same view, so the bar goes on naming it
+        viewed++;
     }
 
     void Mark((int Side, int Near)? view)
     {
         viewed++;
         (marked, settled) = (view, null);
-        (SidePicks.Value, NearPicks.Value) = (view?.Side, view?.Near);
+        SidePicks.Value = view?.Side;
+        bool foot = NearPicks.Value > Feet;
+        NearPicks.Show(view?.Near, view?.Near > Feet ? Nears[view.Value.Near] : "");
+        if (foot != NearPicks.Value > Feet) FitTop();
         over.Ring("");
     }
 
@@ -320,7 +341,7 @@ public partial class MainWindow
         else if (!Same(settled, now)) Mark(null);
     }
 
-    static bool Same(CameraPose one, CameraPose other) => one.Follow == other.Follow && Math.Abs(one.Yaw - other.Yaw) + Math.Abs(one.Pitch - other.Pitch) <= .05 &&
+    static bool Same(CameraPose one, CameraPose other) => one.Follow == other.Follow && one.Foot == other.Foot && Math.Abs((one.Lens ?? Lens.Usual) - (other.Lens ?? Lens.Usual)) <= .05 && Math.Abs(one.Yaw - other.Yaw) + Math.Abs(one.Pitch - other.Pitch) <= .05 &&
         Math.Abs(one.Distance - other.Distance) + Math.Abs(one.X - other.X) + Math.Abs(one.Y - other.Y) + Math.Abs(one.Z - other.Z) <= 1;
 
     void ShowCamera(CameraPose view) { Send(view.Command()); Mark(null); }
@@ -333,10 +354,21 @@ public partial class MainWindow
         foreach (var panel in new[] { Chooser, PlacesPanel, Naming, ShapePanel }) panel.IsOpen = false;
     }
 
-    void OnMyViews(object sender, RoutedEventArgs e)
+    async void OnMyViews(object sender, RoutedEventArgs e)
     {
-        string shoulders = Lists.Shots.First(s => s.Name == "Shoulders").View;
-        var items = new List<object?> { Item("Shoulders", () => { Send("view " + shoulders); Mark(null); }) };
+        bool longer;
+        try { longer = CameraPose.Read(await Ask("camera")).Lens < Lens.Usual - 1; }
+        catch (Exception ex) when (ex is IOException or TimeoutException or InvalidDataException or ArgumentException or FormatException) { return; }       // the engine is gone
+        if (!ready || working) return;
+        var shoulders = Lists.Shots.First(s => s.Name == "Shoulders");
+        const string Foot = "Stays on this foot in every pose. Front, Left, Back and Right go around it";
+        var items = new List<object?>
+        {
+            Item("Left foot", () => ShowSide(side, Feet + 1), Foot), Item("Right foot", () => ShowSide(side, Feet + 2), Foot),
+            Item("Shoulders", () => { Send(Lens.Through("view " + shoulders.View, LensOf(shoulders))); Mark(null); }),
+            new Separator(),
+            Item("Long lens", () => TakeLens(!longer), "Shows as much from further away. What is near the camera, such as the tip of a shoe, then isn't drawn larger than the rest", longer),
+        };
         if (saved.Cameras.Count > 0) items.Add(new Separator());
         foreach (var (name, view) in saved.Cameras.OrderBy(c => c.Key, StringComparer.CurrentCultureIgnoreCase)) items.Add(Item(name, () => ShowCamera(view)));
         items.AddRange([new Separator(), Item("Keep this view…", KeepView), Item("Set exactly…", SetExactly, "Angles and distances in numbers. Views are deleted there too")]);

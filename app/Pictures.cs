@@ -26,7 +26,9 @@ static class Pictures
           --head-only                show Head on the game's own body. Automatic for --faces, and for anyone but a female Miqo'te unless --full-body.
           --hide-tail                hide the tail for a clear view of the back on a female Miqo'te wearing a Body item
           --list-meshes              write meshes.json for the selected outfit without running the engine
-          --hide <id>...             hide a slot, mesh, component, skin region or material, e.g. top.3.2 glv
+          --hide <id>...             hide a slot, mesh, component, skin region or material, e.g. top.3.2 glv.
+                                     right hides all that is worn on the right, with the skin of that arm and leg,
+                             and sho.right hides one shoe
           --before-hide [<id>...]    set earlier visibility separately (empty shows everything)
           --only-set <id>            equip only the given model set from the active options, as in 6243
           --haircut <haircut>...     the haircut: its number or name, as in the character editor, or "all"
@@ -41,8 +43,12 @@ static class Pictures
           --moments <moment>...      an animation and a frame, as in "Sprint 14"
           --frames <first> <last>    inspect consecutive frames, inclusive, of each named animation in --moments
           --views <view>...          front, left, back, right or an angle,
-                                     with Face, Shoulders, Chest, Hips or Feet to come closer, as in "back hips", or "@Saved camera"
+                                     with Face, Shoulders, Chest, Hips or Feet to come closer, as in "back hips", or "@Saved camera".
+                                     Left foot or Right foot stays on that shoe in every pose, as in "90 left foot"
           --camera <values>          yaw pitch distance x y z [follow] in degrees and mm. Replaces --views.
+                                     With follow left foot, x y z is a point of the resting model: left, up, forward.
+          --lens <degrees>           a longer lens from further away, which shows as much. The near end of a shoe is then
+                                     drawn about as large as its far end. The usual one is 40, and the foot views have 14
           --landscape                take 16:9 pictures, 1280 × 720
           --render-scale <1|2|3>     render at a multiple of the native width and height, keeping the camera fixed
           --layers <id> <id>         measure two garment islands, including hidden faces, using IDs from --list-meshes
@@ -90,7 +96,7 @@ static class Pictures
     {
         ["bend"] = [], ["full-wait"] = [],
         ["light-steps"] = [], ["render-scale"] = ["1"],
-        ["landscape"] = [], ["regression"] = [], ["repeat"] = [], ["layers"] = [], ["before-layers"] = [], ["source"] = [], ["keep-fit"] = [], ["sweep"] = [], ["camera"] = [], ["frames"] = [], ["list-meshes"] = [], ["hide"] = [], ["before-hide"] = [],
+        ["lens"] = [], ["landscape"] = [], ["regression"] = [], ["repeat"] = [], ["layers"] = [], ["before-layers"] = [], ["source"] = [], ["keep-fit"] = [], ["sweep"] = [], ["camera"] = [], ["frames"] = [], ["list-meshes"] = [], ["hide"] = [], ["before-hide"] = [],
         ["faces"] = [], ["bodies"] = [], ["full-body"] = [], ["head-only"] = [], ["hide-tail"] = [], ["before-options"] = [], ["only-set"] = [],
         [""] = [], ["design"] = [], ["character"] = [], ["haircut"] = [], ["pose"] = [], ["wet"] = [], ["before"] = [], ["materials"] = ["Real"], ["skin"] = [Saved.DefaultSkin.ToString()], ["hair"] = ["Game"], ["place"] = [], ["light"] = ["0"], ["dyes"] = [], ["options"] = [],
         ["moments"] = ["Idle", "On a chair", "On the ground", "Run 5", "Sprint 4", "Sprint 14"], ["views"] = [.. Sides.Select(s => s.Name)],
@@ -311,6 +317,7 @@ static class Pictures
             if (words.Contains("--views", StringComparer.OrdinalIgnoreCase)) throw new ArgumentException("Choose --camera or --views.");
             CameraPose.Parse(Given["camera"]);
         }
+        if (words.Contains("--lens", StringComparer.OrdinalIgnoreCase) && Lens.Parse(Given["lens"]) == null) throw new ArgumentException("Give --lens an angle of view.");
         if (words.Contains("--bodies", StringComparer.OrdinalIgnoreCase) && Given["bodies"].Length == 0)
             throw new ArgumentException("Give --bodies a clan, race or all.");
         bool separate = words.Contains("--before-options", StringComparer.OrdinalIgnoreCase);
@@ -332,7 +339,7 @@ static class Pictures
         {
             if (Given["before"].Length == 0 || Given[""].Length < 2)
                 throw new ArgumentException("Regression needs a candidate package and --before <package>.");
-            foreach (string flag in new[] { "moments", "frames", "views", "camera", "materials", "pose", "sweep",
+            foreach (string flag in new[] { "moments", "frames", "views", "camera", "lens", "materials", "pose", "sweep",
                 "source", "keep-fit", "layers", "bend", "faces", "bodies", "haircut", "list-meshes" })
                 if (words.Contains("--" + flag, StringComparer.OrdinalIgnoreCase))
                     throw new ArgumentException($"--regression does not take --{flag}. Each case defines its own clipping views.");
@@ -367,17 +374,27 @@ static class Pictures
         return FormattableString.Invariant($"moment {frame / 30.0} 80");        // hair and skirts need a while to swing
     }
 
-    internal static string ViewOf(string text, int wearer)
+    /// <param name="lens">An angle of view, in place of the shot's own.</param>
+    internal static string ViewOf(string text, int wearer, double? lens = null)
     {
-        string[] words = text.Split(' ');
-        string shot = words.Length > 1 ? Pick(Lists.Shots, words[1], s => s.Name).Name : "";
-        string[] view = shot == "" ? ["", "0.08", "2.8", "0", "0.9", "0"] : Lists.Shots.First(s => s.Name == shot).View.Split(' ');
+        string[] words = ViewWords.Split(text);
+        var near = words.Length > 1 ? Pick(Lists.Shots, words[1], s => s.Name) : null;
+        string shot = near?.Name ?? "";
+        string[] view = near == null ? ["", "0.08", "2.8", "0", "0.9", "0"] : near.View.Split(' ');
         double angle = double.TryParse(words[0], CultureInfo.InvariantCulture, out double given) ? given : Pick(Sides, words[0], s => s.Name).Angle;
         string yaw = (angle * Math.PI / 180).ToString("R", CultureInfo.InvariantCulture);
         if (wearer != 0 && shot is ("" or "Full"))
-            return "view " + RacePreview.FullView(yaw, wearer);
-        return "view " + yaw + " " + string.Join(' ', view[1..]) + (shot == "Shoulders" ? " follow neck" : " follow");
+            return Lens.Through("view " + RacePreview.FullView(yaw, wearer), lens);
+        return Lens.Through($"view {yaw} {string.Join(' ', view[1..])} follow {near?.Along}".TrimEnd(), lens ?? near?.Lens);
     }
+
+    /// <summary>The slots of the packages that a run is about, as in sho. A design's own outfits only count without any.</summary>
+    /// <param name="gear">Pieces of the game's own that it is about too.</param>
+    internal static string[] Pieces(List<Outfit> outfits, int given, int? onlySet, bool headOnly, IEnumerable<Slot>? gear = null) =>
+        [.. outfits.TakeLast(given > 0 ? given : outfits.Count).SelectMany(o => GearTables.Replaced(o.Active().Files.Keys))
+            .Where(p => onlySet == null || p.Set == onlySet).Select(p => p.Part)
+            .Concat(onlySet == null ? (gear ?? []).Where(s => s.Item > 0).Select(s => s.Part) : [])
+            .Where(part => !headOnly || part == 0).Distinct().Order().Select(p => GearTables.Parts[p])];
 
     static List<Outfit> Wear(IEnumerable<string> packages, Saved saved, Design? design, string[] options, bool allowMissing = false)
     {
@@ -511,19 +528,21 @@ static class Pictures
                 yield return (d, steps > 1 ? FormattableString.Invariant($", stripe {i + 1:D3} ({d:0.##} deg)") : "");
             }
         }
+        double? lens = Lens.Parse(Given["lens"]);
         IEnumerable<(string Name, string Line, CameraPose? Camera)> Views(int code)
         {
             if (Given["camera"].Length > 0)
             {
-                var pose = CameraPose.Parse(Given["camera"]);
+                var pose = CameraPose.Parse(Given["camera"]).Through(lens);
                 yield return ("Custom camera", pose.Command(), pose);
                 yield break;
             }
             foreach (string view in Given["views"])
             {
-                if (!view.StartsWith('@')) { yield return (view, ViewOf(view, full ? code : 0), null); continue; }
+                if (!view.StartsWith('@')) { yield return (view, ViewOf(view, full ? code : 0, lens), null); continue; }
                 CameraPose.ValidateName(view[1..]);
-                var (name, pose) = Pick(saved.Cameras, view[1..], p => p.Key);
+                var (name, saw) = Pick(saved.Cameras, view[1..], p => p.Key);
+                var pose = saw.Through(lens);
                 yield return ("Camera " + name, pose.Command(), pose);
             }
         }
@@ -538,6 +557,17 @@ static class Pictures
         bool HeadOnly(string name, byte[] bytes) => !full && (name != "" || Given["head-only"].Length > 0 || GearTables.RaceCode(bytes) != 801);
         if (Given["faces"].Length + Given["head-only"].Length == 0 && HeadOnly("", look))
             Console.WriteLine($"Only head gear is shown, as on everyone but a female Miqo'te. {(RacePreview.Supports(look) ? "Add --full-body for the whole outfit." : "Whole outfits need a female Hyur, Elezen, Miqo'te, Au Ra or Viera.")}");
+        string[] Checked((string Name, List<Outfit> Outfits) version, bool headOnly)
+        {
+            int given = version.Name == ", before" ? Given["before"].Length : Given[""].Length - 1;
+            return Pieces(version.Outfits, given, onlySet, headOnly, given == 0 ? design?.Gear : null);
+        }
+        // Clothes that nobody puts on have no faults either
+        if (!listMeshes && (suite != null || displays.Any(d => d is Display.Clipping or Display.Clearance)) && sessions.Any(s => HeadOnly(s.Name, s.Look)) &&
+            versions.All(v => Checked(v, true).Length == 0 && Checked(v, false).Length > 0))
+            throw new ArgumentException("Only head gear is worn here, and there is none, so nothing can be measured. " +
+                (Given["faces"].Length > 0 ? "Use --bodies for whole outfits." : Given["head-only"].Length > 0 ? "Leave --head-only out." :
+                RacePreview.Supports(look) ? "Add --full-body." : "Whole outfits need a female Hyur, Elezen, Miqo'te, Au Ra or Viera."));
         string folder = Directory.CreateDirectory(Given[""][0]).FullName;
         var selections = new Dictionary<(string Version, string Wearer), MeshVisibility>();
         foreach (var version in versions)
@@ -563,7 +593,7 @@ static class Pictures
             if (suite != null)
             {
                 var report = RegressionRun.Run(suite, repeats, folder,
-                    new(versions[0].Outfits, Given["before-hide"]), new(versions[1].Outfits, Given["hide"]),
+                    new(versions[0].Outfits, Given["before-hide"], Given["before"].Length), new(versions[1].Outfits, Given["hide"], Given[""].Length - 1),
                     look, design?.Gear ?? [], HeadOnly("", look), onlySet, hideTail, saved.Cameras,
                     line => Task.FromResult(Ask(line)), Console.WriteLine).GetAwaiter().GetResult();
                 Console.WriteLine(report);
@@ -604,6 +634,7 @@ static class Pictures
                         bool layers = display == Display.Layers, bend = display == Display.Bend, fit = display is Display.Clipping or Display.Clearance;
                         bool inspect = layers || bend || fit || display == Display.Sections;
                         bool trace = layers || bend || fit, kept = layers || bend || fit && (source || keepFit);
+                        string[] pieces = Checked(version, headOnly);
                         if (inspect) selection ??= new MeshVisibility();
                         if (selection != null) selection.TraceSources = trace;
                         List<Need> needs = [];
@@ -634,7 +665,7 @@ static class Pictures
                                     string series = string.Join(", ", new[] { session.Name, haircut.Name, moment.Name, pose.Name, view.Name, hideTail ? "tail hidden" : "", selections.Count > 0 ? "mesh test" : "", display == Display.Real ? "" : display.ToString() }.Where(n => n != ""));
                                     string name = series + angle.Label;
                                     if (version == versions[0]) names.Add(name);
-                                    if (view.Line.EndsWith(" neck")) unmasked.Add(name);
+                                    if (view.Line.Contains(" neck")) unmasked.Add(name);
                                     string command = view.Line;
                                     if (view.Camera == null && (headOnly || full) && view.Name.EndsWith(" Face", StringComparison.OrdinalIgnoreCase))
                                     {
@@ -648,7 +679,7 @@ static class Pictures
                                             _ => throw new ArgumentException("Unsupported head camera.")
                                         };
                                         string[] fields = command.Split(' ');
-                                        fields[3] = "0.78";
+                                        fields[3] = (.78 * (lens == null ? 1 : Lens.Further(lens.Value))).ToString("R", CultureInfo.InvariantCulture);
                                         fields[5] = rise.ToString(CultureInfo.InvariantCulture);
                                         command = string.Join(' ', fields);
                                     }
@@ -697,7 +728,7 @@ static class Pictures
                                         else
                                         {
                                             overlay = new FitOverlay(Shot(shot), display == Display.Clearance, display == Display.Sections ? selection!.Sections : null,
-                                                fit ? (selection!.Sections, selection.Sources) : null, leftOut);
+                                                fit ? (selection!.Sections, selection.Sources) : null, pieces: pieces, leftOut: leftOut);
                                             overlay.Save(Path.Combine(folder, shot + ".png"));
                                             Console.WriteLine($"{shot}   {overlay.Summary}");
                                             if (overlay.Where != "") Console.WriteLine("      " + overlay.Where);
@@ -718,6 +749,8 @@ static class Pictures
                                             Pixels = overlay?.Unmeasured == true ? null : display == Display.Sections ? overlay!.Map.RegionPixels.Values.Sum() :
                                                 overlay?.Map.Clearance?.Pixels ?? overlay?.Map.Spots.Sum(s => s.Pixels),
                                             DistanceMm = layer?.Gap.DistanceMm, ContactPairs = layer?.Gap.ContactPairs,
+                                            // Without the clothes in the picture, no pixels and 0 mm aren't a clean frame.
+                                            Unseen = overlay?.Unseen,
                                             BendDegrees = bent?.Straps.Max(b => b.Worst.ChangeDegrees),
                                             PeakMm = overlay == null || overlay.Unmeasured || display == Display.Sections ? (float?)null : overlay.Map.Clearance?.MaximumMm ?? overlay.Map.Spots.FirstOrDefault()?.Millimetres ?? 0
                                         });

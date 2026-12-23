@@ -74,7 +74,7 @@ internal sealed class MeshVisibility(params string[] selectors)
         foreach (var (slot, hash) in current) identities.Add(slot, hash);
         foreach (string selector in selectors)
         {
-            var matches = Parts.Where(p => Matches(p, selector)).ToList();
+            var matches = Parts.Where(p => p.Is(selector)).ToList();
             if (matches.Count == 0)
                 throw new ArgumentException($"No mesh matches '{selector}'. Use --list-meshes with these options first.");
             Hidden.UnionWith(matches.Select(p => p.Id));
@@ -85,13 +85,6 @@ internal sealed class MeshVisibility(params string[] selectors)
             if (mesh.Parts.Any(p => Hidden.Contains(p.Id)))
                 files[path] = Wardrobe.Keep(mesh.Hide(Hidden), path);
         }
-    }
-
-    static bool Matches(MeshParts.Part p, string selector)
-    {
-        bool Is(string key) => key.Length > 0 && key.Equals(selector, StringComparison.OrdinalIgnoreCase);
-        return Is(p.Id) || Is(p.Group) || Is(p.Id.Split('.')[0]) || Is(p.Region) ||
-               Is(p.Material.TrimStart('/')) || Is(p.Material);
     }
 
     public void Write(string file)

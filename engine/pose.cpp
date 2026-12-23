@@ -61,9 +61,10 @@ void *g_actor;
 // ---- posing ---------------------------------------------------------------------------
 
 // The engine's own structures (benchmark v1.1).
-// Skeleton: +0x50 u16 partial skeletons, +0x68 their array, 0x250 bytes each. A partial: +0x140 its main pose.
+// Skeleton: +0x40 how much larger she is than her bones say (x, y, z), +0x50 u16 partial skeletons, +0x68 their array, 0x250 bytes each. A partial: +0x140 its main pose.
 // hkaPose: +0x00 hkaSkeleton, +0x08 local transforms, +0x18 transforms in the character's space.
-// hkaSkeleton: +0x18 parent of each bone (i16), +0x28 names (16 bytes each, the first a pointer with a flag in bit 0), +0x30 count.
+// hkaSkeleton: +0x18 parent of each bone (i16), +0x28 names (16 bytes each, the first a pointer with a flag in bit 0), +0x30 count,
+// +0x38 local transforms at rest, +0x40 their count.
 // A transform: place at +0x00, turn at +0x10 (x, y, z, w), scale at +0x20; 0x30 bytes.
 constexpr size_t PARTIAL = 0x250, TRANSFORM = 0x30;
 
@@ -252,6 +253,42 @@ int find(const char *bone) {
     for (int b = 0, n = bonesOf(pose); b < n; b++)
         if (const char *name = nameOf(pose, b); name && !strcmp(name, bone)) return b;
     return -1;
+}
+
+// Where a bone is at rest and now, both from her feet, and how much larger she is than her bones say.
+struct Carried { Place rest, now; Quat turnedAtRest, turned; const float *size; };
+static bool carried(const char *bone, Carried &c) {
+    u8 *s = skeleton(), *pose = s ? poseOf(s, 0) : nullptr;
+    int b = find(bone);
+    if (b < 0) return false;
+    u8 *bones = field<u8 *>(pose, 0), *model = field<u8 *>(pose, 0x18), *rest = field<u8 *>(bones, 0x38);
+    if (!model || !rest || field<int>(bones, 0x40) != bonesOf(pose)) return false;
+    c.rest = placeIn(rest, b);              // first from its parent, in the end from her feet
+    c.turnedAtRest = turnIn(rest, b);
+    for (int p = parentOf(pose, b); p >= 0; p = parentOf(pose, p)) {
+        c.rest = placeIn(rest, p) + turnIn(rest, p) * c.rest;
+        c.turnedAtRest = turnIn(rest, p) * c.turnedAtRest;
+    }
+    c.now = placeIn(model, b);
+    c.turned = turnIn(model, b);
+    c.size = &field<float>(s, 0x40);        // taller or smaller than the middle of the slider
+    return true;
+}
+
+bool carry(const char *bone, float (&point)[3]) {
+    Carried c;
+    if (!carried(bone, c)) return false;
+    Place now = c.now + c.turned * (inverse(c.turnedAtRest) * (Place{point[0], point[1], point[2]} - c.rest));
+    point[0] = now.x * c.size[0]; point[1] = now.y * c.size[1]; point[2] = now.z * c.size[2];
+    return true;
+}
+
+bool carryBack(const char *bone, float (&way)[3]) {
+    Carried c;
+    if (!carried(bone, c) || !(c.size[0] > 0 && c.size[1] > 0 && c.size[2] > 0)) return false;
+    Place back = c.turnedAtRest * (inverse(c.turned) * Place{way[0] / c.size[0], way[1] / c.size[1], way[2] / c.size[2]});
+    way[0] = back.x; way[1] = back.y; way[2] = back.z;
+    return true;
 }
 
 // Each bone as name:partial:parent:x,y,z (where it is, in centimetres from her feet), separated by spaces. Main thread.

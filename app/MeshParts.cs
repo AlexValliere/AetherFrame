@@ -9,7 +9,18 @@ namespace AetherFrame;
 /// <summary>Selectable islands in an equipment MDL. Only the preview's triangle indices change.</summary>
 internal sealed class MeshParts
 {
-    public sealed record Part(string Id, string Group, string Label, string Material, string Region, int Triangles);
+    public sealed record Part(string Id, string Group, string Label, string Material, string Region, int Triangles)
+    {
+        /// <summary>"left" or "right" for what is all on one side of her, such as one shoe of a pair.</summary>
+        public string Side => Label.Split(' ')[0] is "left" or "right" ? Label.Split(' ')[0] : "";
+        public bool Is(string selector)
+        {
+            bool Same(string key) => key.Length > 0 && key.Equals(selector, StringComparison.OrdinalIgnoreCase);
+            string slot = Id.Split('.')[0];
+            return Same(Id) || Same(Group) || Same(slot) || Same(Region) || Same(Material.TrimStart('/')) || Same(Material) ||
+                   Side.Length > 0 && (Same(Side) || Same($"{slot}.{Side}"));
+        }
+    }
     public IReadOnlyList<Part> Parts => parts;
 
     readonly byte[] source;

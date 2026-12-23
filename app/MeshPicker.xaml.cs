@@ -58,7 +58,7 @@ internal partial class MeshPicker : Window
         string[] words = Filter.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         matches = parts.Where(p =>
         {
-            string text = $"{p.Id} {Slot(p)} {p.Material} {p.Region} {p.Label}";
+            string text = $"{p.Id} {Slot(p)} {Sight.Called(p.Id.Split('.')[0])} {p.Material} {p.Region} {p.Label}";
             return words.All(word => text.Contains(word, StringComparison.OrdinalIgnoreCase));
         }).ToArray();
         List<Row> rows = [];
@@ -69,6 +69,7 @@ internal partial class MeshPicker : Window
         }
         Rows.ItemsSource = rows;
         Actions.IsEnabled = rows.Count != 0;
+        (HideLeft.IsEnabled, HideRight.IsEnabled) = (matches.Any(p => p.Side == "left"), matches.Any(p => p.Side == "right"));
         if (rows.Count != 0) Rows.ScrollIntoView(rows[0]);
         Empty.Text = parts.Count == 0 ? "No mesh parts in this preview." : "No parts match this filter.";
         Empty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -100,6 +101,7 @@ internal partial class MeshPicker : Window
     void OnHideMatches(object sender, RoutedEventArgs e) => Set(matches, true);
     void OnShowMatches(object sender, RoutedEventArgs e) => Set(matches, false);
     void OnIsolateMatches(object sender, RoutedEventArgs e) => Set(matches, false, isolate: true);
+    void OnHideSide(object sender, RoutedEventArgs e) => Set(matches.Where(p => p.Side == (string)((FrameworkElement)sender).Tag), true);
     void OnShowAll(object sender, RoutedEventArgs e) => Set(parts, false);
     void OnClear(object sender, RoutedEventArgs e) { Filter.Clear(); Filter.Focus(); }
     void OnApply(object sender, RoutedEventArgs e) => DialogResult = true;

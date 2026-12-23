@@ -94,7 +94,7 @@ public sealed class Picks : Decorator
         (list, about) = (null, null);
         if (narrow)
         {
-            var box = list = new ComboBox { ItemsSource = All.ToList(), DisplayMemberPath = nameof(Pick.Label), Width = 88 };
+            var box = list = new ComboBox { ItemsSource = All.ToList(), DisplayMemberPath = nameof(Pick.Label), Width = extra == null ? 88 : 116 };       // an added name is longer
             about = new() { Text = Topic, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center, Margin = new(12, 0, 0, 0), Opacity = .7 };
             System.Windows.Automation.AutomationProperties.SetName(box, Topic);
             box.SelectionChanged += (_, _) => { if (box.SelectedItem is Pick pick) Choose(pick); };

@@ -16,26 +16,33 @@ internal sealed class FitOverlay
     public string Mode => Map.Regions != null ? "Sections" : Map.Clearance == null ? "Clipping" : "Clearance";
     public string Summary => Measured + (Incomplete ? "   ·   parts are missing" : "");
     bool Incomplete => LeftOut.Length > 0 && !Unmeasured;
-    /// <summary>Nothing was found, but parts are missing.</summary>
-    public bool Unmeasured => Measured == Unknown;
-    string Measured => Map.Regions != null ?
+    /// <summary>Nothing was found, and nothing is known either: parts are missing, or the clothes aren't in the picture.</summary>
+    public bool Unmeasured => sight.Unknown != "";
+    string Measured => Unmeasured ? $"Not measured: {sight.Unknown}" : Map.Regions != null ?
         $"{Map.RegionPixels.Values.Sum():N0} skin pixels   ·   {Map.RegionPixels.GetValueOrDefault("unknown"):N0} unmatched" :
         Map.Clearance is { } gaps ?
-        gaps.Pixels == 0 ? LeftOut.Length > 0 ? Unknown : "No skin match in this view" :
+        gaps.Pixels == 0 ? "No skin match in this view" :
             $"{gaps.Pixels:N0} measured   ·   {gaps.Above10Mm:N0} over 10 mm" :
-        Map.Spots.Count == 0 ? LeftOut.Length > 0 ? Unknown : "No overlap found in this view" :
+        Map.Spots.Count == 0 ? "No overlap found in this view" + (sight.Hardly ? $", with {sight.Little} in it" : "") :
         $"{Count(Map.Spots.Count, "region")}   ·   {Count(Map.Spots.Sum(s => s.Pixels), "pixel")}   ·   peak {Map.Spots[0].Millimetres:F2} mm";
-    const string Unknown = "Not measured: parts are missing";
     /// <summary>The pieces that the engine couldn't show. Where nothing is found without them, nothing is known.</summary>
     public string[] LeftOut { get; }
+    /// <summary>Whether the clothes that this is about are in the picture.</summary>
+    readonly Sight sight;
+    /// <summary>The camera shows nothing, or next to nothing, of the clothes.</summary>
+    public bool Unseen => sight.Nothing || sight.Hardly;
     static string Count(int n, string unit) => $"{n:N0} {unit}{(n == 1 ? "" : "s")}";
 
-    /// <summary>Where on the body skin comes through, the deepest first. With a hand among them, also what is left without hands.</summary>
-    public string Where => Map.Clearance != null ? "" : string.Join("   ·   ", [.. Map.Shares.Select(s => $"{s.Region.Replace('-', ' ')} {s.Pixels:N0} px {s.Millimetres:F2} mm{(s.Garment == null ? "" : " through " + s.Garment)}"),
+    /// <summary>Which clothes aren't seen, then where on the body skin comes through, the deepest first. With a hand among them, what is left without hands comes last.</summary>
+    public string Where => string.Join("   ·   ", new[] { sight.Nothing ? "" : sight.Missing, Shares }.Where(t => t != ""));
+    string Shares => Map.Clearance != null ? "" : string.Join("   ·   ", [.. Map.Shares.Select(s => $"{s.Region.Replace('-', ' ')} {s.Pixels:N0} px {s.Millimetres:F2} mm{(s.Garment == null ? "" : " through " + s.Garment)}"),
         .. Map.WithoutHands is { } rest ? new[] { rest.Pixels == 0 ? "nothing but hands" : $"without hands {rest.Pixels:N0} px {rest.Millimetres:F2} mm" } : []]);
 
     /// <summary>With the outfit's sources and sections, the report names the part of the body and the garment piece of each measurement.</summary>
-    public FitOverlay(string path, bool clearance = false, SkinSections? sections = null, (SkinSections Sections, SourceLookup? Sources)? names = null, string[]? leftOut = null)
+    /// <param name="pieces">The slots of the clothes that are checked, as in sho. The report then says when they aren't in the picture.</param>
+    /// <param name="leftOut">The pieces that the engine couldn't show.</param>
+    public FitOverlay(string path, bool clearance = false, SkinSections? sections = null, (SkinSections Sections, SourceLookup? Sources)? names = null,
+        string[]? pieces = null, string[]? leftOut = null)
     {
         LeftOut = leftOut ?? [];
         Original = BitmapFrame.Create(new Uri(path), BitmapCreateOptions.IgnoreImageCache, BitmapCacheOption.OnLoad);
@@ -44,7 +51,12 @@ internal sealed class FitOverlay
         Stops = clearance
             ? [(0, 0x5675FF), (2, 0x14DCF3), (5, 0x34DB93), (10, 0xFFE261), (25, 0xFF7836), (100, 0xF52387)]
             : [(.05f, 0xFFE992), (1, 0xFFAA22), (3, 0xFF4926), (6, 0xFF1375), (20, 0xD56BFF)];
-        if (names is { } n) Map.Name(n.Sections, n.Sources);
+        if (names is { } n)
+        {
+            Map.Name(n.Sections, n.Sources);
+            if (n.Sources != null) Map.Find(n.Sources);
+        }
+        sight = new(Map, pieces ?? [], LeftOut.Length > 0);
         Image = Paint();
     }
 
@@ -86,9 +98,12 @@ internal sealed class FitOverlay
             d.DrawImage(image, new Rect(0, 0, w, h));
             var face = new Typeface("Segoe UI Semibold");
             var ink = new SolidColorBrush(Color.FromArgb(235, 16, 23, 33));
-            void Label(string text, double x, double y, double size) =>
-                d.DrawText(new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-                    face, size, Brushes.White, 1), new Point(x, y));
+            void Label(string text, double x, double y, double size, double room = double.PositiveInfinity)
+            {
+                FormattedText Written(double size) => new(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, face, size, Brushes.White, 1);
+                var written = Written(size);
+                d.DrawText(written.Width > room ? Written(size * room / written.Width) : written, new Point(x, y));       // smaller, to stay in its box
+            }
             foreach (var s in Map.Spots.Take(8))
             {
                 double radius = Math.Clamp(10 + Math.Sqrt(s.Pixels) * .74, 15, 60);
@@ -120,7 +135,7 @@ internal sealed class FitOverlay
                 double room = where.Length * 20, left = 20, top = h - 135 - room;
                 if (Map.Spots.Any(s => s.Y > top - 48 && s.X < 500)) left = w - 504;
                 d.DrawRoundedRectangle(ink, null, new Rect(left, top, 484, 115 + room), 10, 10);
-                for (int i = 0; i < where.Length; i++) Label(where[i], left + 18, top + 103 + i * 20, 16);
+                for (int i = 0; i < where.Length; i++) Label(where[i], left + 18, top + 103 + i * 20, 16, 448);
                 Label(Map.Clearance == null ? "SKIN OVERLAP     /     mm" : "CLEARANCE    /    mm       Hatched = unmeasured", left + 18, top + 10, 16);
                 double spacing = 460.0 / Stops.Length;
                 for (int i = 0; i < Stops.Length; ++i)
@@ -130,7 +145,7 @@ internal sealed class FitOverlay
                     d.DrawEllipse(colour, null, new Point(left + 28 + i * spacing, top + 53), 9, 9);
                     Label($"{mm:g}", left + 44 + i * spacing, top + 40, 18);
                 }
-                Label(Measured, left + 18, top + 76, 19);
+                Label(Measured, left + 18, top + 76, 19, 448);
             }
         }
         var bitmap = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
@@ -167,7 +182,8 @@ internal sealed class FitOverlay
             MinimumExclusive = clearance ? (float?)null : FitMap.Tolerance, MaximumInclusive = clearance ? FitMap.ClearanceLimit : FitMap.Limit,
             Pieces = Map.Pieces.Select((p, i) => new { Draw = i, Surface = p.Kind.ToString(), Triangles = p.Vertices.Length / 3 }),
             Pixels = Unmeasured ? (int?)null : Map.Clearance?.Pixels ?? Map.Spots.Sum(s => s.Pixels), Regions = Map.Shares,
-            WithoutHands = Map.WithoutHands is { } rest ? new { rest.Pixels, rest.Millimetres } : null, Map.Spots, Clearance = Unmeasured ? null : Map.Clearance
+            WithoutHands = Map.WithoutHands is { } rest ? new { rest.Pixels, rest.Millimetres } : null, Map.Spots, Clearance = Unmeasured ? null : Map.Clearance,
+            Map.Worn, sight.Unseen
         };
         File.WriteAllText(Path.ChangeExtension(path, ".json"), JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
     }

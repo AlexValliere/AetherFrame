@@ -4,7 +4,7 @@ namespace AetherFrame;
 internal static class RegressionScores
 {
     public sealed record Sample(string Picture, string Original, int Pixels, float PeakMm, int? X, int? Y,
-        string? Part, float? TargetMm = null);
+        string? Part, float? TargetMm = null, bool Unseen = false);
     public sealed record Row(string Test, string Motion, int Frame, string View, string Region, string Status,
         int BeforeMin, int BeforeMax, int AfterMin, int AfterMax, int Delta, Sample[] Before, Sample[] After);
 
@@ -39,7 +39,7 @@ internal static class RegressionScores
         if (aMin > bMax) status = bMax == 0 ? "New" : "Worse";
         else if (aMax < bMin) status = aMax == 0 ? "Cleared" : "Improved";
         else if (bMin != bMax || aMin != aMax) status = "Variable";
-        else status = aMax == 0 ? "Clear" : "Stable";
+        else status = aMax > 0 ? "Stable" : before.Concat(after).Any(s => s.Unseen) ? "Unseen" : "Clear";       // clothes that aren't in the picture have no contact either
 
         return new(test, motion, frame, view, region, status, bMin, bMax, aMin, aMax, aMax - bMax,
             [.. before], [.. after]);
@@ -55,7 +55,8 @@ internal static class RegressionScores
             "Stable" => 2,
             "Improved" => 3,
             "Cleared" => 4,
-            "Clear" => 5,
+            "Unseen" => 5,
+            "Clear" => 6,
             _ => throw new ArgumentException($"Unknown clipping status '{r.Status}'.")
         })
         .ThenByDescending(r => r.Delta)

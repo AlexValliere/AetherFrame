@@ -13,7 +13,7 @@ internal sealed class SourceLookup
         int Lod, int Mesh, int Triangle, Corner[] Corners);
 
     internal sealed record Source(string Slot, int Lod, int Mesh, MeshParts.Part Part);
-    readonly record struct Entry(Source? Source, int Triangle, Corner A, Corner B, Corner C);
+    readonly record struct Entry(Source? Source, int Triangle, Corner A, Corner B, Corner C, string? Slot);
     readonly record struct Key(Vector3 A, Vector3 B, Vector3 C);
     readonly Dictionary<Key, Entry> faces = [];
     public string[] MissingSlots { get; private set; } = [];
@@ -35,12 +35,15 @@ internal sealed class SourceLookup
         var key = Ordered(a, b, c);
         Corner At(Vector3 p) => p == a ? first : p == b ? second : third;
         if (a == b || b == c || c == a ||
-            !faces.TryAdd(key, new(source, triangle, At(key.A), At(key.B), At(key.C))))
-            faces[key] = default;
+            !faces.TryAdd(key, new(source, triangle, At(key.A), At(key.B), At(key.C), source.Slot)))
+            faces[key] = new() { Slot = faces.TryGetValue(key, out var other) && other.Slot == source.Slot ? source.Slot : null };
     }
 
     public bool IsAmbiguous(Vector3 a, Vector3 b, Vector3 c) =>
         faces.TryGetValue(Ordered(a, b, c), out var entry) && entry.Source == null;
+
+    /// <summary>The slot of a triangle. Cloth with a back of its own has each triangle twice, and both are in the same slot.</summary>
+    public string? SlotOf(Vector3 a, Vector3 b, Vector3 c) => faces.GetValueOrDefault(Ordered(a, b, c)).Slot;
 
     // Per-triangle scans need only the stable island ID. No per-query allocations.
     public string? PartId(Vector3 a, Vector3 b, Vector3 c) =>

@@ -52,7 +52,7 @@
           </Grid>
         </StackPanel>
         <TextBlock FontSize="12" TextWrapping="Wrap" Foreground="#C0CFDC"
-                   Text="Bars show peak overlap in this view. Check the original for texture cutouts. Captures are temporary and clear when you rescan or close."/>
+                   Text="Bars show peak overlap in this view. Dark ones mean that the clothes aren't in the picture, or hardly, so nothing is known. Check the original for texture cutouts. Captures are temporary and clear when you rescan or close."/>
       </StackPanel>
     </Border>
     <Grid Margin="8">
