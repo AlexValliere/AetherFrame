@@ -1,3 +1,9 @@
+1.4
+AetherFrame no longer counts towards the two copies of FFXIV that can be open on one PC.
+Two runs of pictures.cmd can work at the same time, also while the studio is open. A third waits.
+The studio and each run take about 5 GB of memory. With little left, start one run at a time.
+Give each run a folder of its own. engine.log in it says what the game engine did.
+
 1.3.1
 Shoes stand on the ground in Kozama'uka and five other places, instead of sinking in or floating.
 

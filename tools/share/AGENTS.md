@@ -13,11 +13,13 @@ updates leave alone.
 
 - **Look at the pictures.** Open each sheet that is printed, then the full-size
   pictures of what matters. A number without its picture is not a result.
-- **Never close the game, the studio or another picture run.** FFXIV allows two open
-  copies on a PC, and the game, the studio and a picture run count as one each. If a
-  run says that two copies are open, tell the user or try again later.
-- **One run at a time.** Runs wait for each other, so starting several gains nothing.
-  Put several checks in one run with `--jobs` instead.
+- **Never close the game, the studio or another picture run.** AetherFrame doesn't take
+  one of the two places that FFXIV has on a PC, so none of them keeps another from
+  starting. When the user is playing, start one run at a time: the game needs memory too.
+- **Two runs at a time, each with a folder of its own.** More wait for their turn, and
+  say so. Put several checks in one run with `--jobs`: they share one start of the
+  engine, and another run can work beside them. Each engine takes about 5 GB of memory,
+  the studio's too, so start only one run on a PC that has little left.
 - **Updating is the user's choice.** When a run says that a newer version is available,
   tell the user what is new and how much it downloads, and ask. See [Updates](#updates).
 - **Don't open `AetherFrame.exe` for a check.** That is the user's window. Everything
@@ -46,8 +48,8 @@ moment and the view, such as `Sprint 14, front hips.png`.
 
 - Give each run a new folder, so that old and new pictures don't mix.
 - The exit code is 0 when everything worked and 1 when something failed. The reason is
-  printed. Allow at least five minutes before you stop a run, because it may be waiting
-  for another one.
+  printed. Allow at least five minutes before you stop a run. One that says it waits for
+  its turn needs longer: it starts when one of the two others ends.
 - **A wrong name lists the right ones.** To see all places, dyes, moments, poses or haircuts
   of this version, ask for one that doesn't exist: `& $af "out\names" --place ?`. Names are
   checked before the engine starts, so this takes a second or two.
@@ -295,7 +297,9 @@ copyright line, so whoever shares them should credit Square Enix.
 
 | Message | What to do |
 |---|---|
-| The game engine stopped. It can't start while two copies of FFXIV are open | Leave them open. Tell the user, or try again later. |
+| The game engine stopped | The PC may have too little memory: each engine takes about 5 GB. If another run is working, wait until it ends, then try once more. If it stops again, tell the user what you ran, with the log that the message names. |
+| Another picture run is working in ... | Give this run another folder. |
+| The game engine hasn't answered for two minutes | The PC may be busy with the game, the studio or another run. Try again when less is open. |
 | Open AetherFrame.exe and select your installed ... folder | If `Setup.cmd` never ran, the user runs it. If the game was moved since, the user opens `AetherFrame.exe`, which asks for the folder. |
 | Only head gear is shown | Add `--full-body`. See **Character** above. |
 | Warning: ... can't be shown without Bibo+ | The outfit was made for the Bibo+ body, which this copy doesn't have, so its clothes are missing in the pictures. Tell the user, and don't judge the fit from them. The user closes AetherFrame, runs `Setup.cmd` again and chooses their Bibo+ package. |
@@ -308,10 +312,11 @@ copyright line, so whoever shares them should credit Square Enix.
 | "not in this picture" or "hidden in this picture" beside a measurement | Those clothes weren't checked in this picture: choose another view for them. The others were, and overlap that is listed is real. A piece that is all under the skin is hidden too. |
 | "..." isn't one of: ... | Take a name from that list. |
 | A place such as Lake or Salon isn't in the list | Its files are missing. `pictures.cmd --version` says how to bring them back. |
-| Nothing is printed for minutes | Another picture run goes first. Wait. |
+| 2 other picture runs are working | Wait. This run starts when it is its turn. Others may be waiting too. |
 
-`benchmark\aetherframe.log` has what the engine said last. Include it, and the exact command,
-when the user reports a problem.
+When the user reports a problem, include the exact command and what the engine said last. That
+is in `engine.log` beside the pictures (with `--jobs`, in the folder of the job that started the
+engine), and in `benchmark\aetherframe.log` for the studio.
 
 ## Updates
 

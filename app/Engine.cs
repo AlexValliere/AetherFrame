@@ -29,6 +29,9 @@ sealed class Engine(string root)
 
     public event Action? Stopped;
 
+    /// <summary>The file in which the engine says what it does. Engines that run at the same time need one each.</summary>
+    public string Log { get; init; } = Path.Combine(root, "benchmark", "aetherframe.log");
+
     /// <summary>A hidden engine runs on a desktop of its own, where no window shows or takes the keyboard.</summary>
     public void Start(bool hidden = false, int width = 1600, int height = 900)
     {
@@ -41,6 +44,8 @@ sealed class Engine(string root)
              .. Rooms.Here.Mappings(Wardrobe.Keep)]);
         Environment.SetEnvironmentVariable("AETHERFRAME", Environment.ProcessId.ToString());
         Environment.SetEnvironmentVariable("AETHERFRAME_FILES", files);
+        Environment.SetEnvironmentVariable("AETHERFRAME_LOG", Log);
+        try { File.Delete(Log); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }        // one that stops at once would leave an old one there
         var how = new StartupInfo { Size = Marshal.SizeOf<StartupInfo>() };
         if (hidden)
         {
@@ -77,6 +82,9 @@ sealed class Engine(string root)
         }
     }
 
+    /// <summary>The answer when the engine stopped meanwhile.</summary>
+    public const string Closed = "error closed";
+
     public Task<string> Ask(string line)
     {
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -108,7 +116,7 @@ sealed class Engine(string root)
                     writer.WriteLine(job.Line);
                     reply = reader.ReadLine();
                 }
-                finally { job.Reply.TrySetResult(reply ?? "error closed"); }
+                finally { job.Reply.TrySetResult(reply ?? Closed); }
             }
         }
         catch (IOException) { }

@@ -102,14 +102,14 @@ static class Pictures
         ["moments"] = ["Idle", "On a chair", "On the ground", "Run 5", "Sprint 4", "Sprint 14"], ["views"] = [.. Sides.Select(s => s.Name)],
     };
 
-    /// <summary>One run at a time, so that the real game can still start. Windows gives the turn back when this program ends.</summary>
-    static readonly Mutex Turn = new(false, "AetherFramePictures");
-
     /// <summary>A run whose words are all checked, and which only needs the engine.</summary>
     sealed record Plan(string Name, Dictionary<string, string[]> Given, int Scale, Start Start, Action<Func<string, string>> Capture);
 
     /// <summary>What can't change once the engine runs.</summary>
     readonly record struct Start(int Width, int Height);
+
+    /// <summary>The folders this run writes to.</summary>
+    static readonly List<IDisposable> Held = [];
 
     /// <summary>A hidden engine that is ready to take pictures.</summary>
     sealed class Session
@@ -118,10 +118,11 @@ static class Pictures
         public bool Stopped { get; private set; }
         readonly Engine engine;
 
-        public Session(string root, Start start)
+        /// <param name="folder">Where its first pictures go, and its log.</param>
+        public Session(string root, Start start, string folder)
         {
             Start = start;
-            engine = new Engine(root);
+            engine = new Engine(root) { Log = Path.GetFullPath(Path.Combine(folder, "engine.log")) };
             engine.Stopped += () => Stopped = true;
             try
             {
@@ -136,11 +137,15 @@ static class Pictures
         {
             var reply = engine.Ask(line);
             for (int i = 0; !reply.Wait(500); i++)
-                if (Stopped || i > 240) throw new IOException("The game engine stopped. It can't start while two copies of FFXIV are open, and the studio counts as one.");
+                if (Stopped) break;
+                else if (i > 240) throw new IOException("The game engine hasn't answered for two minutes." + LastWords);
+            if (!reply.IsCompleted || reply.Result == Engine.Closed) throw new IOException("The game engine stopped." + LastWords);
             if (reply.Result.StartsWith("error")) throw new IOException(reply.Result);
             PictureSize.Check(line, Start.Width, Start.Height);
             return reply.Result;
         }
+
+        string LastWords => File.Exists(engine.Log) ? $" What it did last is in {engine.Log}" : "";
 
         public void Close() => engine.Close();
     }
@@ -214,7 +219,7 @@ static class Pictures
                 try { if (Prepare(job, root) is { } plan) plans.Add(plan); }
                 catch (Exception e) when (job.Name != "") { throw new ArgumentException($"{job.Name}: {e.Message}", e); }
             if (plans.Count == 0) return 0;
-            try { Turn.WaitOne(); } catch (AbandonedMutexException) { }
+            Turns.Take();
             foreach (var plan in plans.GroupBy(p => p.Start).SelectMany(g => g))
             {
                 (Given, RenderScale) = (plan.Given, plan.Scale);
@@ -227,7 +232,7 @@ static class Pictures
                         {
                             session?.Close();
                             session = null;
-                            session = new Session(root, plan.Start);
+                            session = new Session(root, plan.Start, plan.Given[""][0]);
                         }
                         plan.Capture(session.Ask);
                     }, resized =>
@@ -249,7 +254,7 @@ static class Pictures
             if (failed > 0) Console.WriteLine($"{failed} of {plans.Count} jobs failed.");
         }
         catch (Exception e) { Console.WriteLine(e.Message); return 1; }
-        finally { session?.Close(); Directory.Delete(Wardrobe.Library, true); }
+        finally { session?.Close(); Held.ForEach(h => h.Dispose()); Directory.Delete(Wardrobe.Library, true); }
         return failed > 0 ? 1 : 0;
     }
 
@@ -569,6 +574,7 @@ static class Pictures
                 (Given["faces"].Length > 0 ? "Use --bodies for whole outfits." : Given["head-only"].Length > 0 ? "Leave --head-only out." :
                 RacePreview.Supports(look) ? "Add --full-body." : "Whole outfits need a female Hyur, Elezen, Miqo'te, Au Ra or Viera."));
         string folder = Directory.CreateDirectory(Given[""][0]).FullName;
+        if (!listMeshes) Held.Add(Turns.Hold(folder));
         var selections = new Dictionary<(string Version, string Wearer), MeshVisibility>();
         foreach (var version in versions)
             foreach (var session in sessions)

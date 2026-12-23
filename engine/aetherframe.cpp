@@ -41,7 +41,10 @@ template <class T> T &field(void *p, size_t offset) { return *reinterpret_cast<T
 
 static void log(const char *format, ...) {
     static std::mutex m; std::lock_guard l(m);
-    static FILE *f = _fsopen("aetherframe.log", "w", _SH_DENYWR);
+    static FILE *f = [] {       // engines that run at the same time each have their own: the program that starts one says which
+        wchar_t name[MAX_PATH] = L"aetherframe.log"; GetEnvironmentVariableW(L"AETHERFRAME_LOG", name, MAX_PATH);
+        return _wfsopen(name, L"w", _SH_DENYWR);
+    }();
     if (!f) return;
     va_list a; va_start(a, format); vfprintf(f, format, a); va_end(a);
     fputc('\n', f); fflush(f);
@@ -92,9 +95,16 @@ static void writeBlank() {
     memcpy(tex, head, sizeof head);
     wchar_t folder[MAX_PATH]{}; GetTempPathW(MAX_PATH, folder);
     g_blank = narrow(folder) + "aetherframe-blank.tex";
-    // Written once: the game can't read it while another copy writes it, and then never finishes starting.
-    if (std::ifstream(g_blank, std::ios::ate | std::ios::binary).tellg() == sizeof tex) return;
-    if (FILE *f = _fsopen(g_blank.c_str(), "wb", _SH_DENYNO)) { fwrite(tex, 1, sizeof tex, f); fclose(f); }
+    // Written once, and under another name first: the game can't read it while another copy writes it, and then never finishes starting.
+    auto whole = [&] { return std::ifstream(g_blank, std::ios::ate | std::ios::binary).tellg() == sizeof tex; };
+    if (whole()) return;
+    std::wstring blank = std::wstring(folder) + L"aetherframe-blank.tex", own = blank + std::to_wstring(GetCurrentProcessId());
+    FILE *f = _wfsopen(own.c_str(), L"wb", _SH_DENYNO);
+    if (!f) return;
+    fwrite(tex, 1, sizeof tex, f); fclose(f);
+    if (MoveFileExW(own.c_str(), blank.c_str(), MOVEFILE_REPLACE_EXISTING)) return;
+    if (whole()) DeleteFileW(own.c_str());      // another copy was faster
+    else g_blank = narrow(own.c_str());         // a virus scanner is reading it
 }
 
 static bool redirect(const char *path, std::string &out) {
@@ -1053,11 +1063,13 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, void *) {
     hook(0x1403f9b00, present, &g_present);
     hook(0x140404fb0, waitForCard, &g_waitForCard);
     hook(0x141615360, animate, &g_animate);
-    // The benchmark allows one copy of itself: a lock of its own lets pictures be taken while the studio is open.
-    // The game's limit of two copies, the real one included, stays.
-    char *lock = at<char *>(0x141e696b8); DWORD before;
+    // The benchmark allows one copy of itself, and it takes one of the two places the game has on a PC, the real one included.
+    // With names of its own for both, any number of engines run, and all of the game's places stay free for the game.
+    char *lock = at<char *>(0x141e696b8), *place = at<char *>(0x141e694c0); DWORD before;
     VirtualProtect(lock, 16, PAGE_READWRITE, &before);
+    VirtualProtect(place, 64, PAGE_READWRITE, &before);
     sprintf_s(lock, 16, "b%lu", GetCurrentProcessId());
+    sprintf_s(place, 64, "AetherFrame%lu_game%%02d", GetCurrentProcessId());        // the benchmark numbers its places itself
     writeBlank();
     readStartupFiles();
     std::thread(run).detach();

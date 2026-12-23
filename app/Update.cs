@@ -536,7 +536,11 @@ public partial class Updates(string root, string address, string key, Version cu
         if (Hash(installed) == hash) return;
         if (Hash(source) != hash)
             throw new InvalidDataException($"The engine file {name} is missing or isn't the one of this version. A virus scanner may have removed it. The line at the bottom left or pictures.cmd --update brings it back. Without those, extract the AetherFrame ZIP over this folder again.");
-        try { Replace(source, installed); }
+        try
+        {
+            using var alone = Alone(root);
+            if (Hash(installed) != hash) Replace(source, installed);        // another run that starts too may have been faster, and uses it already
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             throw new IOException($"The engine file {name} can't be updated. Wait for picture runs to finish, then start again.\n\n{e.Message}", e);
