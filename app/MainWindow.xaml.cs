@@ -9,6 +9,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using MenuBase = System.Windows.Controls.Primitives.MenuBase;
 
 namespace AetherFrame;
 
@@ -23,6 +24,7 @@ public sealed class Saved
     public const Skin DefaultSkin = Skin.Smooth;
     public string Game { get; set; } = "";
     public string Look { get; set; } = "";
+    public string LookBytes { get; set; } = "";
     /// <summary>The character as changed in the character editor and not saved, and the name she was given there.</summary>
     public string Edited { get; set; } = "";
     public string EditedName { get; set; } = "";
@@ -42,9 +44,19 @@ public sealed class Saved
     [System.Text.Json.Serialization.JsonInclude]
     internal Dictionary<string, CameraPose> Cameras { get; set; } = [];
     public string DesignName { get; set; } = "";
+    /// <summary>Something was changed since that look was put on.</summary>
+    public bool DesignChanged { get; set; }
     public bool GearWorn { get; set; }
     public List<Slot> Gear { get; set; } = [];
     public ObservableCollection<Design> Designs { get; set; } = [];
+    /// <summary>The section of the panel that was open last, and whether the panel was folded.</summary>
+    public int Tab { get; set; }
+    public bool Folded { get; set; }
+    /// <summary>The hint about the mouse and the keys was read.</summary>
+    public bool KnowsKeys { get; set; }
+    /// <summary>The shape of the picture, and how many times larger than on the screen it is saved.</summary>
+    public PictureShape Shape { get; set; }
+    public int Times { get; set; } = 1;
 
     public static string In(string root) => Path.Combine(root, "library", "studio.json");
     public static Saved Read(string root)
@@ -59,7 +71,18 @@ public sealed class Saved
         foreach (var outfit in saved.Designs.SelectMany(d => d.Outfits).Concat(saved.Outfits)) outfit.Locate(Path.Combine(root, "library"));
         if (!Enum.IsDefined(saved.Skin)) saved.Skin = DefaultSkin;          // from a studio that has other choices
         if (!Enum.IsDefined(saved.Hair)) saved.Hair = new Saved().Hair;
+        if (!Enum.IsDefined(saved.Shape)) saved.Shape = PictureShape.Window;
+        saved.Times = Math.Clamp(saved.Times, 1, 3);
         return saved;
+    }
+
+    /// <summary>The character that was shown last. One that came from a saved look is there under another name once that is renamed, and nowhere once it is deleted.</summary>
+    public Appearance Shown(IEnumerable<Appearance> looks)
+    {
+        if (looks.Where(l => l.Name == Look).MaxBy(l => Convert.ToHexString(l.Bytes) == LookBytes) is { } named) return named;      // two can have the same name
+        string bytes = LookBytes != "" ? LookBytes : Designs.FirstOrDefault(d => d.Name == DesignName)?.Look ?? "";     // earlier versions didn't write them
+        if (Look == "" || bytes.Length != 52) return Appearance.Default;
+        return looks.FirstOrDefault(l => Convert.ToHexString(l.Bytes) == bytes) ?? new(Look, Convert.FromHexString(bytes));
     }
 
     static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
@@ -123,11 +146,18 @@ public sealed class Saved
     }
 }
 
+/// <summary>As the window, 4 to 5, 1 to 1, or 16 to 9.</summary>
+public enum PictureShape { Window, Portrait, Square, Wide }
+
 /// <summary>How she looks beyond what the studio always remembers.</summary>
 /// <param name="Moment">Where her animation is paused, in seconds.</param>
 /// <param name="Repaired">Lost files came back, and nothing else is new.</param>
 sealed record Resume(string Pose, string Wet, int Materials, double Turn, double Speed, int Motion, double? Moment, int Weather, CameraPose? Camera, bool Repaired);
 
+/// <summary>
+/// The studio. This part has the engine, what she wears, who she is, where she is and how she moves. MainWindow.Views.cs has the bars
+/// around the picture, and MainWindow.Check.cs has the section Check fit.
+/// </summary>
 public partial class MainWindow : Window
 {
     readonly string root = AppContext.BaseDirectory;
@@ -140,81 +170,119 @@ public partial class MainWindow : Window
     CharacterEditor? editor;
     Appearance? edited;         // the character as the editor has her, when she isn't one of the others
     bool showing;               // the editor is changing which character is chosen
-    string pose = "pose clear", wet = "wet off";        // as set in the editor
+    string pose = "pose clear", wet = "wet off";
+    Display display = Display.Real;
+    double speed = 1;
+    Scene place;
     Slot? choosing;             // the part whose gear is being chosen
-    WindowState before;         // full screen
-    Resume? resume;             // for the first place and pose after an update, until they are there
+    Resume? resume;             // for the first place and pose after a start, until they are there
     readonly bool ran;          // Setup writes settings too, but without a character. Those are of a new copy, which has no news
 
     public MainWindow(Saved settings, Updates? updates = null)
     {
         saved = settings;
         ran = saved.Look != "";
+        bool altered = saved.DesignChanged;
         this.updates = updates;
         looks = [.. Lists.Looks()];
         InitializeComponent();
         WindowPlace.Fit(this);
+        over = new(this, Stage);
         Wardrobe.Library = Path.Combine(root, "library");
         string game = Directory.CreateDirectory(Path.Combine(Wardrobe.Library, "game")).FullName;
         foreach (string file in Directory.GetFiles(game)) File.Delete(file);       // what was worn last time
         var lost = saved.Open(Wardrobe.Library);
-        foreach (var outfit in saved.Outfits.Where(o => !o.Missing)) outfits.Add(outfit);
+        foreach (var outfit in saved.Outfits.Where(o => !o.Missing).OrderBy(o => !o.Worn)) outfits.Add(outfit);
 
         Outfits.ItemsSource = outfits;
-        Shots.ItemsSource = Lists.Shots;
-        Places.ItemsSource = Scenes.Places;
-        Places.SelectedItem = Scenes.Restore(saved.Place);
+        CollectionViewSource.GetDefaultView(outfits).Filter = o => Matches(((Outfit)o).Name, Find.Text);
+        outfits.CollectionChanged += (_, _) => ShowWardrobe();
+        place = home = Scenes.Restore(saved.Place);
         var motions = new ListCollectionView(Lists.Motions);
         motions.GroupDescriptions.Add(new PropertyGroupDescription(nameof(Motion.Kind)));
         Motions.ItemsSource = motions;
         Motions.SelectedIndex = 0;
-        string[] samples = ["Selected character", .. RacePreview.Labels];
-        for (int i = 0; i < samples.Length; ++i)
-        {
-            var item = new MenuItem { Header = samples[i], Tag = i == 0 ? "" : RacePreview.Clans.Values.ElementAt(i - 1), IsChecked = i == 0 };
-            item.Click += OnBodyPreview;
-            BodyMenu.Items.Add(item);
-        }
+        Bodies.ItemsSource = new[] { "The character's own" }.Concat(RacePreview.Labels).ToList();
+        showing = true; Bodies.SelectedIndex = 0; showing = false;      // no choice of someone: it would save the settings before they are all in place
         Looks.ItemsSource = looks;
         Designs.ItemsSource = saved.Designs;
         foreach (var design in saved.Designs) LookOf(design);
         if (saved.Edited.Length == 52) looks.Insert(1, edited = new($"{saved.EditedName}, edited", Convert.FromHexString(saved.Edited), saved.EditedVoice));
         if (saved.Gear.Count == 0) saved.Gear = Design.Slots();
-        (Designs.Text, Slots.ItemsSource, GearWorn.IsChecked) = (saved.DesignName, saved.Gear, saved.GearWorn);
-        Looks.SelectedItem = looks.FirstOrDefault(l => l.Name == saved.Look) ?? Appearance.Default;
-        Hour.Value = saved.Hour;
-        (Rays.IsChecked, Light.IsChecked, PlaceShadows.IsChecked, GroundShadows.IsChecked, SharpShadows.IsChecked) = (saved.Rays, saved.Light, saved.PlaceShadows, saved.GroundShadows, saved.SharpShadows);
-        (Skins.SelectedIndex, Hairs.SelectedIndex) = ((int)saved.Skin, (int)saved.Hair);
+        (Slots.ItemsSource, GearWorn.IsChecked) = (saved.Gear, saved.GearWorn);
+
+        FillPicks();
         if ((resume = saved.Resume) != null)
         {
-            (pose, wet, Turn.Value, Speed.Value) = (resume.Pose, resume.Wet, resume.Turn, resume.Speed);
-            if (resume.Materials >= 0 && resume.Materials < Materials.Items.Count) Materials.SelectedIndex = resume.Materials;
+            (pose, wet, Turn.Value, speed) = (resume.Pose, resume.Wet, resume.Turn, resume.Speed);
+            if (resume.Materials is >= 0 and <= (int)Display.Mirror) display = (Display)resume.Materials;
             if (Lists.Motions.FirstOrDefault(m => m.Id == resume.Motion) is { } played) Motions.SelectedItem = played;
         }
-        OnHour(); OnSpeed();
+        Speed.SelectedItem = Speeds.MinBy(s => Math.Abs(s.Rate - speed));
+        var last = saved.Shown(looks);
+        if (!looks.Contains(last)) looks.Add(last);
+        Looks.SelectedItem = last;
+        Hour.Value = saved.Hour;
+        (Rays.IsChecked, PlaceShadows.IsChecked, GroundShadows.IsChecked, SharpShadows.IsChecked) = (saved.Rays, saved.PlaceShadows, saved.GroundShadows, saved.SharpShadows);
 
         engine = new Engine(root);
         engine.Stopped += () => Dispatcher.BeginInvoke(() => Stop("The game engine stopped."));
         timer.Tick += (_, _) => Watch();
-        foreach (var box in new[] { Designs, Looks, Skins, Hairs, Materials })       // a wheel turned over them scrolls the column, and changes nothing
-            box.PreviewMouseWheel += (_, e) =>
-            {
-                if (box.IsDropDownOpen) return;
-                e.Handled = true;
-                Above.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = MouseWheelEvent });
-            };
         clock.Tick += (_, _) => Follow();
         // someone works in the character editor, answers a question, or uses another program. Of the picture, OnKey hears
         Line.Left = () => !engine.InFront || !IsWindowEnabled(new WindowInteropHelper(this).Handle) || Application.Current.Windows.OfType<Window>().Any(w => w != this && w.IsActive);
         ComponentDispatcher.ThreadFilterMessage += OnKey;
-        Chooser.Closed += (_, _) => Keyboard.ClearFocus();      // the character gets her keys back
-        Designs.DropDownClosed += (_, _) => Keyboard.ClearFocus();
+        StartViews();
+        OnHour(); OnTurn(); ShowPlace();
+        worn = altered ? "?" : "";
+        ShowWardrobe(); ShowState();
+        sky = resume?.Weather ?? 0;
+        StartHistory();
         Loaded += (_, _) =>
         {
+            _ = Task.Run(FitCheck.TidyUp);
             FollowUpdates();
             Start();
             if (lost.Count > 0) TellLeftOut("your outfits", lost);
         };
+    }
+
+    /// <summary>The choices that are all in sight.</summary>
+    void FillPicks()
+    {
+        Skins.Fill([new((int)Skin.Smooth, "Smooth", "The finest lines, and no shine under the eyes"), new((int)Skin.Natural, "Natural", "Softer pores, with darker creases in the lips"),
+            new((int)Skin.Matte, "Matte", "Drier skin, with glossy creased lips"), new((int)Skin.Glowing, "Glowing", "Fine lines and pores, with a moist shine"), new((int)Skin.Game, "Game", "As in the game")]);
+        Skins.Value = (int)saved.Skin;
+        Skins.Picked += value => { saved.Skin = (Skin)value; SendSkin(); Save(); };
+
+        Hairs.Fill([new((int)Hair.Washed, "Washed", "Every hair, loose and fluffy as when just washed, with a softer shine"), new((int)Hair.WashedShiny, "Washed, shiny", "As Washed, with the shine of Natural"),
+            new((int)Hair.WashedMatte, "Washed, matte", "As Washed, with the softest shine, as dry hair"), new((int)Hair.Natural, "Natural", "Every hair, with the soft shine of real hair"),
+            new((int)Hair.Glossy, "Glossy", "Every hair, with a stronger shine"), new((int)Hair.Game, "Game", "Painted strips, as in the game")]);
+        Hairs.Value = (int)saved.Hair;
+        Hairs.Picked += value => { saved.Hair = (Hair)value; SendExtras(); Save(); };
+
+        string[] few = ["Standing", "Left knee up", "Arms up", "Twist", "Head tilted"];
+        PosePicks.Fill(few.Select(n => Array.FindIndex(Poses.All, p => p.Name == n)).Select(i => new Pick(i, PoseName(Poses.All[i]), Poses.All[i].Hint)), "More poses…", OnMorePoses);
+        PosePicks.Picked += value => { if (value >= 0) TakePose(Poses.All[value]); };
+
+        WetPicks.Fill(Wetness.All.Select((w, i) => new Pick(i, w.Name, w.Hint)), "By hand…", () => OpenEditor("Wet"));
+        WetPicks.Picked += value => { if (value >= 0) TakeWet(Wetness.All[value]); };
+
+        Materials.Fill([new((int)Display.Real, "Real", "As in the game"), new((int)Display.Parts, "Part colours", "A colour for each piece: shows which one pokes through"),
+            new((int)Display.Grey, "Plain grey", "No textures: a mark that stays is in the shape"), new((int)Display.Mirror, "Mirror", "Shows what is around the character: bent reflections are flaws in the surface")]);
+        Materials.Picked += value => { display = (Display)value; Dress(); };
+
+        Light.Fill([new(1, "Ray-traced (L)", "Real shadows and light on the character. Press L to turn it on or off anytime, even in full screen"), new(0, "As in the game")]);
+        Light.Value = saved.Light ? 1 : 0;
+        Light.Picked += value => { saved.Light = value == 1; SendExtras(); Save(); };
+
+        Behind.Fill([new(0, "Sunset"), new(180, "Moon"), new(270, "Tree")]);
+        Behind.Picked += value => Turn.Value = value;
+
+        Places.Picked += value => ChoosePlace(Scenes.Places[value]);
+        EveryPlace.Picked += value => { PlacesPanel.IsOpen = false; ChoosePlace(Scenes.Places[value]); };
+        Speed.ItemsSource = Speeds;
+        Speed.DisplayMemberPath = nameof(Pace.Label);
     }
 
     // ---- engine -----------------------------------------------------------------
@@ -243,23 +311,27 @@ public partial class MainWindow : Window
         Line.Broken = false;
         if (updates != null) TidyUpdates(mine);
         engine.Send(FormattableString.Invariant($"time {Hour.Value}"));
-        engine.Send("view " + Lists.Shots[0].View);
-        OnTurn(); OnPlace(); OnSkin();
+        ShowSide(0, 0);
+        OnTurn(); SendSkin();
+        _ = Go(place, resume);
         string? damaged = null;
-        try { Dress(); }
-        catch (Exception ex)        // a worn outfit that lost some of its files must not keep the studio from opening
+        Quietly(() =>
         {
-            damaged = ex.Message;
-            WearOnly(null);
-            Dress();
-        }
+            try { Dress(); }
+            catch (Exception ex)        // a worn outfit that lost some of its files must not keep the studio from opening
+            {
+                damaged = ex.Message;
+                WearOnly(null);
+                Dress();
+            }
+        });
         OnMotion(); OnSpeed();
         engine.Send(pose); engine.Send(wet);
         await Task.Delay(1500);
         if (mine != starts || !ready) return;
-        View.Width = View.Height = double.NaN;
-        Controls.IsEnabled = true;
+        ShowPicture(true);
         timer.Start(); clock.Start();
+        ShowPlaces();
         if (damaged != null) MessageBox.Show(this, $"The outfits worn last time were taken off, because they can't be shown:\n\n{damaged}\n\nIf an outfit has lost files, import its package again.", "AetherFrame");
     }
 
@@ -311,22 +383,32 @@ public partial class MainWindow : Window
     /// <summary>For the version that opens next, so that she looks the same there.</summary>
     async Task KeepHer()
     {
-        while (ComponentDispatcher.IsThreadModal) await Task.Delay(300);        // a comparison runs, or a dialog is open
+        while (ComponentDispatcher.IsThreadModal || working || saving || returning != null) await Task.Delay(300);     // a comparison or a check runs, a picture is saved, or a dialog is open
         bool repaired = flow!.Repairs && !flow.GoingBack;
         if (resume != null)        // she was never shown here, so there is nothing newer to say
         {
-            saved.Resume = resume with { Materials = Materials.SelectedIndex, Repaired = repaired };
+            saved.Resume = resume with { Materials = (int)display, Repaired = repaired };
             Save();
             return;
         }
-        CameraPose? camera = null;
-        if (ready)
-            try { camera = CameraPose.Read(await engine.Ask("camera").WaitAsync(TimeSpan.FromSeconds(3))); }
-            catch (Exception e) when (e is TimeoutException or InvalidDataException or ArgumentException or FormatException) { }       // then she is seen from the front
-        saved.Resume = new(pose, wet, Materials.SelectedIndex, Turn.Value, Speed.Value, (Motions.SelectedItem as Motion)?.Id ?? 0,
-            paused ? Frame.Value / 30 : null, (Weathers.SelectedItem as Weather)?.Id ?? 0, camera, repaired);
+        if (away != null) saved.Resume = Before(away) with { Repaired = repaired };
+        else
+        {
+            CameraPose? camera = null;
+            if (ready)
+                try { camera = CameraPose.Read(await engine.Ask("camera").WaitAsync(TimeSpan.FromSeconds(3))); }
+                catch (Exception e) when (e is TimeoutException or InvalidDataException or ArgumentException or FormatException) { }       // then she is seen from the front
+            saved.Resume = AsShe(camera) with { Repaired = repaired };
+        }
         Save();
     }
+
+    /// <summary>How she is now.</summary>
+    Resume AsShe(CameraPose? camera) => new(pose, wet, (int)display, Turn.Value, speed, (Motions.SelectedItem as Motion)?.Id ?? 0,
+        paused ? Frame.Value / 30 : null, (Weathers.SelectedItem as Weather)?.Id ?? 0, camera, false);
+
+    /// <summary>How she was before a check, with what no check changes.</summary>
+    Resume Before(Stay stay) => stay.How with { Wet = wet, Speed = speed };
 
     async void OnGoBack(object sender, RoutedEventArgs e)
     {
@@ -345,7 +427,7 @@ public partial class MainWindow : Window
         Line.Broken = broken;
         (GoBack.Content, GoBack.Visibility, Arrival.Visibility) = ($"Go back to {earlier.Version}", Visibility.Visible, Visibility.Collapsed);
         GoBack.SetResourceReference(StyleProperty, broken ? "AccentButtonStyle" : typeof(Button));
-        Message.Text += $"\n\nIf version {updates.Current} doesn't work on your PC, you can go back to {earlier.Version}. Your outfits, designs and settings stay.";
+        Message.Text += $"\n\nIf version {updates.Current} doesn't work on your PC, you can go back to {earlier.Version}. Your outfits, saved looks and settings stay.";
     }
 
     void TellLeftOut(string from, List<Outfit> outfits) =>
@@ -355,9 +437,10 @@ public partial class MainWindow : Window
     {
         ready = false;
         timer.Stop(); clock.Stop();
+        checking?.Cancel();
+        returning = null;
         PauseSweep();
-        View.Width = View.Height = 1;
-        Controls.IsEnabled = false;
+        ShowPicture(false);
         Message.Text = message;
         Busy.Visibility = Arrival.Visibility = Visibility.Collapsed;
         OfferWayOut(true);
@@ -366,75 +449,54 @@ public partial class MainWindow : Window
     /// <summary>Picks up rebuilt packages and files dropped on the picture.</summary>
     async void Watch()
     {
-        while (Outfit.Rebuilt(outfits) is { } package) Import([package], true);
+        while (Outfit.Rebuilt(outfits) is { } package) Quietly(() => Import([package], true));
         string dropped = await engine.Ask("dropped");
         if (dropped != "" && !dropped.StartsWith("error")) Import(dropped.Split('|', StringSplitOptions.RemoveEmptyEntries));
     }
 
     void Send(string line) { if (ready) engine.Send(line); }
 
+    /// <summary>Waits for the answer, and gives up on an error, when it takes too long, or when it is stopped.</summary>
+    async Task<string> Ask(string line, CancellationToken stop = default)
+    {
+        stop.ThrowIfCancellationRequested();
+        string reply = await engine.Ask(line).WaitAsync(TimeSpan.FromSeconds(120), stop);
+        return reply.StartsWith("error", StringComparison.OrdinalIgnoreCase) ? throw new IOException(reply) : reply;
+    }
+
+    // ---- what she wears -------------------------------------------------------------
+
     MeshVisibility? meshView;
 
-    Appearance? preview;
+    /// <summary>What she has on, in the order she put it on. In place of an outfit that shows its version before, that one.</summary>
+    List<Outfit> Worn => [.. outfits.Where(o => o.Worn).OrderBy(o => o.Since).Select(o => o.Shown)];
+    IEnumerable<Slot> WornGear => GearWorn.IsChecked == true ? saved.Gear : [];
 
-    void SetPreview(Appearance? body)
-    {
-        preview = body;
-        CharacterLabel.Text = body == null ? "Character" : $"Character   ·   Previewing {body.Name}";
-        foreach (MenuItem item in BodyMenu.Items) item.IsChecked = (string)item.Tag == (body?.Name ?? "");
-    }
-
-    void OnBodyPreview(object sender, RoutedEventArgs e)
-    {
-        string clan = (string)((MenuItem)sender).Tag;
-        var previous = preview;
-        try
-        {
-            SetPreview(clan == "" ? null : RacePreview.Samples([clan]).Single());
-            Dress();
-            if (previous == null && preview != null) Send("view " + RacePreview.FullView("0.25"));
-        }
-        catch (Exception ex)
-        {
-            SetPreview(previous);
-            MessageBox.Show(this, ex.Message, "Body preview");
-        }
-    }
-
-    void OnMeshes(object sender, RoutedEventArgs e)
-    {
-        if (!ready || Looks.SelectedItem is not Appearance look) return;
-        try
-        {
-            var choice = meshView ?? new MeshVisibility();
-            Wardrobe.Commands(outfits.Where(o => o.Worn).OrderBy(o => o.Since),
-                GearWorn.IsChecked == true ? saved.Gear : [], (preview ?? look).Bytes, Display.Real, visibility: choice);
-            var dialog = new MeshPicker(choice.Parts, choice.Hidden) { Owner = this };
-            if (dialog.ShowDialog() != true) return;
-            choice.Hidden = dialog.Hidden;
-            meshView = choice.Hidden.Count == 0 ? null : choice;
-            Dress();
-        }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Mesh visibility"); }
-    }
-
-    void RenderOutfit(IEnumerable<Outfit> worn, Appearance look)
-    {
-        foreach (string line in Wardrobe.Commands(worn, GearWorn.IsChecked == true ? saved.Gear : [],
-            (preview ?? look).Bytes, (Display)Materials.SelectedIndex, visibility: meshView))
-            engine.Send(line);
-    }
+    /// <summary>The engine's commands for what she has on.</summary>
+    List<string> Clothes(IEnumerable<Outfit> worn, Appearance look) => Wardrobe.Commands(worn, WornGear, (preview ?? look).Bytes, display, visibility: meshView);
 
     void Dress()
     {
         if (dressing) return;
-        var worn = outfits.Where(o => o.Worn).OrderBy(o => o.Since).ToList();
+        var worn = Worn;
         foreach (var slot in saved.Gear) slot.Show(worn.FindLast(o => o.Covers(slot.Part))?.Name);
-        if (ready && Looks.SelectedItem is Appearance look) RenderOutfit(worn, look);
+        if (ready && Looks.SelectedItem is Appearance look) foreach (string line in Clothes(worn, look)) engine.Send(line);
         if (meshView?.Hidden.Count == 0) meshView = null;
-        MeshButton.Header = meshView == null ? "Meshes" : $"Meshes ({meshView.Hidden.Count} hidden)";
-        OnExtras();
+        dressed = Outfitted();
+        SendExtras();
+        ShowWardrobe();
+        ShowState();
         Save();
+    }
+
+    string dressed = "";        // what she was given last
+
+    /// <summary>What she wears and who she is, to tell whether that changed.</summary>
+    string Outfitted()
+    {
+        string Dyed(Dyeing d) => $"{d.First}/{d.Second}";
+        return string.Join('|', Worn.Select(o => $"{o.FolderName} {string.Join(',', o.Groups.SelectMany(g => g.Options).Select(x => x.On ? 1 : 0))} {string.Join(',', o.ShownDyes.Select(Dyed))}")
+            .Concat(WornGear.Select(s => $"{s.Item} {Dyed(s)}")).Append(Convert.ToHexString((preview ?? Looks.SelectedItem as Appearance)?.Bytes ?? [])).Concat(meshView?.Hidden.Order() ?? Enumerable.Empty<string>()));
     }
 
     void Remember()
@@ -445,18 +507,49 @@ public partial class MainWindow : Window
         saved.GearWorn = GearWorn.IsChecked == true;
     }
 
-    void Save() { Remember(); saved.Write(root); }
+    void Save() { Remember(); saved.Write(root); Track(); }
 
     // ---- outfits ------------------------------------------------------------------
 
-    void Import(IEnumerable<string> packages, bool reload = false)
+    const int Many = 8;         // from here on, a list needs a search
+
+    static bool Matches(string name, string part) => CultureInfo.CurrentCulture.CompareInfo.IndexOf(name, part.Trim(), CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0;
+
+    /// <summary>With nothing to wear yet, the section says how to begin.</summary>
+    void ShowWardrobe()
     {
-        foreach (string package in packages.Where(p => p.EndsWith(".pmp", StringComparison.OrdinalIgnoreCase)))
+        bool first = outfits.Count == 0 && saved.Designs.Count == 0 && GearWorn.IsChecked != true;
+        (FirstOutfit.Visibility, Wardrobes.Visibility) = first ? (Visibility.Visible, Visibility.Collapsed) : (Visibility.Collapsed, Visibility.Visible);
+        Finding.Visibility = outfits.Count >= Many ? Visibility.Visible : Visibility.Collapsed;
+        if (outfits.Count < Many && Find.Text != "") Find.Text = "";
+        ShowDesign();
+    }
+
+    void OnFind(object sender, TextChangedEventArgs e)
+    {
+        FindHint.Visibility = Find.Text == "" ? Visibility.Visible : Visibility.Collapsed;
+        CollectionViewSource.GetDefaultView(outfits).Refresh();
+    }
+
+    /// <summary>Takes packages in. She puts on what someone adds, and keeps on what was only rebuilt.</summary>
+    void Import(IEnumerable<string> files, bool reload = false)
+    {
+        List<string> troubles = [];
+        bool undressed = reload;
+        foreach (string file in files)
         {
-            var outfit = Outfit.Import(package, Wardrobe.Library);
-            foreach (var other in outfits.Where(o => o.From(package))) other.SourceTime = outfit.SourceTime;        // under another name too, or it would be imported again for them
+            if (!file.EndsWith(".pmp", StringComparison.OrdinalIgnoreCase))
+            {
+                troubles.Add($"{Path.GetFileName(file)} isn't a Penumbra package. Those end in .pmp.");
+                continue;
+            }
+            Outfit outfit;
+            try { outfit = Outfit.Import(file, Wardrobe.Library); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { troubles.Add(e.Message); continue; }
+            if (!undressed) WearOnly(null);
+            undressed = true;
+            foreach (var other in outfits.Where(o => o.From(file))) other.SourceTime = outfit.SourceTime;        // under another name too, or it would be imported again for them
             int old = outfits.ToList().FindIndex(o => o.Name == outfit.Name);
-            if (!reload) WearOnly(null);
             if (old < 0)
             {
                 if (saved.Outfits.Find(o => o.Missing && o.Name == outfit.Name) is { } missing) outfit.Follow(missing);
@@ -464,23 +557,38 @@ public partial class MainWindow : Window
                 outfits.Insert(0, outfit);
                 continue;
             }
-            outfit.Follow(outfits[old]);        // a new version keeps the choices made for the previous one
+            outfit.Renew(outfits[old], reload);        // a new version keeps the choices made for the previous one
             if (!reload) outfit.Worn = true;
             saved.Replace(outfits[old], outfit);
+            if (outfits[old].FolderName != "")        // the look has the new version too
+            {
+                worn = worn.Replace(outfits[old].FolderName, outfit.FolderName);
+                if (reload) rebuilt.Add((outfits[old], outfit));
+            }
             outfits[old] = outfit;
         }
+        if (!reload) { Find.Text = ""; if (undressed) OpenTab(0); }
         Dress();
+        if (troubles.Count == 0) return;
+        if (reload) Dispatcher.BeginInvoke(Tell); else Tell();      // a rebuilt one is taken in quietly, and what someone does while the message is open isn't
+        void Tell() => MessageBox.Show(this, string.Join("\n\n", troubles), "AetherFrame");
     }
 
     static Outfit Of(object sender) => (Outfit)((FrameworkElement)sender).DataContext;
 
     void OnImport(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog { Filter = "Penumbra packages|*.pmp", Multiselect = true, Title = "Import outfits" };
+        var dialog = new OpenFileDialog { Filter = "Penumbra packages|*.pmp", Multiselect = true, Title = "Add outfits" };
         if (dialog.ShowDialog(this) == true) Import(dialog.FileNames);
     }
 
-    void OnDrop(object sender, DragEventArgs e) { if (e.Data.GetData(DataFormats.FileDrop) is string[] files) Import(files); }
+    void OnDragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = !working && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    void OnDrop(object sender, DragEventArgs e) { if (!working && e.Data.GetData(DataFormats.FileDrop) is string[] files) Import(files); }
 
     void WearOnly(Outfit? one)
     {
@@ -488,24 +596,56 @@ public partial class MainWindow : Window
         GearWorn.IsChecked = false;
     }
 
-    void OnWearOnly(object sender, RoutedEventArgs e) { WearOnly(Of(sender)); Dress(); }
-
-    void OnExtras(object? sender = null, EventArgs? e = null)
-    {
-        if (sender != null) (saved.Rays, saved.Light, saved.PlaceShadows, saved.GroundShadows, saved.SharpShadows, saved.Hair) = (Rays.IsChecked == true, Light.IsChecked == true, PlaceShadows.IsChecked == true, GroundShadows.IsChecked == true, SharpShadows.IsChecked == true, (Hair)Hairs.SelectedIndex);
-        bool real = Materials.SelectedIndex == 0;
-        Send($"rays {(real ? (saved.Rays ? 1 : 0) + (saved.Light ? 2 : 0) + (saved.Light && saved.PlaceShadows ? 4 + (saved.GroundShadows ? 8 : 0) + (saved.SharpShadows ? 16 : 0) : 0) : 0)}");
-        Send($"hair {(real ? (int)saved.Hair : 0)}");
-    }
-
     void OnWorn(object sender, RoutedEventArgs e) => Dress();
     void OnChoice(object sender, EventArgs e) => Dress();
-    void OnRemove(object sender, RoutedEventArgs e)
+    void OnEarlier(object sender, RoutedEventArgs e) { Of(sender).Earlier ^= true; Dress(); }
+
+    void OnOutfitMenu(object sender, RoutedEventArgs e)
+    {
+        var outfit = Of(sender);
+        Open((UIElement)sender,
+            Item("Wear only this", () => { WearOnly(outfit); Dress(); }),
+            outfit.Several ? Item("Dye each piece separately", () => { outfit.Separate = !outfit.Separate; Dress(); }, on: outfit.Separate) : null,
+            Item("Compare with…", () => Compare(outfit), "Two versions of it, or any two packages"),
+            new Separator(),
+            Item("Remove", () => Remove(outfit), "The package stays where it is"));
+    }
+
+    void Remove(Outfit outfit)
+    {
+        if (!outfits.Contains(outfit)) return;
+        TakeOut(outfit);
+        Dress();
+        Note();
+        over.Notice($"{outfit.Name} is removed", "Undo", () => Undo());
+    }
+
+    /// <summary>Its files are deleted at the next start, not before.</summary>
+    void TakeOut(Outfit outfit)
     {
         Remember();     // a design without files takes those of the listed version
-        saved.Discarded.Add(Of(sender).FolderName);
-        outfits.Remove(Of(sender));
-        Dress();
+        saved.Discarded.Add(outfit.FolderName);
+        outfits.Remove(outfit);
+    }
+
+    void OnGearMenu(object sender, RoutedEventArgs e) => Open((Button)sender,
+        Item("Wear only this", () => OnGearOnly(sender, e), "Without any outfit"),
+        Item("Hide parts…", () => OnMeshes(sender, e), "Show, hide or single out parts of the clothes and of the skin"));
+
+    void OnMeshes(object sender, RoutedEventArgs e)
+    {
+        if (!ready || Looks.SelectedItem is not Appearance look) return;
+        try
+        {
+            var choice = meshView ?? new MeshVisibility();
+            Wardrobe.Commands(Worn, WornGear, (preview ?? look).Bytes, Display.Real, visibility: choice);
+            var dialog = new MeshPicker(choice.Parts, choice.Hidden) { Owner = this };
+            if (dialog.ShowDialog() != true) return;
+            choice.Hidden = dialog.Hidden;
+            meshView = choice.Hidden.Count == 0 ? null : choice;
+            Dress();
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Hide parts"); }
     }
 
     // ---- game gear -------------------------------------------------------------------
@@ -531,8 +671,7 @@ public partial class MainWindow : Window
     {
         if (choosing == null) return;
         int part = Math.Min(choosing.Part, 8);      // rings fit both hands
-        var found = Lists.Gear.Values.Where(g => g.Part == part && CultureInfo.CurrentCulture.CompareInfo.IndexOf(g.Name, Search.Text.Trim(), CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0);
-        var choices = found.OrderBy(g => g.Name).Prepend(Gear.Nothing).ToList();
+        var choices = Lists.Gear.Values.Where(g => g.Part == part && Matches(g.Name, Search.Text)).OrderBy(g => g.Name).Prepend(Gear.Nothing).ToList();
         Choices.ItemsSource = choices;
         Choices.SelectedItem = choosing.Gear;
         Choices.ScrollIntoView(choices.Find(g => g == choosing.Gear) ?? Gear.Nothing);
@@ -547,7 +686,9 @@ public partial class MainWindow : Window
 
     void OnChooserKey(object sender, KeyEventArgs e) { if (e.Key is Key.Enter or Key.Escape) Chooser.IsOpen = false; }
 
-    // ---- designs ----------------------------------------------------------------------
+    // ---- saved looks ----------------------------------------------------------------------
+
+    string worn = "";           // what she had on when the look with this name was put on or saved
 
     Appearance LookOf(Design design)
     {
@@ -561,44 +702,62 @@ public partial class MainWindow : Window
     {
         var design = chosen.Copy();
         dressing = true;
-        WearOnly(null);
-        Slots.ItemsSource = saved.Gear = design.Gear;
-        GearWorn.IsChecked = design.Gear.Any(s => s.Item > 0);
         List<Outfit> lost = [];
-        foreach (var kept in design.Outfits)
-            if (outfits.FirstOrDefault(o => o.Name == kept.Name) is { } outfit) outfit.Follow(kept);
-            else if (kept.Restore(Wardrobe.Library) is { } restored)
-            {
-                restored.PassOver();
-                outfits.Add(restored);
-            }
-            else lost.Add(kept);
-        Looks.SelectedItem = LookOf(design);
-        dressing = false;
-        Dress();
-        Dispatcher.BeginInvoke(() =>        // once the list has shown its own choice
+        try
         {
-            ShowDesign(chosen.Name);
-            if (lost.Count > 0) TellLeftOut($"the design {chosen.Name}", lost);
-        });
+            if (preview != null) SetPreview(null);
+            WearOnly(null);
+            Slots.ItemsSource = saved.Gear = design.Gear;
+            GearWorn.IsChecked = design.Gear.Any(s => s.Item > 0);
+            foreach (var kept in design.Outfits)
+                if (outfits.FirstOrDefault(o => o.Name == kept.Name) is { } outfit) outfit.Follow(kept);
+                else if (kept.Restore(Wardrobe.Library) is { } restored)
+                {
+                    restored.PassOver();
+                    outfits.Add(restored);
+                }
+                else lost.Add(kept);
+            Looks.SelectedItem = LookOf(design);
+        }
+        finally { dressing = false; }
+        (saved.DesignName, worn) = (chosen.Name, "");
+        Dress();
+        if (lost.Count > 0) Dispatcher.BeginInvoke(() => TellLeftOut($"the look {chosen.Name}", lost));      // once the list has closed
     }
 
     void OnDesign(object sender, SelectionChangedEventArgs e)
     {
-        if (Designs.SelectedItem is Design design) Wear(design);
+        if (Designs.SelectedItem is not Design design) return;
+        // Nothing stays selected: choosing the look again then undoes what was changed
+        Dispatcher.BeginInvoke(() => { Designs.SelectedItem = null; Wear(design); });
     }
 
-    /// <summary>The name stays, but nothing is selected: choosing the design again then undoes what was changed.</summary>
-    void ShowDesign(string name)
+    Design? Current => saved.Designs.FirstOrDefault(d => d.Name == saved.DesignName);
+
+    /// <summary>The name of the look she has on, and whether something was changed since.</summary>
+    void ShowDesign()
     {
-        Designs.SelectedItem = null;
-        Designs.Text = saved.DesignName = name;
+        string now = Outfitted();
+        if (worn == "") worn = now;
+        bool known = Current != null;
+        saved.DesignChanged = known && now != worn;
+        DesignNow.Text = known ? saved.DesignName + (saved.DesignChanged ? ", changed" : "") : saved.Designs.Count == 0 ? "None yet" : "Choose a look";
+        DesignNow.Foreground = (System.Windows.Media.Brush)FindResource(known ? "Soft" : "Dim");
+        Designs.IsEnabled = saved.Designs.Count > 0;
+        LookMenu.IsEnabled = known;
     }
 
     void OnSaveDesign(object sender, RoutedEventArgs e)
     {
-        string name = Designs.Text.Trim();
-        if (name == "" || Looks.SelectedItem is not Appearance look) return;
+        string name = Current != null ? saved.DesignName : Worn.LastOrDefault()?.Name ?? "";
+        AskName(SaveLook, "Save this look", name.Length > 48 ? name[..48].Trim() : name,
+            text => saved.Designs.Any(d => d.Name == text) ? ("Takes the place of the one with this name.", "Replace") : ("The character with clothes and dyes.", "Save"), SaveDesign);
+    }
+
+    void SaveDesign(string name)
+    {
+        if (Looks.SelectedItem is not Appearance look) return;
+        Remember();
         var design = new Design
         {
             Name = name, Look = Convert.ToHexString(look.Bytes), Outfits = [.. outfits.Where(o => o.Worn)],
@@ -606,76 +765,181 @@ public partial class MainWindow : Window
         }.Copy();
         int old = saved.Designs.ToList().FindIndex(d => d.Name == name);
         if (old < 0) saved.Designs.Add(design); else saved.Designs[old] = design;
-        ShowDesign(name);
+        (saved.DesignName, worn) = (name, "");
+        ShowDesign();
         Save();
     }
 
-    void OnRemoveDesign(object sender, RoutedEventArgs e)
+    void OnLookMenu(object sender, RoutedEventArgs e)
     {
-        string name = Designs.Text.Trim();
-        if (saved.Designs.FirstOrDefault(d => d.Name == name) is { } design) saved.Designs.Remove(design);
-        ShowDesign(name);       // saving brings it back
+        if (Current is not { } design) return;
+        Open(LookMenu,
+            Item("Wear it as it was saved", () => Wear(design)),
+            Item("Rename…", () => AskName(LookMenu, "Rename this look", design.Name,
+                text => text == design.Name ? ("", "") : saved.Designs.Any(d => d.Name == text) ? ("There is one with this name already.", "") : ("", "Rename"), text => Rename(design, text))),
+            new Separator(),
+            Item("Delete", () => Delete(design)));
+    }
+
+    void Rename(Design design, string name)
+    {
+        int at = saved.Designs.IndexOf(design);
+        if (at < 0) return;
+        var renamed = design.Copy();
+        renamed.Name = name;
+        saved.Designs[at] = renamed;        // the list only sees another element, not another name
+        saved.DesignName = name;
+        ShowDesign();
         Save();
+    }
+
+    void Delete(Design design)
+    {
+        int at = saved.Designs.IndexOf(design);
+        if (at < 0) return;
+        saved.Designs.RemoveAt(at);
+        ShowWardrobe();
+        Save();
+        Note();
+        over.Notice($"{design.Name} is deleted", "Undo", () => Undo());
     }
 
     // ---- keyboard ---------------------------------------------------------------------
 
-    static readonly int[] Keys = ['Z', 'Q', 'S', 'D', 'A', 'E', ' ', 0x6F];      // the last is / on the number pad
-
-    /// <summary>Gives the character her keys, whatever was clicked last.</summary>
     [System.Runtime.InteropServices.DllImport("user32")] static extern bool IsWindowEnabled(IntPtr window);
+    [System.Runtime.InteropServices.DllImport("user32")] static extern short GetAsyncKeyState(int key);
+    [System.Runtime.InteropServices.DllImport("user32")] static extern short GetKeyState(int key);
 
+    /// <summary>Her keys by their place on the keyboard: W A S D and Q E on an English one, Z Q S D and A E on a French one. Then Space, and / on the number pad.</summary>
+    static readonly int[] Keys = [0x11, 0x1E, 0x1F, 0x20, 0x10, 0x12, Jump, 0x135];
+    const int Jump = 0x39;
+
+    /// <summary>Gives the character her keys, whatever was clicked last, and hears those that the picture passes on.</summary>
     void OnKey(ref MSG message, ref bool handled)
     {
-        if (message.message == ViewHost.Used && message.hwnd == View.Handle) { Line.ClosePanel(); handled = true; return; }
-        if (message.message != 0x100) return;
-        if (message.hwnd != View.Handle && (!IsActive || Keyboard.FocusedElement is ComboBoxItem or ListBoxItem or TextBox)) return;       // in a list or a text, and not from the picture
-        int key = (int)message.wParam;
-        if (Line.PanelIsOpen && key == 0x1B) { Line.ClosePanel(); handled = true; return; }
-        if (Line.PanelIsOpen && message.hwnd != View.Handle) return;        // Space and Enter are for its buttons
-        if (handled = Keys.Contains(key)) View.Press(key);
-        else if (key == 0x1B && WindowStyle == WindowStyle.None) ShowFull(false);
-        else if (key == 'L' && (message.lParam & 0x40000000) == 0)      // not a repeat
+        bool picture = message.hwnd == View.Handle;
+        if (message.message == ViewHost.Used && picture) { Line.ClosePanel(); Used(); handled = true; return; }
+        bool editing = !picture && editor is { IsActive: true };
+        if (message.message != 0x100 || !picture && !IsActive && !editing) return;
+        int key = (int)message.wParam, how = (int)message.lParam.ToInt64(), where = how >> 16 & 0x1FF;
+        // How it was when the key went down: Ctrl may be up again when an undo before this one took its time. The picture is another program's
+        // window, so only how it is now can be asked there, but that sends these letters only with Ctrl.
+        bool Down(int other) => (picture ? GetAsyncKeyState(other) : GetKeyState(other)) < 0;
+        bool again = (how & 0x40000000) != 0, control = (Down(0x11) || picture && key is 'S' or 'Y' or 'Z') && !Down(0x12);        // both together are AltGr, which writes letters
+        var focus = picture ? null : Keyboard.FocusedElement;
+        if (control && !again && key is 'Z' or 'Y' && !(focus is TextBox or MenuItem or MenuBase or ComboBoxItem or ComboBox { IsDropDownOpen: true }))
         {
-            Light.IsChecked = !Light.IsChecked;
-            OnExtras(Light);
+            handled = true;
+            Undo(key == 'Y' || Down(0x10));     // with Shift it does the same as Ctrl+Y
+            return;
+        }
+        if (editing) return;
+        if (key == 0x1B)
+        {
+            if (focus is MenuItem or MenuBase or ComboBoxItem or ComboBox { IsDropDownOpen: true }) return;
+            handled = Leave();
+            return;
+        }
+        if (key == 0x7A) { handled = true; if (!again) ShowFull(WindowStyle != WindowStyle.None); return; }      // F11
+        if (control)
+        {
+            if (key == 'S' && !again) { handled = true; SavePictureNow(); }
+            return;
+        }
+        if (working || Down(0x12)) return;      // Alt
+        if (focus is ComboBoxItem or ListBoxItem or MenuItem or MenuBase or TextBox or ComboBox) return;        // in a list or a text
+        if (Line.PanelIsOpen && !picture) return;       // Space and Enter are for its buttons
+        if (key == 0x09 && focus is null or Window) { handled = MoveFocus(new(FocusNavigationDirection.First)); return; }
+        if (where == Jump && focus is Control and not Window) return;       // someone who came there with the Tab key presses that button
+        if (Keys.Contains(where)) { handled = true; View.Press(key, message.lParam); }
+        else if (key == 'L' && !again)
+        {
+            handled = true;
+            saved.Light = !saved.Light;
+            Light.Value = saved.Light ? 1 : 0;
+            SendExtras();
+            Track();
         }
     }
 
-    void OnFullScreen(object sender, RoutedEventArgs e) => ShowFull(true);
-
-    void ShowFull(bool on)
+    /// <summary>Escape: closes what is open, stops what runs, or leaves full screen, whichever comes first.</summary>
+    bool Leave()
     {
-        Line.ClosePanel();
-        if (on) before = WindowState;
-        Side.Visibility = Controls.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
-        WindowState = WindowState.Normal;       // a window that is already maximised would leave room for the taskbar
-        WindowStyle = on ? WindowStyle.None : WindowStyle.SingleBorderWindow;
-        WindowState = on ? WindowState.Maximized : before;
+        if (Line.PanelIsOpen) { Line.ClosePanel(); return true; }
+        foreach (var panel in new[] { Chooser, PlacesPanel, Naming, ShapePanel }) if (panel.IsOpen) { panel.IsOpen = false; return true; }
+        if (checking != null) { checking.Cancel(); return true; }
+        if (WindowStyle == WindowStyle.None) { ShowFull(false); return true; }
+        return false;
     }
 
-    // ---- scene ----------------------------------------------------------------------
+    // ---- character ----------------------------------------------------------------------
+
+    Appearance? preview;        // another body under the outfit, only to look
+
+    void SetPreview(Appearance? body)
+    {
+        preview = body;
+        showing = true;
+        Bodies.SelectedIndex = body == null ? 0 : 1 + RacePreview.Clans.Values.ToList().IndexOf(body.Name);
+        showing = false;
+        ShowState();
+    }
+
+    void OnBody(object sender, SelectionChangedEventArgs e)
+    {
+        if (showing || Bodies.SelectedIndex < 0) return;
+        var before = preview;
+        try
+        {
+            SetPreview(Bodies.SelectedIndex == 0 ? null : RacePreview.Samples([RacePreview.Clans.Values.ElementAt(Bodies.SelectedIndex - 1)]).Single());
+            Dress();
+            if (near == 0 && marked != null) ShowSide(side, 0);     // she may be taller
+        }
+        catch (Exception ex)
+        {
+            SetPreview(before);
+            MessageBox.Show(this, ex.Message, "Body");
+        }
+    }
 
     void OnLook(object sender, SelectionChangedEventArgs e)
     {
         if (Looks.SelectedItem is not Appearance look) return;
-        SetPreview(null);
-        saved.Look = look.Name;
+        if (preview != null) SetPreview(null);
+        (saved.Look, saved.LookBytes) = (look.Name, Convert.ToHexString(look.Bytes));
+        ShowHaircut();
         if (showing) return;
         Dress();
         editor?.ShowLook(look.Bytes, look == edited ? saved.EditedName : look.Name, look.Voice);
     }
 
-    // ---- character editor -------------------------------------------------------------------
+    (int, int) haircut;
 
-    void OnEditor(object sender, RoutedEventArgs e)
+    /// <summary>The game's picture of her haircut.</summary>
+    void ShowHaircut()
+    {
+        if (Looks.SelectedItem is not Appearance look || haircut == (look.Bytes[4], look.Bytes[6])) return;
+        haircut = (look.Bytes[4], look.Bytes[6]);
+        try { Haircut.ImageSource = CharaMake.Choices(look.Bytes[4], 6).Find(c => c.Value == look.Bytes[6]) is { Icon: > 0 } cut ? GameFiles.Icon((int)cut.Icon) : null; }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Haircut.ImageSource = null; }       // only a picture
+    }
+
+    void OnEditor(object sender, RoutedEventArgs e) => OpenEditor("Hair");
+
+    void OpenEditor(string tab)
     {
         if (preview != null) { SetPreview(null); Dress(); }
-        if (editor != null) { editor.Activate(); return; }
-        var look = Looks.SelectedItem as Appearance ?? Appearance.Default;
-        editor = new CharacterEditor(this, look.Bytes, look == edited ? saved.EditedName : look.Name, look.Voice, pose, wet);
-        editor.Closed += (_, _) => editor = null;
-        editor.Show();
+        if (editor == null)
+        {
+            var look = Looks.SelectedItem as Appearance ?? Appearance.Default;
+            editor = new CharacterEditor(this, Stage, look.Bytes, look == edited ? saved.EditedName : look.Name, look.Voice, pose, wet);
+            editor.Closed += (_, _) => { editor = null; over.Behind = null; };
+            editor.PreviewMouseUp += (_, _) => history.LetGo(DateTime.UtcNow);
+            editor.Show();
+            over.Behind = editor;
+        }
+        editor.Open(tab);
+        editor.Activate();
     }
 
     /// <summary>
@@ -690,183 +954,291 @@ public partial class MainWindow : Window
         int unknown = CharaMake.Voices(look[4] == CharaMake.Keepers ? CharaMake.Keepers : CharaMake.Seekers)[0];
         var known = looks.FirstOrDefault(l => l != edited && l.Bytes.SequenceEqual(look) && (!kept || l.Name == name) && (l.Voice == voice || l.Voice == 0 && !kept && voice == unknown));
         if (known == null && kept) looks.Insert(1, known = new(name, [.. look], voice));
-        showing = true;
-        if (known != null)
-        {
-            Looks.SelectedItem = known;
-            if (edited != null) looks.Remove(edited);
-            edited = null;
-            saved.Edited = saved.EditedName = "";
-            saved.EditedVoice = 0;
-        }
+        if (known != null) Choose(known);
         else
         {
             var shown = new Appearance($"{name}, edited", [.. look], voice);
-            int at = edited == null ? -1 : looks.IndexOf(edited);
-            if (at >= 0) looks[at] = shown; else looks.Insert(1, shown);
-            Looks.SelectedItem = edited = shown;
-            (saved.Edited, saved.EditedName, saved.EditedVoice) = (Convert.ToHexString(look), name, voice);
+            Choose(shown, shown, name, voice);
         }
-        showing = false;
         if (anew) Dress();
-        else { Send("look " + Convert.ToHexString(look)); Save(); }
+        else { over.Ring(""); Send("look " + Convert.ToHexString(look)); ShowDesign(); Save(); }
     }
 
-    internal void SetPose(string line) => Send(pose = line);
-    internal void SetWet(string line) => Send(wet = line);
-
-    void OnSkin(object? sender = null, SelectionChangedEventArgs? e = null)
+    /// <summary>Chooses a character in the list, where one that was changed in the editor and not saved has a place too.</summary>
+    /// <param name="edit">That one, with the name and the voice it was given.</param>
+    void Choose(Appearance look, Appearance? edit = null, string name = "", int voice = 0)
     {
-        saved.Skin = (Skin)Skins.SelectedIndex;
-        Send($"skin {Skins.SelectedIndex}");
+        showing = true;
+        if (edit != null && edit != edited)
+        {
+            int at = edited == null ? -1 : looks.IndexOf(edited);
+            if (at >= 0) looks[at] = edit; else looks.Insert(1, edit);
+        }
+        if (!looks.Contains(look)) looks.Add(look);
+        Looks.SelectedItem = look;
+        if (edit == null && edited != null) looks.Remove(edited);
+        edited = edit;
+        (saved.Edited, saved.EditedName, saved.EditedVoice) = edit == null ? ("", "", 0) : (Convert.ToHexString(edit.Bytes), name, voice);
+        showing = false;
     }
 
-    async void OnPlace(object? sender = null, SelectionChangedEventArgs? e = null)
+    static string PoseName(Pose pose) => pose.Turns.Length == 0 ? "As animated" : pose.Name;
+
+    void TakePose(Pose chosen)
     {
-        if (!ready) return;
-        if (sender != null) resume = saved.Resume = null;       // another place, so not that view
-        await LoadPlace((Scene)Places.SelectedItem);
+        SetPose(Pose.Command(chosen.Turns));
+        editor?.ShowPose(chosen);
     }
 
-    async Task LoadPlace(Scene place)
+    void TakeWet(Wetness chosen)
     {
-        if (place.Name != "Stripes") PauseSweep();
-        saved.Place = place.Name;
-        var last = resume;
-        int mine = starts;
-        await engine.Ask("scene " + place.Place);
-        if (last?.Camera is { } camera) engine.Send(camera.Command());
+        SetWet(chosen.Command);
+        editor?.ShowWet(chosen.Command);
+    }
+
+    internal void SetPose(string line) { over.Ring(""); Send(pose = line); ShowState(); }
+    internal void SetWet(string line) { Send(wet = line); ShowState(); }
+
+    void OnMorePoses()
+    {
+        var poses = Poses.All.Select(p => (object?)Item(PoseName(p), () => TakePose(p), p.Hint, on: Pose.Command(p.Turns) == pose));
+        Open(PosePicks, [.. poses, new Separator(), Item("Turn each joint…", () => OpenEditor("Pose"))]);
+    }
+
+    void SendSkin() => Send($"skin {(int)saved.Skin}");
+
+    /// <summary>The light, the reflections and the hair that the game doesn't have. They need the real materials.</summary>
+    void SendExtras()
+    {
+        bool real = display == Display.Real;
+        Send($"rays {(real ? (saved.Rays ? 1 : 0) + (saved.Light ? 2 : 0) + (saved.Light && saved.PlaceShadows ? 4 + (saved.GroundShadows ? 8 : 0) + (saved.SharpShadows ? 16 : 0) : 0) : 0)}");
+        Send($"hair {(real ? (int)saved.Hair : 0)}");
+        PlaceShadows.IsEnabled = saved.Light;
+        GroundShadows.IsEnabled = SharpShadows.IsEnabled = saved.Light && saved.PlaceShadows;
+        LightNeeds.Visibility = real ? Visibility.Collapsed : Visibility.Visible;
+        ShadowsNeed.Text = saved.Light ? "" : "Real shadows of the place need the ray-traced light.";
+        ShadowsNeed.Visibility = saved.Light ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    void OnExtras(object sender, RoutedEventArgs e)
+    {
+        (saved.Rays, saved.PlaceShadows, saved.GroundShadows, saved.SharpShadows) = (Rays.IsChecked == true, PlaceShadows.IsChecked == true, GroundShadows.IsChecked == true, SharpShadows.IsChecked == true);
+        SendExtras();
+        Save();
+    }
+
+    // ---- scene ----------------------------------------------------------------------
+
+    static readonly string[] Favourites = ["Lake", "Salon", "Studio", "New Gridania", "Tuliyollal", "Old Sharlayan", "Urqopacha", "Yak T'el", "Kozama'uka"];
+    bool pictured;              // the places' pictures are being read, or have been
+
+    /// <summary>Six places in sight: the favourites, and where she is.</summary>
+    void ShowPlace()
+    {
+        int now = Array.FindIndex(Scenes.Places, s => s.Name == place.Name);
+        List<int> six = [.. Favourites.Select(n => Array.FindIndex(Scenes.Places, s => s.Name == n)).Where(i => i >= 0).Take(6)];
+        if (!six.Contains(now)) six[^1] = now;
+        if (!six.SequenceEqual(sixth)) Places.Fill((sixth = six).Select(i => new Pick(i, Scenes.Places[i].Name)));
+        Places.Value = EveryPlace.Value = now;
+        foreach (int i in six) if (pictures.TryGetValue(i, out var picture)) Places.Give(i, picture);
+        bool lake = place.Name == "Lake";
+        TurnName.Text = lake ? "Behind the character" : "Light direction";
+        Behind.Visibility = lake ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    List<int> sixth = [];
+    readonly Dictionary<int, System.Windows.Media.ImageSource> pictures = [];
+
+    /// <summary>Reads the pictures of the places, those in sight first.</summary>
+    async void ShowPlaces()
+    {
+        if (pictured) return;
+        pictured = true;
+        EveryPlace.Fill(Scenes.Places.Select((s, i) => new Pick(i, s.Name)));
+        ShowPlace();
+        await ScenePictures.Show(sixth.Concat(Enumerable.Range(0, Scenes.Places.Length)).Distinct().Select(i => Scenes.Places[i]).ToList(), (scene, picture) =>
+        {
+            int i = Array.IndexOf(Scenes.Places, scene);
+            pictures[i] = picture;
+            Places.Give(i, picture);
+            EveryPlace.Give(i, picture);
+        });
+    }
+
+    void OnAllPlaces(object sender, RoutedEventArgs e) => OpenPanel(PlacesPanel, AllPlaces);
+
+    /// <summary>Someone chose a place. She stays there, also when a check had brought her elsewhere.</summary>
+    void ChoosePlace(Scene chosen, int weather = 0)
+    {
+        resume = saved.Resume = null;       // another place, so not that view
+        StayHere();
+        (home, saved.Place, sky) = (chosen, chosen.Name, weather);
+        _ = Go(chosen);
+        Save();
+        ShowState();
+    }
+
+    /// <summary>The check is over without the way back. What it changed goes back, unless someone chose something else since.</summary>
+    void StayHere()
+    {
+        if (away is { } was) Quietly(() =>
+        {
+            if (pose == Pose.Command([])) SetPose(was.How.Pose);
+            if (place.Name == "Stripes") Turn.Value = was.How.Turn;     // it went round there by itself
+            if (place.Name == "Stripes" && display == Display.Mirror) { display = (Display)was.How.Materials; Dress(); }
+            if (shown != null)      // seen from close up
+            {
+                Play(was.How.Motion);
+                if (was.How.Camera is { } camera) Send(camera.Command());
+                Mark(was.View);
+            }
+        });
+        (away, returning, shown) = (null, null, null);
+        CheckIsOver(false);
+    }
+
+    Scene home = Scenes.Default;        // the place that someone chose. A check shows another one for a while
+    int going, arrived;         // the last place counts
+
+    /// <summary>Takes her to a place, and waits until it is there.</summary>
+    /// <param name="how">What to put back once she is there.</param>
+    /// <param name="camera">From where she is seen there. Without one, nothing about that changes.</param>
+    /// <param name="spot">Where she stands and faces, when that isn't where the place begins.</param>
+    async Task<bool> Go(Scene next, Resume? how = null, CameraPose? camera = null, string spot = "")
+    {
+        place = next;
+        ShowPlace();
+        if (next.Name != "Stripes") PauseSweep();
+        if (!ready) return false;
+        int mine = ++going, start = starts;
+        if (there) Message.Text = $"Loading {(next.Name is "Studio" or "Salon" or "Lake" ? "the " : "")}{next.Name}…";
+        await engine.Ask("scene " + (spot == "" ? next.Place : $"{spot} {next.Place.Split(' ', 5)[4]}"));
+        if (camera != null) engine.Send(camera.Command());
+        if (how?.Camera is { } seen) { engine.Send(seen.Command()); Mark(null); }
         string status;
         do { await Task.Delay(300); status = await engine.Ask("status"); } while (status.Contains("loading=1"));
-        if (mine != starts || place != (Scene)Places.SelectedItem) return;
+        if (mine != going || start != starts || !ready || status.StartsWith("error")) return false;
         fillingWeather = true;
         Weathers.ItemsSource = status[(status.IndexOf("weathers=") + 9)..].Split(',', StringSplitOptions.RemoveEmptyEntries).Select(w => Lists.WeatherOf(int.Parse(w))).ToList();
+        int wanted = next == home && sky != 0 ? sky : how?.Weather ?? 0;
+        Weathers.SelectedIndex = Math.Max(0, Weathers.Items.Cast<Weather>().ToList().FindIndex(w => w.Id == wanted));
         fillingWeather = false;
-        Weathers.SelectedIndex = last == null ? 0 : Math.Max(0, Weathers.Items.Cast<Weather>().ToList().FindIndex(w => w.Id == last.Weather));
-        if (last?.Moment is { } moment)
+        arrived = mine;
+        Weathers.IsEnabled = Weathers.Items.Count > 1;
+        if (Weathers.SelectedItem is Weather first)
+        {
+            Send($"weather {first.Id}");
+            if (away == null && next == home) Quietly(() => sky = first.Id, placePart);
+        }
+        if (how?.Moment is { } moment)
         {
             ShowPaused(true);
             Send(FormattableString.Invariant($"moment {moment} 80"));        // hair and cloth get time to follow
         }
-        if (last == null || flow?.Now == UpdateFlow.Step.Restarting) return;
+        if (how == null || how != resume || flow?.Now == UpdateFlow.Step.Restarting) return true;
         resume = saved.Resume = null;       // not before: an engine that stops meanwhile can be started again
         Save();
+        return true;
     }
 
     void OnWeather(object sender, SelectionChangedEventArgs e)
     {
-        if (!fillingWeather && Weathers.SelectedItem is Weather weather) Send($"weather {weather.Id}");
+        if (fillingWeather || Weathers.SelectedItem is not Weather weather) return;
+        Send($"weather {weather.Id}");
+        if (away != null) return;       // that of the place where a check shows something
+        sky = weather.Id;
+        Track();
     }
 
     void OnHour(object? sender = null, RoutedPropertyChangedEventArgs<double>? e = null)
     {
         saved.Hour = Hour.Value;
-        HourLabel.Text = $"Time of day  {(int)Hour.Value % 24}:{(int)(Hour.Value % 1 * 60):00}";
+        HourLabel.Text = $"{(int)Hour.Value % 24}:{(int)(Hour.Value % 1 * 60):00}";
         Send(FormattableString.Invariant($"time {Hour.Value}"));
-    }
-
-    readonly System.Diagnostics.Stopwatch rotation = new();
-    int degreesPerSecond = 30;
-    bool advancing;
-
-    void PauseSweep()
-    {
-        rotation.Reset();
-        Sweep.Content = "Sweep";
-    }
-
-    async void OnSweep(object sender, RoutedEventArgs e)
-    {
-        if (!ready || !Sweep.IsEnabled) return;
-        int speed = sender is MenuItem { Tag: string rate } ? int.Parse(rate) :
-            rotation.IsRunning ? 0 : degreesPerSecond;
-        if (speed == 0) { PauseSweep(); return; }
-        degreesPerSecond = speed;
-        if (rotation.IsRunning) return;
-        Sweep.IsEnabled = false;
-        try
-        {
-            ShowPaused(true);
-            Send("pause 1");
-            if (Places.SelectedItem is not Scene { Name: "Stripes" })
-            {
-                var camera = CameraPose.Read(await engine.Ask("camera").WaitAsync(TimeSpan.FromSeconds(10)));
-                Places.SelectedItem = Scenes.Places.First(s => s.Name == "Stripes");
-                Send(camera.Command());
-            }
-            Sweep.Content = "Hold";
-            rotation.Restart();
-        }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Reflection stripes"); }
-        finally { Sweep.IsEnabled = true; }
-    }
-
-    // Only one turn may be outstanding. Slow scenes should never build up a queue of rotations.
-    async Task AdvanceSweep()
-    {
-        if (advancing || !rotation.IsRunning) return;
-        double delta = rotation.Elapsed.TotalSeconds;
-        rotation.Restart();
-        advancing = true;
-        try
-        {
-            Turn.Value = (Turn.Value + degreesPerSecond * Math.Min(delta, .15)) % 360;
-            await engine.Ask(FormattableString.Invariant($"turn {Turn.Value * Math.PI / 180:R}")).WaitAsync(TimeSpan.FromSeconds(10));
-        }
-        catch (TimeoutException) { PauseSweep(); }
-        finally { advancing = false; }
+        Track();
     }
 
     void OnTurn(object? sender = null, RoutedPropertyChangedEventArgs<double>? e = null)
     {
-        TurnLabel.Text = $"Light direction  {Turn.Value:0}°";
+        TurnLabel.Text = $"{Turn.Value:0}°";
+        Behind.Value = (int)Math.Round(Turn.Value) % 360;
         if (advancing && rotation.IsRunning) return;
         Send(FormattableString.Invariant($"turn {Turn.Value * Math.PI / 180}"));
+        Track();
     }
+
+    // ---- animation ----------------------------------------------------------------------
+
+    public sealed record Pace(string Label, double Rate) { public override string ToString() => Label; }
+    static readonly Pace[] Speeds = [new("1×", 1), new("½×", .5), new("¼×", .25), new("0.1×", .1)];
 
     void OnMotion(object? sender = null, SelectionChangedEventArgs? e = null)
     {
         if (following || Motions.SelectedItem is not Motion motion) return;
+        over.Ring("");
         Send($"play {motion.Id}");
         ShowPaused(false);
+        ShowMarks();
+        Track();
+        if (marked is { } view && settled is { } camera && camera.Follow != Sitting) ShowSide(view.Side, view.Near);
     }
 
-    void OnSpeed(object? sender = null, RoutedPropertyChangedEventArgs<double>? e = null)
+    /// <summary>Plays the animation with this number, also when it is the one that is chosen already.</summary>
+    void Play(int number)
     {
-        if (SpeedLabel == null) return;
-        SpeedLabel.Text = $"Speed  {Speed.Value:0%}";
-        Send(FormattableString.Invariant($"speed {Speed.Value}"));
+        var motion = Lists.Motions.FirstOrDefault(m => m.Id == number);
+        if (motion != null && !motion.Equals(Motions.SelectedItem)) Motions.SelectedItem = motion; else OnMotion();
     }
+
+    void OnSpeed(object? sender = null, SelectionChangedEventArgs? e = null)
+    {
+        if (Speed.SelectedItem is not Pace chosen) return;
+        speed = chosen.Rate;
+        Send(FormattableString.Invariant($"speed {speed}"));
+        Track();
+    }
+
+    bool asking;                // the engine still owes an answer. A slow scene must not build up a queue of questions
+    int turns;                  // of the clock
 
     /// <summary>Moves the timeline with the animation, and shows which one it is when the keys change it.</summary>
     async void Follow()
     {
-        if (rotation.IsRunning) await AdvanceSweep();
-        string reply = await engine.Ask("moment");
-        if (!clock.IsEnabled || reply == "0 0 0" || reply.StartsWith("error")) return;
-        MotionSample now;
-        try { now = MotionSample.Parse(reply); }
-        catch (InvalidDataException) { return; }
-        following = true;
-        Frame.Maximum = now.Count - 1;
-        if (!paused || !Frame.IsMouseCaptureWithin) Frame.Value = now.Frame;
-        FrameLabel.Text = $"Frame {Frame.Value:0} of {Frame.Maximum:0}";
-        int playing = now.Motion;
-        if (Lists.Motions.FirstOrDefault(m => m.Id == playing) is { } motion) Motions.SelectedItem = motion;
-        following = false;
+        if (asking) return;
+        asking = true;
+        int start = starts;
+        try
+        {
+            if (rotation.IsRunning) await AdvanceSweep();
+            string reply = await engine.Ask("moment");
+            if (++turns % 8 == 0) await WatchView();
+            if (start != starts || !clock.IsEnabled || reply == "0 0 0" || reply.StartsWith("error")) return;
+            MotionSample now;
+            try { now = MotionSample.Parse(reply); }
+            catch (InvalidDataException) { return; }
+            following = true;
+            Frame.Maximum = now.Count - 1;
+            if (!paused || !Frame.IsMouseCaptureWithin) Frame.Value = now.Frame;
+            FrameLabel.Text = $"Frame {Frame.Value:0} of {Frame.Maximum:0}";
+            if (Lists.Motions.FirstOrDefault(m => m.Id == now.Motion) is { } motion && !motion.Equals(Motions.SelectedItem)) { Quietly(() => Motions.SelectedItem = motion); ShowMarks(); }
+            following = false;
+        }
+        finally { asking = false; }
     }
 
     void ShowPaused(bool on)
     {
         if (!on) PauseSweep();
         paused = on;
-        Pause.Content = on ? "\uE768" : "\uE769";
+        PauseSign.Data = (System.Windows.Media.Geometry)FindResource(on ? "IconPlay" : "IconPause");
         Pause.ToolTip = on ? "Play" : "Pause";
+        System.Windows.Automation.AutomationProperties.SetName(Pause, on ? "Play" : "Pause");
     }
 
     void OnPause(object sender, RoutedEventArgs e)
     {
         ShowPaused(!paused);
+        if (!paused) over.Ring("");
         Send(paused ? "pause 1" : "pause 0");
     }
 
@@ -880,230 +1252,18 @@ public partial class MainWindow : Window
     {
         if (following) return;
         ShowPaused(true);
+        over.Ring("");
         Send(FormattableString.Invariant($"moment {Frame.Value / 30}"));
     }
 
-    void OnInspectMenu(object sender, RoutedEventArgs e)
-    {
-        Inspect.ContextMenu.PlacementTarget = Inspect;
-        Inspect.ContextMenu.IsOpen = true;
-    }
-
-    async void OnCamera(object sender, RoutedEventArgs e)
-    {
-        PauseSweep();
-        if (!ready || !Inspect.IsEnabled) return;
-        Inspect.IsEnabled = false;
-        try
-        {
-            var current = CameraPose.Read(await engine.Ask("camera").WaitAsync(TimeSpan.FromSeconds(10)));
-            var dialog = new CameraEditor(current, saved.Cameras, pose => Send(pose.Command())) { Owner = this };
-            if (dialog.ShowDialog() != true) Send(current.Command());
-            else { saved.Cameras = dialog.Presets; Save(); }
-        }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Inspection camera"); }
-        finally { Inspect.IsEnabled = true; }
-    }
-
-    async void OnLayers(object sender, RoutedEventArgs e)
-    {
-        PauseSweep();
-        if (!ready || !Inspect.IsEnabled) return;
-        timer.Stop();
-        clock.Stop();
-        Inspect.IsEnabled = false;
-        ShowPaused(true);
-        var temp = Directory.CreateTempSubdirectory("AetherFrame-Layers-");
-        try
-        {
-            async Task<string> Ask(string command)
-            {
-                string result = await engine.Ask(command).WaitAsync(TimeSpan.FromSeconds(120));
-                return result.StartsWith("error") ? throw new IOException(result) : result;
-            }
-            await Ask("pause 1");
-            var now = MotionSample.Parse(await Ask("moment"));
-            string title = Lists.Motions.FirstOrDefault(m => m.Id == now.Motion)?.Name ?? $"Animation {now.Motion}";
-            var mesh = InspectionMeshes(true);
-            var islands = mesh.Parts.Where(p => p.Region.Length == 0 && !mesh.Hidden.Contains(p.Id)).ToList();
-            var frames = new List<LayerShot>();
-            async Task Measure(string a, string b, int first, int last, Action<LayerDialog.Row> show, CancellationToken stop)
-            {
-                frames.Clear();
-                var parts = LayerCheck.Select(islands, [a, b]);
-                string path = Path.Combine(temp.FullName, "pose.bmp");
-                for (int i = first; i <= last; ++i)
-                {
-                    stop.ThrowIfCancellationRequested();
-                    await Ask(MotionSample.Seek(i, i == first));
-                    await Ask("trace " + path);
-                    var sample = MotionSample.Parse(await Ask("moment"));
-                    sample.Verify(now.Motion, i);
-                    var shot = LayerShot.Capture(path, mesh, parts, temp.FullName, $"layers-{i:D4}", title, sample);
-                    frames.Add(shot);
-                    show(new(i, shot.Gap.DistanceMm, shot.Gap.ContactPairs, Path.Combine(temp.FullName, shot.Picture), shot.Gap.Complete));
-                }
-            }
-
-            void SaveFrames(string parent)
-            {
-                string folder = Path.Combine(parent, $"layers-{DateTime.Now:yyyyMMdd-HHmmss-fff}");
-                Directory.CreateDirectory(folder);
-                foreach (var entry in frames)
-                    foreach (string file in new[] { entry.Picture, entry.Original })
-                        File.Copy(Path.Combine(temp.FullName, file), Path.Combine(folder, file));
-                LayerShot.Report(folder, frames);
-            }
-
-            try { new LayerDialog(islands, now, title, Measure, SaveFrames) { Owner = this }.ShowDialog(); }
-            finally { Send(MotionSample.Seek(now.Frame, true)); }
-        }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Garment separation"); }
-        finally
-        {
-            Inspect.IsEnabled = true;
-            if (ready) { clock.Start(); timer.Start(); }
-            try { temp.Delete(true); } catch (IOException ex) { System.Diagnostics.Trace.WriteLine(ex.Message); }
-        }
-    }
-
-    async void OnRegression(object sender, RoutedEventArgs e)
-    {
-        PauseSweep();
-        if (!ready || !Inspect.IsEnabled || Looks.SelectedItem is not Appearance look) return;
-        timer.Stop();
-        clock.Stop();
-        Inspect.IsEnabled = false;
-        try
-        {
-            async Task<string> Run(RegressionDialog.Request request, Action<string> progress, CancellationToken stop)
-            {
-                var suite = RegressionSuite.Parse(request.Plan);
-                var character = (preview ?? look).Bytes.ToArray();
-                var temp = Directory.CreateTempSubdirectory("AetherFrame-Compare-");
-                try
-                {
-                    RegressionRun.Version Load(string side, string package, string[] options)
-                    {
-                        var outfit = Outfit.Import(package, Path.Combine(temp.FullName, side));
-                        Pictures.SelectOptions([outfit], options);
-                        return new([outfit], []);
-                    }
-                    var before = Load("before", request.Baseline, request.BeforeOptions);
-                    var after = Load("after", request.Candidate, request.AfterOptions);
-                    var restore = Wardrobe.Commands(outfits.Where(o => o.Worn).OrderBy(o => o.Since),
-                        GearWorn.IsChecked == true ? saved.Gear : [], character, (Display)Materials.SelectedIndex, visibility: meshView);
-                    var camera = CameraPose.Read(await engine.Ask("camera").WaitAsync(TimeSpan.FromSeconds(10)));
-                    await engine.Ask("pause 1").WaitAsync(TimeSpan.FromSeconds(10));
-                    try
-                    {
-                        var now = MotionSample.Parse(await engine.Ask("moment").WaitAsync(TimeSpan.FromSeconds(10)));
-                        try
-                        {
-                            return await RegressionRun.Run(suite, request.Repeat, request.Folder, before, after, character,
-                                [], false, null, false, saved.Cameras, engine.Ask, progress, stop);
-                        }
-                        finally
-                        {
-                            foreach (string command in restore) Send(command);
-                            Send(pose);
-                            Send($"play {now.Motion}");
-                            Send(MotionSample.Seek(now.Frame, true));
-                            await engine.Ask(camera.Command()).WaitAsync(TimeSpan.FromSeconds(30));
-                        }
-                    }
-                    finally { Send(paused ? "pause 1" : "pause 0"); }
-                }
-                finally { temp.Delete(true); }
-            }
-            new RegressionDialog(RegressionSuite.Example, Run) { Owner = this }.ShowDialog();
-        }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Package comparison"); }
-        finally
-        {
-            Inspect.IsEnabled = true;
-            if (ready) { clock.Start(); timer.Start(); }
-        }
-    }
-
-    async void OnMotionScan(object sender, RoutedEventArgs e)
-    {
-        PauseSweep();
-        if (!ready || !Inspect.IsEnabled) return;
-        timer.Stop();
-        clock.Stop();
-        Inspect.IsEnabled = false;
-        ShowPaused(true);
-        try
-        {
-            await engine.Ask("pause 1").WaitAsync(TimeSpan.FromSeconds(10));
-            var now = MotionSample.Parse(await engine.Ask("moment").WaitAsync(TimeSpan.FromSeconds(10)));
-            string title = Lists.Motions.FirstOrDefault(m => m.Id == now.Motion)?.Name ?? $"Animation {now.Motion}";
-            new MotionViewer(engine.Ask, now, title, () => InspectionMeshes(true).Sources!) { Owner = this }.ShowDialog();
-        }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Motion inspection"); }
-        finally
-        {
-            Inspect.IsEnabled = true;
-            if (ready) { clock.Start(); timer.Start(); }
-        }
-    }
-
-    MeshVisibility InspectionMeshes(bool trace)
-    {
-        if (Looks.SelectedItem is not Appearance look) throw new InvalidOperationException("Choose a character to inspect.");
-        var choice = meshView ?? new MeshVisibility();
-        choice.TraceSources = trace;
-        try
-        {
-            Wardrobe.Commands(outfits.Where(o => o.Worn).OrderBy(o => o.Since),
-                GearWorn.IsChecked == true ? saved.Gear : [], (preview ?? look).Bytes, Display.Real, visibility: choice);
-            return choice;
-        }
-        finally { choice.TraceSources = false; }
-    }
-
-    async void OnInspect(object sender, RoutedEventArgs e)
-    {
-        PauseSweep();
-        if (!ready || !Inspect.IsEnabled) return;
-        Inspect.IsEnabled = false;
-        Inspect.Content = "Measuring…";
-        ShowPaused(true);
-        Send("pause 1");
-        string path = Path.Combine(Path.GetTempPath(), $"AetherFrame-{Guid.NewGuid():N}.bmp");
-        try
-        {
-            bool regions = sender is MenuItem { Tag: "Sections" };
-            var choice = InspectionMeshes(!regions);
-            var sections = regions ? choice.Sections : null;
-            string reply = await engine.Ask((regions ? "sections " : "trace ") + path).WaitAsync(TimeSpan.FromSeconds(120));
-            if (reply.StartsWith("error")) throw new IOException(reply);
-            var view = new FitViewer(new FitOverlay(path, sender is MenuItem { Tag: "Clearance" }, sections, regions ? null : (choice.Sections, choice.Sources)), choice.Sources, path + ".fit") { Owner = this };
-            view.ShowDialog();
-        }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Fit inspection"); }
-        finally
-        {
-            Inspect.IsEnabled = true;
-            Inspect.Content = "Inspect  ▾";
-            File.Delete(path);
-            File.Delete(path + ".fit");
-        }
-    }
-
-    void OnShot(object sender, RoutedEventArgs e)
-    {
-        var shot = (Shot)((Button)sender).DataContext;
-        string view = preview != null && shot.Name is "Full" or "Back"
-            ? RacePreview.FullView(shot.View.Split(' ')[0]) : shot.View;
-        Send("view " + view);
-    }
     void OnRestart(object sender, RoutedEventArgs e) => Start();
 
     void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        saved.Resume = flow?.Now == UpdateFlow.Step.Restarting ? saved.Resume : null;
-        try { Save(); } finally { engine.Close(); }
+        checking?.Cancel();
+        // The next start shows her as she was, but playing, in her real clothes and from the front
+        if (flow?.Now != UpdateFlow.Step.Restarting && resume == null)
+            saved.Resume = (away != null ? Before(away) : AsShe(null)) with { Materials = 0, Speed = 1, Moment = null, Camera = null };
+        try { Save(); } finally { engine.Close(); over.Close(); }
     }
 }

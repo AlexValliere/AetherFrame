@@ -4,13 +4,15 @@ using System.Windows.Media;
 
 namespace AetherFrame;
 
-public record Weather(string Name, int Id);
-public record Motion(string Kind, string Name, int Id);
-public record Dye(string Name, int Id, Brush Color);
+// The names are what a screen reader says in a list.
+public record Weather(string Name, int Id) { public sealed override string ToString() => Name; }
+public record Motion(string Kind, string Name, int Id) { public sealed override string ToString() => Name; }
+public record Dye(string Name, int Id, Brush Color) { public sealed override string ToString() => Name; }
 public record Shot(string Name, string View);
 /// <summary>A character: her name, her 26 appearance bytes, and her voice when it is known (0 when it isn't).</summary>
 public record Appearance(string Name, byte[] Bytes, int Voice = 0)
 {
+    public sealed override string ToString() => Name;
     // Female Seeker of the Sun with the first face and haircut, and midpoint body sliders.
     public static readonly Appearance Default = new("Default Miqo'te",
         [4, 1, 1, 50, 7, 1, 1, 0, 32, 25, 4, 4, 0, 0, 1, 25, 1, 1, 1, 1, 0, 50, 1, 50, 0, 0]);

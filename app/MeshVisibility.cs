@@ -18,6 +18,14 @@ internal sealed class MeshVisibility(params string[] selectors)
     public HashSet<string> Hidden { get; set; } = [];
     readonly Dictionary<string, string> identities = [];
 
+    /// <summary>The same parts hidden of the same models.</summary>
+    public MeshVisibility Copy()
+    {
+        var copy = new MeshVisibility { Hidden = [.. Hidden] };
+        foreach (var (slot, hash) in identities) copy.identities[slot] = hash;
+        return copy;
+    }
+
     public void Apply(Dictionary<string, string> files, string[] models, ulong[] gear, bool headOnly)
     {
         Parts.Clear();

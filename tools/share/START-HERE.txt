@@ -12,9 +12,10 @@ Square Enix licenses the benchmark for performance testing only. Outfit
 preview use requires separate permission.
 
 If Setup has a field for Bibo+, choose your own Bibo+ Base Install .pmp for
-the Medium bra and underwear, or leave it empty to use the game body. You can
-run Setup.cmd again later to add it. The authors provide the base package and
-their permissions here.
+the Medium bra and underwear, or leave it empty to use the game body. Most
+clothes made for Bibo+ are invisible without it. You can run Setup.cmd again
+later to add it. The authors provide the base package and their permissions
+here.
 https://www.xivmodarchive.com/modid/29029
 
 1. Double-click Setup.cmd. Browse to the benchmark v1.1 ZIP and your
@@ -23,16 +24,28 @@ https://www.xivmodarchive.com/modid/29029
 2. Open AetherFrame.exe. You start in the Studio with a female Miqo'te
    and an empty outfit library.
    The studio and pictures.cmd both start with the Smooth skin setting.
-3. Drop your clothing .pmp onto the window. Drag to turn, right-drag to
-   move and scroll to zoom. Save a Design to keep a look for next time.
+3. Drop your clothing .pmp onto the window. Drag to turn the camera,
+   right-drag to move it and scroll to zoom. The question mark above the
+   picture shows all keys. Ctrl+Z undoes your last changes, Ctrl+Y redoes them.
+
+The window has four sections on the left:
+  Outfits     the clothes with their dyes and options, game gear, and saved
+              looks
+  Character   face, body, skin, hair, pose, and how wet the character is
+  Scene       the place, the weather, the time of day and the light
+  Check fit   finds skin that shows through the clothes, in five poses from
+              four sides, and brings you to the worst spots. Below it are tools
+              that look closer.
+Save picture, above the picture, puts it into your Pictures folder, in a folder
+AetherFrame. The arrow beside it has other shapes and larger sizes.
 
 The line at the bottom left of the studio says which version you have, and when
 there is a newer one. Click it to see what is new. If you then click Update now,
-AetherFrame downloads the new version, closes and opens again, and she comes back
-as you left her.
-Your outfits, designs and settings stay. Most updates are small, but one with a
-new Lake is about 120 MB. Looking for a newer version sends nothing about you or
-your outfits.
+AetherFrame downloads the new version, closes and opens again, and the
+character comes back with the same pose, light and view.
+Your outfits, saved looks and settings stay. Most updates are small, but one
+with a new Lake is about 120 MB. Looking for a newer version sends nothing about
+you or your outfits.
 
 If the game engine doesn't start after an update, the studio offers to go back to
 the version before.
@@ -55,12 +68,12 @@ agent should ask you before it updates. These commands are for that.
   pictures.cmd --update skip    no more word of that version
   pictures.cmd --version        this version, and whether there is a newer one
 
-For beautiful pictures, choose the Lake or the Salon under Place. At the Lake,
-Light direction also chooses what is behind her: the sunset, the tree or the
-moon. With pictures.cmd, add --place Lake or --place Salon.
-Try Stripes with the Mirror material to check the surface of an outfit.
-New Gridania and the ten stock benchmark locations are also available.
-Your imports, saved designs and local game path live in this copy's library
+For beautiful pictures, choose the Lake or the Salon under Scene. At the Lake
+you also choose what is behind the character: the sunset, the moon or the tree.
+With pictures.cmd, add --place Lake or --place Salon.
+Smooth surface, under Check fit, runs stripes over an outfit to show dents.
+New Gridania and the benchmark's own places are under All places.
+Your imports, saved looks and local game path live in this copy's library
 folder. A character that you save in the character editor goes to the game's
 folder in Documents, where the game's character creator finds it.
 If you pass AetherFrame on, share the ZIP, not this folder, which also has the

@@ -51,9 +51,9 @@ static class Poses
             [new("j_asi_a_r", -95, 0, 0), new("j_asi_b_r", 95, 0, 0)]),
         new("High kick", "The right leg raised high in front, the hips and back leaning back",
             [new("j_asi_a_r", -110, 0, 0), new("j_kosi", -12, 0, 0), new("j_asi_a_l", 12, 0, 0), new("j_sebo_a", -6, 0, 0)]),
-        new("Left leg out", "The left leg raised to her side",
+        new("Left leg out", "The left leg raised to the side",
             [new("j_asi_a_l", 0, 0, 50)]),
-        new("Right leg out", "The right leg raised to her side",
+        new("Right leg out", "The right leg raised to the side",
             [new("j_asi_a_r", 0, 0, -50)]),
         new("Arms up", "Both arms raised above the head",
             [new("j_sako_l", 0, 0, 20), new("j_ude_a_l", 0, 0, 125), new("j_sako_r", 0, 0, -20), new("j_ude_a_r", 0, 0, -125)]),
@@ -65,17 +65,17 @@ static class Poses
             [new("j_kosi", 40, 0, 0), new("j_asi_a_l", -40, 0, 0), new("j_asi_a_r", -40, 0, 0), new("j_sebo_a", 12, 0, 0), new("j_sebo_b", 10, 0, 0), new("j_sebo_c", 6, 0, 0)]),
         new("Lean back", "The back arched backwards",
             [new("j_sebo_a", -12, 0, 0), new("j_sebo_b", -12, 0, 0), new("j_sebo_c", -6, 0, 0)]),
-        new("Twist", "The upper body turned to her left",
+        new("Twist", "The upper body turned to the character's left",
             [new("j_sebo_a", 0, 15, 0), new("j_sebo_b", 0, 15, 0), new("j_sebo_c", 0, 10, 0)]),
-        new("Head left", "The head turned to her left",
+        new("Head left", "The head turned to the character's left",
             [new("j_kubi", 0, 20, 0), new("j_kao", 0, 25, 0)]),
-        new("Head right", "The head turned to her right",
+        new("Head right", "The head turned to the character's right",
             [new("j_kubi", 0, -20, 0), new("j_kao", 0, -25, 0)]),
         new("Look up", "The head tipped back",
             [new("j_kubi", -15, 0, 0), new("j_kao", -25, 0, 0)]),
         new("Look down", "The chin down on the chest",
             [new("j_kubi", 20, 0, 0), new("j_kao", 25, 0, 0)]),
-        new("Head tilted", "The head tipped onto her right shoulder",
+        new("Head tilted", "The head tipped onto the right shoulder",
             [new("j_kubi", 0, 0, 15), new("j_kao", 0, 0, 20)]),
     ];
 
@@ -102,7 +102,7 @@ static class Poses
         string hers = "";
         for (int i = 0; hers == ""; i++)        // she has none until her new clothes have loaded
         {
-            if (i == 600) throw new IOException("Her skeleton didn't load.");
+            if (i == 600) throw new IOException("The skeleton didn't load.");
             if (i > 0) await Task.Delay(50).ConfigureAwait(false);       // the picture command waits on the window's thread
             hers = await ask("bones").ConfigureAwait(false);
         }
@@ -116,14 +116,14 @@ static class Poses
         string[] missing = [.. asked.Except(all.Select(b => b[0]))];
         if (missing.Length == 0) return null;
         string Of(Func<string, bool> part) => string.Join(", ", all.Where(b => part(b[1]) && (b[1] == "0" || b[2] != "")).Select(b => b[0]).Distinct()) is { Length: > 0 } names ? names : "none";
-        return $"She has no {string.Join(" or ", missing)} in this outfit. Bones of her clothes and hair: {Of(p => p is not ("0" or "1"))}. Of her body: {Of(p => p == "0")}. Of her face: {Of(p => p == "1")}.";
+        return $"The character has no {string.Join(" or ", missing)} in this outfit. Bones of the clothes and hair: {Of(p => p is not ("0" or "1"))}. Of the body: {Of(p => p == "0")}. Of the face: {Of(p => p == "1")}.";
     }
 }
 
 /// <summary>How wet the character is: from rain, 0 to 1, and soaked up to a height in metres, 0 for not at all.</summary>
 public record Wetness(string Name, string Hint, double Rain, double Depth)
 {
-    public static readonly Wetness Dry = new("Dry", "As the place and the weather make her", -1, 0);
+    public static readonly Wetness Dry = new("Dry", "As the place and the weather decide", -1, 0);
     public static readonly Wetness[] All =
     [
         Dry,
@@ -131,7 +131,7 @@ public record Wetness(string Name, string Hint, double Rain, double Depth)
         new("Rain", "Wet all over from rain", 1, 0),
         new("Knee-deep", "Out of water up to the knees", 0, 0.5),
         new("Waist-deep", "Out of water up to the waist", 0, 1),
-        new("Soaked", "Out of water that covered her", 1, 2.2),
+        new("Soaked", "Out of water that covered the whole body", 1, 2.2),
     ];
 
     public string Command => Rain < 0 ? "wet off" : FormattableString.Invariant($"wet {Rain:0.###} {(Depth > 0 ? 1 : 0)} {Depth:0.###}");

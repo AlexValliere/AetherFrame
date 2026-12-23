@@ -74,7 +74,7 @@ public partial class UpdateLine : UserControl
         (flow, this.arrived, this.fresh, broken) = (next, arrived, fresh ?? [], false);
         ClosePanel();
         Visibility = flow == null ? Visibility.Collapsed : Visibility.Visible;
-        if (flow == null) return;
+        if (flow == null) { Calls = null; Said?.Invoke(); return; }
         flow.Changed += Show;
         flow.Awaited = () => Panel.IsOpen && !Left();
         Show();
@@ -82,6 +82,11 @@ public partial class UpdateLine : UserControl
 
     /// <summary>Whether this version's engine doesn't start.</summary>
     public bool Broken { set { broken = value; Show(); } }
+
+    /// <summary>What the folded panel says instead of the line: the version, and a dot when there is something to do.</summary>
+    public string Short => flow == null ? "" : $"Version {flow.Current}";
+    public Brush? Calls { get; private set; }
+    public event Action? Said;
 
     public string[] News => fresh;
     public bool PanelIsOpen => Panel.IsOpen;
@@ -123,6 +128,8 @@ public partial class UpdateLine : UserControl
         (Mark.Text, Mark.Foreground, Mark.FontSize) = sign switch { Sign.Dot => ("\uE91F", Teal, 9), Sign.Done => ("\uE73E", Teal, 16), _ => ("\uE7BA", Amber, 16) };
         Track.Visibility = done == null ? Visibility.Collapsed : Visibility.Visible;
         Bar.Width = Math.Max(0, (done ?? 0) * Track.ActualWidth);
+        Calls = sign is Sign.Dot or Sign.Warning ? Mark.Foreground : null;
+        Said?.Invoke();
     }
 
     /// <param name="name">What a sign does, for the tooltip and for who can't see it. Nothing for a button with words.</param>
@@ -209,7 +216,7 @@ public partial class UpdateLine : UserControl
         (bar!.Value, bar.IsIndeterminate) = (flow.Done, trying);
     }
 
-    const string Stays = "Your outfits, designs and settings stay, and she comes back as you left her.";
+    const string Stays = "Your outfits, saved looks and settings stay, and the character comes back with the same pose, light and view.";
 
     UIElement?[] Contents(string size)
     {
@@ -233,8 +240,8 @@ public partial class UpdateLine : UserControl
                 return [Head("Waiting for pictures", f.Repairs ? "The files are ready" : $"Version {Next} is ready"), Text("An AI agent is taking pictures with AetherFrame. Keep this open, and the update goes on when they are done. Or go on working and restart later."),
                     Buttons(Later("Go on working"), Quiet("Don't install", "Throws away what was downloaded", () => _ = f.Discard()))];
             case Step.Ready:
-                return [Head(f.Repairs ? "The files are ready" : $"Version {Next} is ready", have), Text("Click Restart, and AetherFrame closes and opens again by itself, in about half a minute. She comes back as you left her."),
-                    Text("Or go on working: it is put in place the next time you open AetherFrame. Your outfits, designs and settings stay either way."),
+                return [Head(f.Repairs ? "The files are ready" : $"Version {Next} is ready", have), Text("Click Restart, and AetherFrame closes and opens again by itself, in about half a minute. The character comes back with the same pose, light and view."),
+                    Text("Or go on working: it is put in place the next time you open AetherFrame. Your outfits, saved looks and settings stay either way."),
                     Buttons(Button("Restart", () => _ = f.Restart(), true), Later("Later"), Quiet("Don't install", "Throws away what was downloaded", () => _ = f.Discard()))];
             case Step.Restarting:
                 return [Head("Restarting…", "The studio opens again by itself"), Moving()];

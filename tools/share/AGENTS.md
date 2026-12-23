@@ -93,16 +93,16 @@ feet, points anywhere: `--camera 0 2 230 0 1098 95` is close to the waist, from 
 
 **Poses.** `--pose "Left knee up" "Arms up" "Bend forward"`, or turns of single bones in
 degrees: `--pose "j_asi_a_l -70 0 0, j_asi_b_l 20 0 0"`. Bones that the clothes bring work
-too, such as `j_ex_top_a_l` for some sleeves. If she lacks a bone, the run lists hers.
+too, such as `j_ex_top_a_l` for some sleeves. If the character lacks a bone, the run lists the ones there are.
 
 **Character.** Pictures show the character that the studio shows, at first a female Miqo'te.
 `--character` takes a name from the studio's Character list, or a file saved by the game's
 character creator, such as `FFXIV_CHARA_07`. Anyone but a female Miqo'te wears only the head
 gear, unless you add `--full-body`, which works for female Hyur, Elezen, Miqo'te, Au Ra and
 Viera. `--haircut 1` gives short hair that leaves straps and collars free. `--hide-tail` clears the
-view of the back. `--wet Rain`, `Waist-deep` or `Soaked` makes her wet.
+view of the back. `--wet Rain`, `Waist-deep` or `Soaked` makes the character wet.
 
-**Design.** `--design "Evening"` shows a design that the user saved: its character, gear,
+**Design.** `--design "Evening"` shows a look that the user saved in the window: its character, gear,
 outfits, options and dyes. It reads each package again from where it was, so name no package if
 you want to see a new build with the user's own choices. A package that you name takes the place
 of the design's outfit of the same name. `--options` and `--dyes` only reach packages that you name,
@@ -116,7 +116,7 @@ takes them larger and `--landscape` takes 16:9.
 
 **Materials.** `Real` is the outfit as it is. `Parts` gives each piece its own colour. `Grey`
 shows the shape alone, `Mirror` shows dents. `Clipping`, `Clearance` and `Sections` measure.
-Several can follow each other: `--materials Real Parts Mirror`. Her skin has the studio's
+Several can follow each other: `--materials Real Parts Mirror`. The skin has the studio's
 Smooth look. `--skin Game` shows it as the game does, to compare with a screenshot or to judge a
 seam between skin and cloth.
 
@@ -226,7 +226,7 @@ skin under it was cut away. `--materials Sections` colours the skin by body part
 
 A shiny surface shows what is around it, and the quiet Studio gives it little to show. Check it
 in `--place Stripes` and outdoors, in `Real` first. `Mirror` makes small dents easier to see.
-`--sweep 24` turns the light once around her in 24 steps and writes `stripes.html`, which plays
+`--sweep 24` turns the light once around the character in 24 steps and writes `stripes.html`, which plays
 them. `--light-steps -6 -3 0 3 6` holds the angles you name in any place and writes
 `light-steps.html`.
 
@@ -268,7 +268,7 @@ checked before the engine starts. If one fails later, the others still run and t
    another.
 5. Show the user the pictures, with what is still open.
 
-What looks like a fault may not be one: she blinks, hair and skirts move with the game's physics,
+What looks like a fault may not be one: the character blinks, hair and skirts move with the game's physics,
 and leaves move in the wind. Compare versions in the Studio, and repeat before you believe a small
 difference.
 
@@ -283,6 +283,7 @@ copyright line, so whoever shares them should credit Square Enix.
 | The game engine stopped. It can't start while two copies of FFXIV are open | Leave them open. Tell the user, or try again later. |
 | Open AetherFrame.exe and select your installed ... folder | If `Setup.cmd` never ran, the user runs it. If the game was moved since, the user opens `AetherFrame.exe`, which asks for the folder. |
 | Only head gear is shown | Add `--full-body`. See **Character** above. |
+| The clothes are missing in the picture, or there is only a head and hands | The outfit was made for the Bibo+ body, which this copy doesn't have. Its checks mean nothing then. The user runs `Setup.cmd` again and chooses their Bibo+ package. |
 | "..." isn't one of: ... | Take a name from that list. |
 | A place such as Lake or Salon isn't in the list | Its files are missing. `pictures.cmd --version` says how to bring them back. |
 | Nothing is printed for minutes | Another picture run goes first. Wait. |
@@ -293,7 +294,7 @@ when the user reports a problem.
 ## Updates
 
 `pictures.cmd --version` prints this version and whether there is a newer one. After the user
-agreed, and with the studio closed, `pictures.cmd --update` installs it. Outfits, designs and
+agreed, and with the studio closed, `pictures.cmd --update` installs it. Outfits, saved looks and
 settings stay. An update that brings a new Lake downloads about 120 MB, so allow it several
 minutes. If the user doesn't want it, `pictures.cmd --update skip` keeps later runs from asking
 until the version after.
@@ -304,13 +305,18 @@ Tell them about these when it helps. Some have no counterpart in `pictures.cmd`.
 
 - Drop a `.pmp` onto the window. When it is built again in place, it reloads by itself, so they
   can watch your changes.
-- Save a **Design**: the character with all she wears, dyes and options. Use it with `--design`.
-- **Game gear** puts on any piece of the game's own gear, alone or under an outfit.
-- The pencil beside **Character** opens the character editor, with haircuts, poses and wetness.
-- **Weather**, **Time of day**, animations in slow motion or frame by frame, and walking around
-  with the keyboard.
-- **Inspect** has the measurements above except `--bend`, to point at with the mouse. **Inspect, Camera**
-  saves a view by name. Use it with `--views "@Name"`.
+- **Outfits, Saved looks** keeps the character with clothes, dyes and options, by name. Use it
+  with `--design`.
+- **Outfits, Game gear** puts on any piece of the game's own gear, alone or under an outfit.
+- **Character** has the skin, hair, poses and wetness. **Haircut, face, body...** changes the character.
+- **Scene** has the place, the weather, the time of day and the light. The bar below the picture plays
+  animations, also in slow motion or frame by frame. The keyboard moves the character.
+- **Check fit** looks for skin that shows through in five poses from four sides, and brings the
+  user to the worst spots. **Look closer** has the measurements above except `--bend`, to point at with
+  the mouse, and compares two packages.
+- **My views, Keep this view** saves a view by name. Use it with `--views "@Name"`.
+- **Save picture** saves what the picture shows, up to three times larger, in the user's Pictures folder.
+- **Ctrl+Z** undoes what the user changed in the window, up to 100 steps back, and **Ctrl+Y** redoes it.
 
 ## In a project of your own
 

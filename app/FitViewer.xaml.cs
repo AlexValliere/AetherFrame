@@ -32,12 +32,12 @@ internal partial class FitViewer : Window
         else Inspector.Visibility = Visibility.Collapsed;
         if (overlay.Map.Regions != null)
         {
-            Heading.Text = "Skin sections";
+            Heading.Text = "Skin by body part";
             Hint = "Hover to identify a skin section and side. Grey marks unmatched skin. Texture cutouts can change visibility.";
         }
         if (overlay.Map.Clearance is { } gaps)
         {
-            Heading.Text = "Garment clearance";
+            Heading.Text = "Room under the cloth";
             Hint = $"Hatching marks {gaps.Unmeasured:N0} garment pixels without a skin match within 100 mm. Hover to measure a gap.";
         }
         Picture.Source = overlay.Image;

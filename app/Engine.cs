@@ -101,8 +101,14 @@ sealed class Engine(string root)
             while (!current.HasExited)
             {
                 if (!queue.TryTake(out var job, 500)) continue;
-                writer.WriteLine(job.Line);
-                job.Reply.SetResult(reader.ReadLine() ?? "error closed");
+                // an engine that stops leaves nobody waiting for its answer
+                string? reply = null;
+                try
+                {
+                    writer.WriteLine(job.Line);
+                    reply = reader.ReadLine();
+                }
+                finally { job.Reply.TrySetResult(reply ?? "error closed"); }
             }
         }
         catch (IOException) { }
@@ -131,6 +137,7 @@ sealed class ViewHost : HwndHost
         SetParent(view, frame);
         // SetParent joins the two programs' input, which makes ours wait for the game
         AttachThreadInput(GetWindowThreadProcessId(view, 0), GetCurrentThreadId(), false);
+        SetWindowPos(view, 0, 0, 0, 0, 0, 0x4015);      // where she will be, still in its own size
         size = default;
         Fit();
     }
@@ -138,15 +145,34 @@ sealed class ViewHost : HwndHost
     /// <summary>What the engine posts here when someone clicks, zooms or presses a key in the picture. Only the game gets those, and WPF never hears of them.</summary>
     public const int Used = 0x8001;
 
-    public void Press(int key) { if (view != 0) PostMessageW(view, 0x100, key, 0); }
+    /// <param name="how">What Windows says of the key, with its place on the keyboard.</param>
+    public void Press(int key, IntPtr how) { if (view != 0) PostMessageW(view, 0x100, key, how); }
 
-    /// <summary>Called at every layout, so it must never wait for the game.</summary>
+    /// <summary>Whether the picture takes the mouse. While something is measured, nobody may turn the camera.</summary>
+    public bool Listens { set { if (view != 0) EnableWindow(view, value); } }
+
+    /// <summary>The size of the picture, in dots.</summary>
+    public (int Width, int Height) Dots { get { GetClientRect(frame, out var now); return (now.Right, now.Bottom); } }
+
+    Area own;
+
+    /// <summary>Makes the picture larger than the place it is shown in, to save it like that. Only its middle is seen then. With 0 it fits again.</summary>
+    public void Enlarge(int width, int height)
+    {
+        own = new() { Right = width, Bottom = height };
+        size = default;
+        Fit();
+    }
+
+    /// <summary>Called at every layout, so it must never wait for the game. Until she is ready the frame is 0 x 0, because even one pixel
+    /// shows as a dot, and the game keeps the size it started with.</summary>
     void Fit()
     {
         GetClientRect(frame, out var now);
         if (view == 0 || now.Equals(size)) return;
         size = now;
-        SetWindowPos(view, 0, 0, 0, now.Right, now.Bottom, 0x4014);     // no activation, no z-order, asynchronous
+        var picture = own.Right > 0 && now.Right > 0 ? own : now;
+        SetWindowPos(view, 0, (now.Right - picture.Right) / 2, (now.Bottom - picture.Bottom) / 2, picture.Right, picture.Bottom, 0x4014);     // no activation, no z-order, asynchronous
     }
 
     protected override HandleRef BuildWindowCore(HandleRef parent) =>
@@ -159,6 +185,7 @@ sealed class ViewHost : HwndHost
     struct Area { public int Left, Top, Right, Bottom; }
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr CreateWindowExW(int ex, string cls, string name, int style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
     [DllImport("user32")] static extern bool DestroyWindow(IntPtr window);
+    [DllImport("user32")] static extern bool EnableWindow(IntPtr window, bool on);
     [DllImport("user32")] static extern IntPtr SetWindowLongPtrW(IntPtr window, int index, IntPtr value);
     [DllImport("user32")] static extern IntPtr SetParent(IntPtr window, IntPtr parent);
     [DllImport("user32")] static extern bool AttachThreadInput(uint thread, uint to, bool attach);

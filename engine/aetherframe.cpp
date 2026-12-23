@@ -316,7 +316,10 @@ static void zoom(float steps, float nx, float ny, float aspect) {
     g_view.distance = after;
 }
 
-static bool g_keys[256], g_jump, g_walks;   // keys held down, a jump asked for, and walking instead of running
+// The keys that move her go by their place on the keyboard: W A S D with Q and E on an English one, Z Q S D with A and E on a French one.
+enum Key { AHEAD_KEY = 0x11, ROUND_LEFT_KEY = 0x1E, BACK_KEY = 0x1F, ROUND_RIGHT_KEY = 0x20, LEFT_KEY = 0x10, RIGHT_KEY = 0x12 };
+static u8 g_keys[512];              // what each place on the keyboard types, for as long as it is held down
+static bool g_jump, g_walks;        // a jump asked for, and walking instead of running
 
 static std::mutex g_droppedLock;
 static std::string g_dropped;      // files dropped on the view, separated by |
@@ -366,11 +369,14 @@ static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM w, LPARAM l
     case WM_GETMINMAXINFO: return 0;
     case WM_SETCURSOR: SetCursor(LoadCursor(nullptr, button ? IDC_SIZEALL : IDC_ARROW)); return TRUE;
     case WM_KEYDOWN:
-        if (std::exchange(g_keys[w & 255], true)) return 0;     // a repeat
+        if (GetAsyncKeyState(VK_CONTROL) < 0 || w == 'L' || w == VK_ESCAPE || w == VK_F11) {        // the app's own keys
+            if (!(l & 1 << 30)) PostMessageW(GetParent(window), message, w, l);
+            return 0;
+        }
+        if (std::exchange(g_keys[l >> 16 & 511], static_cast<u8>(w))) return 0;     // a repeat
         if (w == VK_SPACE) g_jump = true;
         if (w == VK_DIVIDE) g_walks = !g_walks;
-        if (w == 'L' || w == VK_ESCAPE) PostMessageW(GetParent(window), message, w, l);       // the app's own keys
-        else used();
+        used();
         return 0;
     case WM_KEYUP: case WM_CHAR: case WM_LBUTTONDBLCLK: case WM_RBUTTONDBLCLK: case WM_CONTEXTMENU: return 0;
     }
@@ -538,10 +544,10 @@ static std::pair<int, bool> slide(Vec to) {
 
 static void walk(float time) {
     // The window only passes on presses, because a release can go to another program.
-    for (int key = 0; key < 256; key++) g_keys[key] &= GetAsyncKeyState(key) < 0;
-    auto keys = [](int one, int other) { return g_keys[one] - g_keys[other]; };
-    int ahead = keys('Z', 'S'), left = keys('A', 'E');
-    g_round = keys('Q', 'D');
+    for (u8 &key : g_keys) if (key && GetAsyncKeyState(key) >= 0) key = 0;
+    auto keys = [](Key one, Key other) { return (g_keys[one] != 0) - (g_keys[other] != 0); };
+    int ahead = keys(AHEAD_KEY, BACK_KEY), left = keys(LEFT_KEY, RIGHT_KEY);
+    g_round = keys(ROUND_LEFT_KEY, ROUND_RIGHT_KEY);
     bool jump = std::exchange(g_jump, false);
     if (g_loading || g_paused) return;
     if (u16 &chosen = field<u16>(g_actor, 0x9B0 + 0x2E0); chosen && (ahead || left || g_round || jump)) {
@@ -606,6 +612,7 @@ static double g_shift;                  // how far the picture moved between the
 static bool g_settled;
 static u32 g_readsSeen;
 static bool g_fullWait;                 // always take all the frames
+static bool g_noWait;                   // as soon as she is in the pose: a measurement needs her shape, not the light
 
 static Picture frameOf(IDXGISwapChain *chain) {
     ID3D11Texture2D *frame, *copy; ID3D11Device *device; ID3D11DeviceContext *context;
@@ -766,11 +773,15 @@ static std::string command(const std::string &line) {
         g_pictureDone.wait(l, [] { return !g_wait; });
         return "ok";
     }
-    if (verb == "wait") {      // wait full | wait ready      whether a picture takes all 300 frames, or only until it has settled
+    if (verb == "wait") {      // wait full | ready | none      whether a picture takes all 300 frames, until it has settled, or as soon as she is in the pose
         std::string how; in >> how;
         std::lock_guard l(g_pictureLock);
-        g_fullWait = how == "full";
-        return g_fullWait || how == "ready" ? "ok" : "error expected full or ready";
+        g_fullWait = how == "full"; g_noWait = how == "none";
+        return g_fullWait || g_noWait || how == "ready" ? "ok" : "error expected full, ready or none";
+    }
+    if (verb == "size") {      // of the pictures it makes now. After its window changed, this follows a few frames later
+        u8 *device = *at<u8 **>(0x14258d8f0);
+        return std::to_string(field<int>(device, 0x8C)) + " " + std::to_string(field<int>(device, 0x90));
     }
     if (verb == "frames") { std::lock_guard l(g_pictureLock); return std::to_string(g_age) + (g_settled ? " settled" : " moving"); }     // of the last picture
     if (verb == "rays") { in >> g_rays; return "ok"; }
@@ -826,6 +837,14 @@ static std::string command(const std::string &line) {
             return std::string("ok");
         });
     }
+    if (verb == "where") {     // where she stands, or jumped from, and faces, as scene takes it
+        return onMainThread([&] {
+            std::ostringstream out;
+            out.precision(9);
+            out << g_spot.x << ' ' << (inAir() ? g_ground : g_spot.y) << ' ' << g_spot.z << ' ' << g_facing - g_turn;
+            return out.str();
+        });
+    }
     if (verb == "look") {      // look <26 appearance bytes in hex>
         std::string hex; in >> hex;
         if (hex.size() != 52) return "error expected 26 bytes";
@@ -856,7 +875,7 @@ static std::string command(const std::string &line) {
         g_bind = verb == "trace" ? inspection::Bind::All :
                  verb == "sections" ? inspection::Bind::Body : inspection::Bind::None;
         g_inspect = verb != "picture";
-        g_wait = 300; g_age = 0; g_shown = g_view;
+        g_wait = g_noWait ? 1 : 300; g_age = 0; g_shown = g_view;
         g_pictureDone.wait(l, [] { return !g_wait; });
         if (g_inspect) {
             if (!g_inspectError.empty()) return "error " + g_inspectError;
@@ -888,7 +907,10 @@ static std::string command(const std::string &line) {
         return onMainThread([&] {
             if (go) { g_moment = moment; g_lead = std::max(g_lead, lead); g_paused = true; }
             auto playing = animations();
-            return playing.empty() ? std::string("0 0 0") : std::to_string(timeOf(playing.back())) + " " + std::to_string(lengthOf(playing.back())) + " " + std::to_string(field<u16>(g_actor, 0xAA0));
+            if (playing.empty()) return std::string("0 0 0");
+            float now = timeOf(playing.back()), length = lengthOf(playing.back());
+            if (g_paused && g_lead) now = g_moment - floorf(g_moment / length) * length;        // where she is about to be, not how she gets there
+            return std::to_string(now) + " " + std::to_string(length) + " " + std::to_string(field<u16>(g_actor, 0xAA0));
         });
     }
     return "error unknown command";

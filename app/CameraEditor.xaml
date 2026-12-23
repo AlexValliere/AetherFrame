@@ -56,11 +56,11 @@
         </UniformGrid>
         <CheckBox x:Name="Follow" Content="_Follow the hips during motion" Margin="0,8,0,12"/>
         <Separator/>
-        <Label Target="{Binding ElementName=Views}" Content="Saved _views" FontWeight="SemiBold" Padding="0,10,0,5"/>
+        <Label Target="{Binding ElementName=Views}" Content="My _views" FontWeight="SemiBold" Padding="0,10,0,5"/>
         <DockPanel>
           <Button x:Name="Remove" DockPanel.Dock="Right" Content="Re_move" Click="OnRemove" Margin="8,0,0,0"/>
           <Button x:Name="Recall" DockPanel.Dock="Right" Content="_Recall" Click="OnRecall" Margin="8,0,0,0"/>
-          <ComboBox x:Name="Views" HorizontalAlignment="Stretch" AutomationProperties.Name="Saved views"/>
+          <ComboBox x:Name="Views" HorizontalAlignment="Stretch" AutomationProperties.Name="My views"/>
         </DockPanel>
         <Label Target="{Binding ElementName=ViewName}" Content="_Name this view" Padding="0,9,0,5"/>
         <DockPanel>
@@ -68,7 +68,7 @@
           <TextBox x:Name="ViewName" AutomationProperties.Name="View name" KeyDown="OnNameKey"/>
         </DockPanel>
         <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0"
-                   Text="Apply keeps the camera and saved view changes. Cancel restores both."/>
+                   Text="Apply keeps the camera and the changes to your views. Cancel restores both."/>
       </StackPanel>
     </ScrollViewer>
   </DockPanel>

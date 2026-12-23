@@ -16,6 +16,7 @@
   <ItemGroup>
     <PackageReference Include="Lumina" Version="5.6.1" />
     <Resource Include="icon.ico" />
+    <Resource Include="places\*.jpg" />
     <EmbeddedResource Include="News.txt" LogicalName="News.txt" />
     <!-- the see-through window backdrop would wash out the game picture -->
     <RuntimeHostConfigurationOption Include="Switch.System.Windows.Appearance.DisableFluentThemeWindowBackdrop" Value="true" />

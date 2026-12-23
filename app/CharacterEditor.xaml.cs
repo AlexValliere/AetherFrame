@@ -35,23 +35,23 @@ public partial class CharacterEditor : Window
     static readonly int[] BodyFields = [3, 23, 8, 22, 21, 0], HairFields = [6, 10];
     static readonly Dictionary<uint, ImageSource?> Pictures = [];
 
-    public CharacterEditor(MainWindow owner, byte[] current, string name, int hers, string pose, string wet)
+    /// <param name="inside">The picture of her, on whose right side this opens.</param>
+    public CharacterEditor(MainWindow owner, FrameworkElement inside, byte[] current, string name, int hers, string pose, string wet)
     {
         InitializeComponent();
         studio = owner;
         Owner = owner;
         look = [.. current];
-        // Inside the studio's right side, where it shows now: a maximized window keeps its earlier place in Left and Top
-        var inside = (FrameworkElement)owner.Content;
+        // Where the picture shows now: a maximized window keeps its earlier place in Left and Top
         var area = PresentationSource.FromVisual(owner)?.CompositionTarget is { } target
             ? new Rect(target.TransformFromDevice.Transform(inside.PointToScreen(new Point(0, 0))), new Size(inside.ActualWidth, inside.ActualHeight))
             : new Rect(owner.Left, owner.Top, owner.ActualWidth, owner.ActualHeight);
-        Height = Math.Min(Height, Math.Max(MinHeight, area.Height - 72));
-        Left = Math.Clamp(area.Right - Width - 24, SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - Width);
-        Top = Math.Clamp(area.Top + 48, SystemParameters.VirtualScreenTop, SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - Height);
+        Height = Math.Min(Height, Math.Max(MinHeight, area.Height - 24));
+        Left = Math.Clamp(area.Right - Width - 12, SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - Width);
+        Top = Math.Clamp(area.Top + 12, SystemParameters.VirtualScreenTop, SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - Height);
         later.Tick += (_, _) => Apply();
         Clan.ItemsSource = new[] { CharaMake.Seekers, CharaMake.Keepers }.Select(t => new ComboBoxItem { Content = ClanName(t), Tag = t }).ToList();
-        ReadyPoses.ItemsSource = Poses.All;
+        ReadyPoses.ItemsSource = Poses.All.Where(p => p.Turns.Length > 0).ToList();
         ReadyWet.ItemsSource = Wetness.All;
         BoneGroups.ItemsSource = Poses.Bones.Select(b => b.Group).Distinct().ToList();
         BoneGroups.SelectedIndex = 0;
@@ -60,10 +60,13 @@ public partial class CharacterEditor : Window
         ShowBones();
         FillSaves();
         ShowLook(current, name, hers);
-        Closed += (_, _) => { if (later.IsEnabled) Apply(); };
+        Closed += (_, _) => Finish();
     }
 
     // ---- her look ----------------------------------------------------------------------
+
+    /// <summary>Shows one of its tabs.</summary>
+    public void Open(string tab) => Tabs.SelectedItem = Tabs.Items.OfType<TabItem>().First(t => (string)t.Header == tab);
 
     int Tribe => look[4] == CharaMake.Keepers ? CharaMake.Keepers : CharaMake.Seekers;
 
@@ -90,6 +93,9 @@ public partial class CharacterEditor : Window
         if (anew) { lookChanged = false; studio.ShowEdited(look, Named.Text.Trim(), voice, true); }
         else { lookChanged = true; later.Start(); }
     }
+
+    /// <summary>Shows at once what still waits for the slider.</summary>
+    internal void Finish() { if (later.IsEnabled) Apply(); }
 
     void Apply()
     {
@@ -249,7 +255,7 @@ public partial class CharacterEditor : Window
         var paints = CharaMake.Choices(Tribe, 24).Select(c => (c.Value, c.Icon, Hint: c.Value == 0 ? "None" : $"Face paint {c.Value}" + (c.Item == "" ? "" : $", {c.Item}"))).ToList();
         if (!paints.Any(p => p.Value == 0)) paints.Insert(0, (0, 0u, "None"));
         panel.Children.Add(Pictured(paints, 48, () => Get(24), v => Set(24, v)));
-        panel.Children.Add(Check("Turned around", "The face paint on the other side of her face", () => look[24] >= 128, on => look[24] = (byte)(look[24] & 0x7F | (on ? 0x80 : 0))));
+        panel.Children.Add(Check("Turned around", "The face paint on the other side of the face", () => look[24] >= 128, on => look[24] = (byte)(look[24] & 0x7F | (on ? 0x80 : 0))));
         return panel;
     }
 
@@ -301,7 +307,7 @@ public partial class CharacterEditor : Window
         if (field == 9)
         {
             var other = new StackPanel();
-            panel.Children.Add(Check("A different colour for her left eye", "Heterochromia", () => different, on => { different = on; if (!on) look[15] = look[9]; }));
+            panel.Children.Add(Check("A different colour for the left eye", "Heterochromia", () => different, on => { different = on; if (!on) look[15] = look[9]; }));
             panel.Children.Add(other);
             Grid(other, colours, () => look[15], v => look[15] = (byte)v);
             showLook.Add(() => other.Visibility = different ? Visibility.Visible : Visibility.Collapsed);
@@ -429,10 +435,12 @@ public partial class CharacterEditor : Window
         PoseChanged();
     }
 
-    internal void ShowPose(Pose pose)
+    internal void ShowPose(Pose pose) => ShowPose(Pose.Command(pose.Turns));
+
+    internal void ShowPose(string line)
     {
         turns.Clear();
-        foreach (var t in pose.Turns) turns[t.Bone] = (t.X, t.Y, t.Z);
+        foreach (var t in ParseTurns(line)) turns[t.Bone] = (t.X, t.Y, t.Z);
         ShowBones();
     }
 
@@ -447,9 +455,9 @@ public partial class CharacterEditor : Window
 
     static readonly (string Name, string Hint)[] Axes =
     [
-        ("Tip forward or back", "About the line across her hips: what hangs down swings forward with less, what points up tips forward with more"),
-        ("Turn to her left or right", "About the upright line: more turns to her left"),
-        ("Tip to a side", "About the line from her back to her front: what hangs down swings to her left with more"),
+        ("Tip forward or back", "About the line across the hips: what hangs down swings forward with less, what points up tips forward with more"),
+        ("Turn left or right", "About the upright line: more turns to the character's left"),
+        ("Tip to a side", "About the line from back to front: what hangs down swings to the character's left with more"),
     ];
 
     /// <summary>Three sliders for each bone of the chosen part of her body.</summary>
@@ -493,7 +501,7 @@ public partial class CharacterEditor : Window
 
     // ---- wetness -------------------------------------------------------------------------------
 
-    void ShowWet(string line)
+    internal void ShowWet(string line)
     {
         filling = true;
         string[] w = line.Split(' ');

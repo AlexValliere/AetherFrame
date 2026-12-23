@@ -1,6 +1,15 @@
+1.2
+The whole window is new, with four sections on the left: Outfits, Character, Scene and Check fit.
+Check fit looks for skin that shows through in five poses from four sides, and shows you where.
+Ctrl+Z undoes up to 100 changes, such as an outfit you removed, a dye or a pose. Ctrl+Y redoes them.
+Save picture (Ctrl+S) saves what you see, also as 4:5, square or 16:9, and up to three times larger.
+The keys that move the character now fit your keyboard, such as WASD or ZQSD.
+Designs are now called saved looks. "Wear only this" is behind the three dots of an outfit.
+Materials and what was under Inspect are in Check fit, and your camera positions in My views.
+
 1.1
 Updates have a place of their own at the bottom left. It shows what is new, and nothing restarts while you are working.
-From now on she comes back after an update as you left her, with her pose, light and view.
+After an update the character comes back as you left them, with the same pose, light and view.
 If a new version doesn't start on your PC, one click brings the earlier one back.
 Fixed: "On the ground too", under Ray-traced light, was almost invisible.
 

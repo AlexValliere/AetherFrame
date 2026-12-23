@@ -65,10 +65,10 @@ internal sealed partial class LayerDialog : Window
     {
         ClearResults();
         Scan.IsEnabled = false;
-        if (parts.Count < 2) Status.Text = "Choose an outfit with at least two garment islands.";
+        if (parts.Count < 2) Status.Text = "Choose an outfit with at least two separate pieces.";
         else if (PartA.SelectedItem is not Part a || PartB.SelectedItem is not Part b)
-            Status.Text = "No matching island. Check both search fields.";
-        else if (a.Id == b.Id) Status.Text = "Choose two different islands.";
+            Status.Text = "No matching piece. Check both search fields.";
+        else if (a.Id == b.Id) Status.Text = "Choose two different pieces.";
         else if (!int.TryParse(First.Text, out int first) || !int.TryParse(Last.Text, out int last) ||
                  first < 0 || last < first || last >= count)
             Status.Text = $"Choose a range from 0 to {count - 1}, first frame through last.";
@@ -118,7 +118,7 @@ internal sealed partial class LayerDialog : Window
             Frames.SelectedItem = nearest;
             if (previewFailed) throw new IOException("Unable to load a marked frame. Run the measurement again.");
             Status.Text = $"Minimum {nearest.DistanceMm:F5} mm at frame {nearest.Frame}   ·   {nearest.ContactPairs:N0} contact pairs";
-            if (Frames.Items.Cast<Row>().Any(r => !r.Complete)) Status.Text += "   ·   Partial island coverage";
+            if (Frames.Items.Cast<Row>().Any(r => !r.Complete)) Status.Text += "   ·   Some parts couldn't be measured";
             Save.IsEnabled = true;
         }
         catch (OperationCanceledException) when (source.IsCancellationRequested) { Status.Text = "Measurement cancelled."; }

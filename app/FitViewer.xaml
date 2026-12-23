@@ -10,7 +10,7 @@
         <CheckBox x:Name="Source" Foreground="White" Content="Original frame" DockPanel.Dock="Right" VerticalAlignment="Center"
                   Margin="10,0,20,0" Click="OnOriginal"/>
         <StackPanel>
-          <TextBlock x:Name="Heading" Text="Clipping heatmap" FontSize="18" FontWeight="SemiBold" Foreground="White"/>
+          <TextBlock x:Name="Heading" Text="Where skin shows through" FontSize="18" FontWeight="SemiBold" Foreground="White"/>
           <TextBlock Name="Summary" Foreground="#C0CFDC" FontSize="13"/>
         </StackPanel>
       </DockPanel>

@@ -443,7 +443,7 @@ static class Pictures
         if (saved.Edited.Length == 52) looks.Insert(1, new($"{saved.EditedName}, edited", Convert.FromHexString(saved.Edited), saved.EditedVoice));     // as the studio lists her
         var design = Given["design"].Length == 0 ? null : Pick(saved.Designs, Given["design"][0], d => d.Name);
         byte[] look = Given["character"] is [var character, ..] ? LookOf(character, looks)
-            : design != null ? Convert.FromHexString(design.Look) : (looks.Find(l => l.Name == saved.Look) ?? Appearance.Default).Bytes.ToArray();
+            : design != null ? Convert.FromHexString(design.Look) : saved.Shown(looks).Bytes.ToArray();
         if (Given["faces"].Length > 0 && Given["character"].Length > 0)
             throw new ArgumentException("Choose either --faces or --character.");
         int? onlySet = Given["only-set"] switch

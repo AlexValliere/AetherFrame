@@ -18,8 +18,8 @@
 
   <DockPanel Margin="14,10,14,14">
     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-      <ComboBox x:Name="Clan" DockPanel.Dock="Right" Width="170" Margin="8,0,0,0" SelectionChanged="OnClan" ToolTip="Her clan: the faces, the tails, the colours and the voices differ" />
-      <TextBox x:Name="Named" ToolTip="Her name, kept in the saved file as the game's character creator keeps a note" TextChanged="OnNamed" />
+      <ComboBox x:Name="Clan" DockPanel.Dock="Right" Width="170" Margin="8,0,0,0" SelectionChanged="OnClan" ToolTip="The clan: the faces, the tails, the colours and the voices differ" />
+      <TextBox x:Name="Named" ToolTip="The character's name, kept in the saved file as the game's character creator keeps a note" TextChanged="OnNamed" />
     </DockPanel>
     <TabControl x:Name="Tabs">
       <TabItem Header="Saved">
@@ -28,9 +28,9 @@
                      Text="Characters saved by the game's and the benchmark's character creators. Only female Miqo'te can be shown." />
           <UniformGrid DockPanel.Dock="Bottom" Columns="2" Margin="0,8,0,0">
             <Button Content="Save as new" Margin="0,0,4,0" Click="OnSaveNew"
-                    ToolTip="Saves her as the next free FFXIV_CHARA file in the game's folder, where the game's and the benchmark's character creators find her" />
+                    ToolTip="Saves the character as the next free FFXIV_CHARA file in the game's folder, where the game's and the benchmark's character creators find it" />
             <Button x:Name="Replace" Content="Replace the chosen one" Margin="4,0,0,0" Click="OnReplace"
-                    ToolTip="Saves her over the character chosen in the list. The old file is kept as .old, next to it" />
+                    ToolTip="Saves over the character chosen in the list. The old file is kept as .old, next to it" />
           </UniformGrid>
           <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
             <Button DockPanel.Dock="Right" Content="Open a file…" Margin="8,0,0,0" Click="OnOpenFile" />
@@ -61,7 +61,7 @@
         <ScrollViewer VerticalScrollBarVisibility="Auto">
           <StackPanel Margin="0,0,6,0">
             <TextBlock Style="{StaticResource Hint}" Margin="0,8,0,0"
-                       Text="Turns her bones over the animation that plays, before the game moves her hair, ears, tail and clothes, so that they react. A part that swings by itself, such as the tip of the tail, is turned from where it hangs. Pause the animation to hold her still." />
+                       Text="Turns the bones over the animation that plays, before the game moves hair, ears, tail and clothes, so that they react. A part that swings by itself, such as the tip of the tail, is turned from where it hangs. Pause the animation to keep the character still." />
             <TextBlock Text="Ready poses" Style="{StaticResource Label}" />
             <ItemsControl x:Name="ReadyPoses">
               <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
@@ -70,8 +70,8 @@
               </ItemsControl.ItemTemplate>
             </ItemsControl>
             <DockPanel Margin="0,12,0,0">
-              <Button DockPanel.Dock="Right" Content="Stand as animated" Margin="8,0,0,0" Click="OnClearPose" ToolTip="Takes every turn away" />
-              <ComboBox x:Name="BoneGroups" SelectionChanged="OnBoneGroup" ToolTip="A part of her body" />
+              <Button DockPanel.Dock="Right" Content="As animated" Margin="8,0,0,0" Click="OnClearPose" ToolTip="Takes every turn away" />
+              <ComboBox x:Name="BoneGroups" SelectionChanged="OnBoneGroup" ToolTip="A part of the body" />
             </DockPanel>
             <StackPanel x:Name="BoneSliders" />
           </StackPanel>
@@ -80,7 +80,7 @@
       <TabItem Header="Wet">
         <StackPanel Margin="0,8,6,0">
           <TextBlock Style="{StaticResource Hint}"
-                     Text="How wet she looks, as the game shows rain on her and water she has come out of. Dry lets the place and the weather decide." />
+                     Text="How wet the character looks, as the game shows it in the rain and after coming out of water. Dry lets the place and the weather decide." />
           <TextBlock Text="Ready" Style="{StaticResource Label}" />
           <ItemsControl x:Name="ReadyWet">
             <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>

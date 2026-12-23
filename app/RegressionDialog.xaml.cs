@@ -19,9 +19,12 @@ internal sealed partial class RegressionDialog : Window
     bool closing;
     const string SuiteFilter = "Motion comparison suite|*.json";
 
-    internal RegressionDialog(string initialPlan, Func<Request, Action<string>, CancellationToken, Task<string>> run)
+    /// <param name="candidate">The package that is asked about, or nothing.</param>
+    internal RegressionDialog(string initialPlan, Func<Request, Action<string>, CancellationToken, Task<string>> run, string candidate = "")
     {
         InitializeComponent();
+        Candidate.Text = candidate;
+        Folder.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "AetherFrame");
         this.run = run;
         Height = Math.Min(Height, SystemParameters.WorkArea.Height - 20);
         Width = Math.Min(Width, SystemParameters.WorkArea.Width - 20);
@@ -35,7 +38,7 @@ internal sealed partial class RegressionDialog : Window
         bool before = sender is Button { Tag: "Before" };
         var picker = new OpenFileDialog
         {
-            Title = before ? "Choose baseline package" : "Choose candidate package",
+            Title = before ? "Choose the package from before" : "Choose the package to compare",
             Filter = "Penumbra packages|*.pmp"
         };
         if (picker.ShowDialog(this) == true)
@@ -113,14 +116,14 @@ internal sealed partial class RegressionDialog : Window
         {
             string path = value.Trim().Trim('"');
             if (!File.Exists(path) || !Path.GetExtension(path).Equals(".pmp", StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException($"Choose an existing .pmp file for the {label}.");
+                throw new ArgumentException($"Choose an existing .pmp file for {label}.");
             return Path.GetFullPath(path);
         }
 
         static string[] Options(string text) => text.Split(['\r', '\n'],
             StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-        string before = Package(Baseline.Text, "baseline"), after = Package(Candidate.Text, "candidate");
+        string before = Package(Baseline.Text, "Before"), after = Package(Candidate.Text, "After");
         string folder = Folder.Text.Trim().Trim('"');
         if (string.IsNullOrWhiteSpace(folder) || File.Exists(folder))
             throw new ArgumentException("Choose a folder for the report.");

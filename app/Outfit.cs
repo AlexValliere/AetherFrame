@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -14,6 +15,7 @@ namespace AetherFrame;
 public sealed class Option(string name, JsonNode? data)
 {
     public string Name { get; } = name;
+    public override string ToString() => Name;
     public JsonNode? Data { get; } = data;
     public bool On { get; set; }
 }
@@ -21,6 +23,7 @@ public sealed class Option(string name, JsonNode? data)
 public sealed class Group
 {
     public required string Name { get; init; }
+    public override string ToString() => Name;
     public required bool Multi { get; init; }
     public required List<Option> Options { get; init; }
     /// <summary>In a combining group, the contents for each combination of options.</summary>
@@ -36,15 +39,18 @@ public sealed class Group
 public class Dyeing
 {
     public string Piece { get; set; } = "";
+    public override string ToString() => Piece;
     public int First { get; set; }
     public int Second { get; set; }
     /// <summary>How many dyes it takes.</summary>
     [JsonIgnore] public virtual int Dyes => 2;
+    [JsonIgnore] public bool ForAll => Piece == "Dyes";
 }
 
 /// <summary>An imported Penumbra package.</summary>
 public sealed class Outfit : INotifyPropertyChanged
 {
+    public override string ToString() => Name;       // what a screen reader calls its card
     public string Name { get; set; } = "";
     public string Version { get; set; } = "";
     public string Source { get; set; } = "";
@@ -95,6 +101,50 @@ public sealed class Outfit : INotifyPropertyChanged
 
     [JsonIgnore] public List<Group> Groups { get; private set; } = [];
     JsonNode? basics;
+
+    /// <summary>When its package was rebuilt, if that was since the studio opened.</summary>
+    [JsonIgnore] public DateTime? Renewed { get; private set; }
+    /// <summary>The version before that. Its files stay until the next start, so she can still wear it to compare.</summary>
+    [JsonIgnore] public Outfit? Previous { get; private set; }
+    bool earlier;
+    /// <summary>She wears the version before. Only for looking: what is saved is always the newest.</summary>
+    [JsonIgnore] public bool Earlier
+    {
+        get => earlier;
+        set { earlier = value && Previous != null; PropertyChanged?.Invoke(this, new("")); }
+    }
+
+    /// <summary>Takes the place of a version that was in the list, with the choices made for it.</summary>
+    /// <param name="rebuilt">The package was only rebuilt, so the old version doesn't come back with Ctrl+Z.</param>
+    public void Renew(Outfit old, bool rebuilt = true)
+    {
+        Follow(old);
+        if (rebuilt) old.Previous = null;       // one is enough
+        (Previous, Renewed, earlier) = (old, DateTime.Now, false);
+    }
+
+    /// <summary>The version she wears, with the choices made here.</summary>
+    [JsonIgnore] public Outfit Shown
+    {
+        get
+        {
+            if (!Earlier || Previous == null) return this;
+            Remember();
+            Previous.Follow(this);
+            return Previous;
+        }
+    }
+
+    /// <summary>Its version, and when it was rebuilt or what it covers.</summary>
+    [JsonIgnore] public string Detail
+    {
+        get
+        {
+            string[] pieces = [.. Dyes.Skip(1).Select(d => d.Piece.ToLowerInvariant())];
+            string covers = pieces.Length switch { 0 => "", 1 => pieces[0], <= 3 => $"{string.Join(", ", pieces[..^1])} and {pieces[^1]}", _ => $"{string.Join(", ", pieces[..2])} and {pieces.Length - 2} more" };
+            return string.Join("  ·  ", new[] { Version, Renewed is { } time ? $"rebuilt {time:t}" : covers }.Where(t => t != ""));
+        }
+    }
 
     /// <summary>Short, plain file names: the engine is picky about long or accented paths.</summary>
     static string Local(string name)
@@ -288,6 +338,31 @@ public sealed class Outfit : INotifyPropertyChanged
     {
         (Choices, Separate, Dyes, Worn, Since) = (other.Choices, other.Separate, other.Dyes, other.Worn, other.Since);
         Load();
+    }
+
+    sealed record Choosing(Dictionary<string, List<string>> Choices, bool Separate, List<Dyeing> Dyes);
+
+    /// <summary>The options and dyes that are chosen now, as a text that is the same for the same choices.</summary>
+    [JsonIgnore] public string Chosen
+    {
+        get
+        {
+            Remember();
+            return JsonSerializer.Serialize(new Choosing(Choices, Separate, [.. Dyes.Select(d => new Dyeing { Piece = d.Piece, First = d.First, Second = d.Second })]));
+        }
+    }
+
+    /// <summary>Chooses those again.</summary>
+    public void Choose(string chosen)
+    {
+        var (choices, separate, dyes) = JsonSerializer.Deserialize<Choosing>(chosen)!;
+        Follow(new() { Choices = choices, Separate = separate, Dyes = dyes, Worn = Worn, Since = Since });
+    }
+
+    public static bool SameDyes(string chosen, string other)
+    {
+        static string Dyed(string all) { var (_, separate, dyes) = JsonSerializer.Deserialize<Choosing>(all)!; return $"{separate} {string.Join(' ', dyes.Select(d => $"{d.First}/{d.Second}"))}"; }
+        return Dyed(chosen) == Dyed(other);
     }
 
     /// <summary>Whether it replaces what is worn on a part of the body.</summary>

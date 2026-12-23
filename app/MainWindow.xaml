@@ -3,341 +3,438 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:af="clr-namespace:AetherFrame"
         Title="AetherFrame" Icon="icon.ico" Width="1500" Height="940" MinWidth="900" MinHeight="560"
-        WindowStartupLocation="CenterScreen" AllowDrop="True" Drop="OnDrop" Closing="OnClosing">
+        WindowStartupLocation="CenterScreen" AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop" Closing="OnClosing">
   <Window.Resources>
-    <BooleanToVisibilityConverter x:Key="Show" />
-    <Style x:Key="Label" TargetType="TextBlock">
-      <Setter Property="Opacity" Value="0.65" />
-      <Setter Property="FontSize" Value="12" />
-      <Setter Property="Margin" Value="0,0,0,4" />
-    </Style>
-    <DataTemplate x:Key="DyeItem">
-      <DockPanel ToolTip="{Binding Name}">
-        <Ellipse Width="14" Height="14" Fill="{Binding Color}" Stroke="#60FFFFFF" StrokeThickness="1" Margin="0,0,8,0" />
-        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-      </DockPanel>
-    </DataTemplate>
-    <Style x:Key="DyeBox" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
-      <Setter Property="ItemsSource" Value="{x:Static af:Lists.Dyes}" />
-      <Setter Property="ItemTemplate" Value="{StaticResource DyeItem}" />
-      <Setter Property="SelectedValuePath" Value="Id" />
-      <Setter Property="HorizontalAlignment" Value="Stretch" />
-    </Style>
-    <DataTemplate x:Key="DyeBoxes">
-      <UniformGrid x:Name="Both" Columns="2">
-        <ComboBox Margin="0,0,4,0" ToolTip="First dye" Style="{StaticResource DyeBox}" SelectedValue="{Binding First}" DropDownClosed="OnChoice" />
-        <ComboBox x:Name="Second" Margin="4,0,0,0" ToolTip="Second dye" Style="{StaticResource DyeBox}" SelectedValue="{Binding Second}" DropDownClosed="OnChoice" />
-      </UniformGrid>
-      <DataTemplate.Triggers>
-        <DataTrigger Binding="{Binding Dyes}" Value="0"><Setter TargetName="Both" Property="Visibility" Value="Collapsed" /></DataTrigger>
-        <DataTrigger Binding="{Binding Dyes}" Value="1"><Setter TargetName="Second" Property="Visibility" Value="Hidden" /></DataTrigger>
-      </DataTemplate.Triggers>
-    </DataTemplate>
-    <Style x:Key="Card" TargetType="Border">
-      <Setter Property="CornerRadius" Value="8" />
-      <Setter Property="Padding" Value="10,8" />
-      <Setter Property="Margin" Value="0,0,0,8" />
-      <Setter Property="Background" Value="#0FFFFFFF" />
-    </Style>
-    <DataTemplate x:Key="GearItem">
-      <DockPanel ToolTip="{Binding Name}">
-        <Image Source="{Binding Picture}" Width="32" Height="32" Margin="0,0,8,0" />
-        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-      </DockPanel>
-    </DataTemplate>
-    <DataTemplate x:Key="OutfitCard">
-      <Border Style="{StaticResource Card}">
-        <StackPanel>
-          <DockPanel>
-            <Button DockPanel.Dock="Right" Content="&#xE74D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Padding="6"
-                    Background="Transparent" BorderThickness="0" Opacity="0.55" ToolTip="Remove from the list" Click="OnRemove" />
-            <CheckBox IsChecked="{Binding Worn}" Click="OnWorn" ToolTip="Wear it with the rest" MinWidth="0" Margin="0,0,6,0" />
-            <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="2,4"
-                    ToolTip="Wear only this" Click="OnWearOnly">
-              <StackPanel>
-                <TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontWeight="SemiBold" />
-                <TextBlock Text="{Binding Version}" Opacity="0.55" FontSize="11" />
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="StudioStyles.xaml" /></ResourceDictionary.MergedDictionaries>
+      <BooleanToVisibilityConverter x:Key="Show" />
+      <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="MinHeight" Value="32" />
+      </Style>
+      <DataTemplate x:Key="Named"><TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" /></DataTemplate>
+      <DataTemplate x:Key="DyeItem">
+        <DockPanel ToolTip="{Binding Name}">
+          <Ellipse Width="14" Height="14" Fill="{Binding Color}" Stroke="#60FFFFFF" StrokeThickness="1" Margin="0,0,8,0" />
+          <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+        </DockPanel>
+      </DataTemplate>
+      <Style x:Key="DyeBox" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+        <Setter Property="ItemsSource" Value="{x:Static af:Lists.Dyes}" />
+        <Setter Property="ItemTemplate" Value="{StaticResource DyeItem}" />
+        <Setter Property="SelectedValuePath" Value="Id" />
+        <Setter Property="TextSearch.TextPath" Value="Name" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="MinHeight" Value="32" />
+      </Style>
+      <!-- the dyes of a whole outfit below each other, those of one of its pieces side by side after its name -->
+      <DataTemplate x:Key="OutfitDyes">
+        <Grid Margin="0,0,0,8">
+          <Grid x:Name="Whole">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="74" /><ColumnDefinition /></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
+            <TextBlock Text="Dye 1" Style="{StaticResource Beside}" />
+            <ComboBox Grid.Column="1" Style="{StaticResource DyeBox}" SelectedValue="{Binding First}" DropDownClosed="OnChoice" AutomationProperties.Name="First dye" />
+            <TextBlock Grid.Row="1" Text="Dye 2" Style="{StaticResource Beside}" />
+            <ComboBox Grid.Row="1" Grid.Column="1" Margin="0,8,0,0" Style="{StaticResource DyeBox}" SelectedValue="{Binding Second}" DropDownClosed="OnChoice" AutomationProperties.Name="Second dye" />
+          </Grid>
+          <Grid x:Name="Own" Visibility="Collapsed">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="74" /><ColumnDefinition /><ColumnDefinition Width="6" /><ColumnDefinition /></Grid.ColumnDefinitions>
+            <TextBlock Text="{Binding Piece}" Style="{StaticResource Beside}" />
+            <ComboBox Grid.Column="1" ToolTip="First dye" Style="{StaticResource DyeBox}" SelectedValue="{Binding First}" DropDownClosed="OnChoice" AutomationProperties.Name="First dye" />
+            <ComboBox Grid.Column="3" ToolTip="Second dye" Style="{StaticResource DyeBox}" SelectedValue="{Binding Second}" DropDownClosed="OnChoice" AutomationProperties.Name="Second dye" />
+          </Grid>
+        </Grid>
+        <DataTemplate.Triggers>
+          <DataTrigger Binding="{Binding ForAll}" Value="False">
+            <Setter TargetName="Whole" Property="Visibility" Value="Collapsed" />
+            <Setter TargetName="Own" Property="Visibility" Value="Visible" />
+          </DataTrigger>
+        </DataTemplate.Triggers>
+      </DataTemplate>
+      <DataTemplate x:Key="GearItem">
+        <DockPanel ToolTip="{Binding Name}">
+          <Image Source="{Binding Picture}" Width="32" Height="32" Margin="0,0,8,0" />
+          <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+        </DockPanel>
+      </DataTemplate>
+      <DataTemplate x:Key="GearSlot">
+        <Grid Margin="0,0,0,8">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="74" /><ColumnDefinition /><ColumnDefinition Width="6" /><ColumnDefinition /></Grid.ColumnDefinitions>
+          <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+          <TextBlock Text="{Binding Piece}" Style="{StaticResource Beside}" />
+          <Button Grid.Column="1" Grid.ColumnSpan="3" Style="{StaticResource Framed}" HorizontalContentAlignment="Stretch" Padding="6,0,9,0" Click="OnChoose" ToolTip="{Binding Tells}" AutomationProperties.Name="{Binding Tells}">
+            <DockPanel x:Name="Has">
+              <Path DockPanel.Dock="Right" Style="{StaticResource Icon}" Data="{StaticResource IconDown}" />
+              <Image x:Name="Picture" Source="{Binding Gear.Picture}" Width="24" Height="24" Margin="0,0,8,0" />
+              <TextBlock x:Name="Item" Text="{Binding Gear.Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,6,0" />
+            </DockPanel>
+          </Button>
+          <ComboBox x:Name="First" Grid.Row="1" Grid.Column="1" Margin="0,6,0,0" ToolTip="First dye" Style="{StaticResource DyeBox}" SelectedValue="{Binding First}" DropDownClosed="OnChoice" AutomationProperties.Name="First dye" />
+          <ComboBox x:Name="Second" Grid.Row="1" Grid.Column="3" Margin="0,6,0,0" ToolTip="Second dye" Style="{StaticResource DyeBox}" SelectedValue="{Binding Second}" DropDownClosed="OnChoice" AutomationProperties.Name="Second dye" />
+        </Grid>
+        <DataTemplate.Triggers>
+          <DataTrigger Binding="{Binding Dyes}" Value="0"><Setter TargetName="First" Property="Visibility" Value="Collapsed" /><Setter TargetName="Second" Property="Visibility" Value="Collapsed" /></DataTrigger>
+          <DataTrigger Binding="{Binding Dyes}" Value="1"><Setter TargetName="Second" Property="Visibility" Value="Collapsed" /></DataTrigger>
+          <DataTrigger Binding="{Binding Item}" Value="0">
+            <Setter TargetName="Picture" Property="Visibility" Value="Collapsed" />
+            <Setter TargetName="Item" Property="Margin" Value="5,0,6,0" />
+            <Setter TargetName="Item" Property="Text" Value="{Binding Empty}" />
+            <Setter TargetName="Item" Property="Foreground" Value="{StaticResource Dim}" />
+          </DataTrigger>
+          <DataTrigger Binding="{Binding Hidden}" Value="True"><Setter TargetName="Has" Property="Opacity" Value="0.6" /></DataTrigger>
+        </DataTemplate.Triggers>
+      </DataTemplate>
+      <DataTemplate x:Key="OutfitCard">
+        <Border x:Name="Sheet" CornerRadius="8" Padding="12,8,8,8" Margin="0,0,0,8" Background="{StaticResource Card}">
+          <StackPanel>
+            <DockPanel>
+              <CheckBox DockPanel.Dock="Right" Style="{StaticResource Switch}" IsChecked="{Binding Worn}" Click="OnWorn" ToolTip="Wear it with the rest" AutomationProperties.Name="{Binding Name, StringFormat='Wear {0}'}" />
+              <Button DockPanel.Dock="Right" Style="{StaticResource Quiet}" Click="OnOutfitMenu" ToolTip="More for this outfit" AutomationProperties.Name="{Binding Name, StringFormat='More for {0}'}">
+                <Path Style="{StaticResource Icon}" Data="{StaticResource IconDots}" StrokeThickness="2.6" />
+              </Button>
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock x:Name="Title" Text="{Binding Name}" FontSize="14" LineHeight="20" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
+                <TextBlock Text="{Binding Detail}" Style="{StaticResource Small}" TextTrimming="CharacterEllipsis" />
               </StackPanel>
-            </Button>
-          </DockPanel>
-          <StackPanel Visibility="{Binding Worn, Converter={StaticResource Show}}" Margin="0,8,0,2">
-            <CheckBox Content="Dye each piece separately" IsChecked="{Binding Separate}" Click="OnChoice" Margin="0,0,0,6"
-                      Visibility="{Binding Several, Converter={StaticResource Show}}" />
-            <ItemsControl ItemsSource="{Binding ShownDyes}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate>
-                  <StackPanel Margin="0,0,0,10">
-                    <TextBlock Text="{Binding Piece}" Style="{StaticResource Label}" />
-                    <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource DyeBoxes}" />
-                  </StackPanel>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-            <ItemsControl ItemsSource="{Binding Groups}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate>
-                  <StackPanel Margin="0,10,0,0">
-                    <TextBlock Text="{Binding Name}" Style="{StaticResource Label}" />
-                    <ComboBox x:Name="Single" ItemsSource="{Binding Options}" DisplayMemberPath="Name" SelectedItem="{Binding Picked}"
-                              HorizontalAlignment="Stretch" DropDownClosed="OnChoice" />
-                    <ItemsControl x:Name="Multi" ItemsSource="{Binding Options}" Visibility="Collapsed">
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate><CheckBox Content="{Binding Name}" IsChecked="{Binding On}" Click="OnChoice" /></DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                  </StackPanel>
-                  <DataTemplate.Triggers>
-                    <DataTrigger Binding="{Binding Multi}" Value="True">
-                      <Setter TargetName="Single" Property="Visibility" Value="Collapsed" />
-                      <Setter TargetName="Multi" Property="Visibility" Value="Visible" />
-                    </DataTrigger>
-                  </DataTemplate.Triggers>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </StackPanel>
-        </StackPanel>
-      </Border>
-    </DataTemplate>
-  </Window.Resources>
-
-  <Grid>
-    <Grid.ColumnDefinitions>
-      <ColumnDefinition Width="Auto" />
-      <ColumnDefinition />
-    </Grid.ColumnDefinitions>
-    <Grid.RowDefinitions>
-      <RowDefinition />
-      <RowDefinition Height="Auto" />
-    </Grid.RowDefinitions>
-
-    <DockPanel x:Name="Side" Grid.RowSpan="2" Width="282" Margin="14">
-      <af:UpdateLine x:Name="Line" DockPanel.Dock="Bottom" Margin="0,12,0,0" Visibility="Collapsed" />
-      <!-- in a low window all of this scrolls, so that the list of outfits always has room -->
-      <ScrollViewer x:Name="Above" VerticalScrollBarVisibility="Auto" Focusable="False" Margin="0,0,-14,0">
-      <DockPanel Height="{Binding ActualHeight, ElementName=Above}" MinHeight="660" Margin="0,0,14,0">
-      <TextBlock DockPanel.Dock="Top" Text="Design" Style="{StaticResource Label}" />
-      <DockPanel DockPanel.Dock="Top" Margin="0,0,0,16">
-        <DockPanel.Resources>
-          <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="DockPanel.Dock" Value="Right" />
-            <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets" />
-            <Setter Property="Margin" Value="6,0,0,0" />
-          </Style>
-        </DockPanel.Resources>
-        <Button Content="&#xE74D;" ToolTip="Delete this design" Click="OnRemoveDesign" />
-        <Button Content="&#xE74E;" ToolTip="Save the character and all she wears under this name" Click="OnSaveDesign" />
-        <ComboBox x:Name="Designs" IsEditable="True" IsTextSearchEnabled="False" DisplayMemberPath="Name" HorizontalAlignment="Stretch" SelectionChanged="OnDesign" />
-      </DockPanel>
-      <TextBlock x:Name="CharacterLabel" DockPanel.Dock="Top" Text="Character" Style="{StaticResource Label}" />
-      <DockPanel DockPanel.Dock="Top" Margin="0,0,0,16">
-        <Button DockPanel.Dock="Right" Content="&#xE70F;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Margin="6,0,0,0" Click="OnEditor"
-                ToolTip="Character editor: every haircut of the game, her face and body, saved characters, poses and wetness" />
-        <ComboBox x:Name="Looks" DisplayMemberPath="Name" HorizontalAlignment="Stretch" SelectionChanged="OnLook" />
-      </DockPanel>
-      <TextBlock DockPanel.Dock="Top" Text="Skin" Style="{StaticResource Label}" />
-      <ComboBox x:Name="Skins" DockPanel.Dock="Top" HorizontalAlignment="Stretch" Margin="0,0,0,16" SelectionChanged="OnSkin">
-        <ComboBoxItem Content="Game" ToolTip="As in the game" />
-        <ComboBoxItem Content="Glowing" ToolTip="Fine lines and pores, with a moist shine" />
-        <ComboBoxItem Content="Matte" ToolTip="Drier skin, with glossy creased lips" />
-        <ComboBoxItem Content="Natural" ToolTip="Softer pores, with darker creases in the lips" />
-        <ComboBoxItem Content="Smooth" ToolTip="The finest lines, and no shine under the eyes" />
-      </ComboBox>
-      <TextBlock DockPanel.Dock="Top" Text="Hair" Style="{StaticResource Label}" />
-      <ComboBox x:Name="Hairs" DockPanel.Dock="Top" HorizontalAlignment="Stretch" Margin="0,0,0,16" DropDownClosed="OnExtras"
-                ToolTip="All but Game draw every hair, which the game doesn't do. Only with Real materials">
-        <ComboBoxItem Content="Game" ToolTip="Painted strips, as in the game" />
-        <ComboBoxItem Content="Natural" ToolTip="Every hair, with the soft shine of real hair" />
-        <ComboBoxItem Content="Glossy" ToolTip="Every hair, with a stronger shine" />
-        <ComboBoxItem Content="Washed" ToolTip="Every hair, loose and fluffy as when just washed, with a softer shine" />
-        <ComboBoxItem Content="Washed, shiny" ToolTip="As Washed, with the shine of Natural" />
-        <ComboBoxItem Content="Washed, matte" ToolTip="As Washed, with the softest shine, as dry hair" />
-      </ComboBox>
-      <TextBlock DockPanel.Dock="Top" Text="Materials" Style="{StaticResource Label}" />
-      <ComboBox x:Name="Materials" DockPanel.Dock="Top" SelectedIndex="0" HorizontalAlignment="Stretch" Margin="0,0,0,16" DropDownClosed="OnChoice">
-        <ComboBoxItem Content="Real" ToolTip="As in the game" />
-        <ComboBoxItem Content="Part colours" ToolTip="A colour for each piece: shows which one pokes through" />
-        <ComboBoxItem Content="Plain grey" ToolTip="No textures: a mark that stays is in the shape" />
-        <ComboBoxItem Content="Mirror" ToolTip="In the Stripes place, bent or toothed stripes show flaws in the surface" />
-      </ComboBox>
-      <CheckBox x:Name="Light" DockPanel.Dock="Top" Content="Ray-traced light  (L)" Click="OnExtras"
-                ToolTip="Real shadows and light on her. Press L to turn it on or off anytime, even in full screen. Only with Real materials" />
-      <CheckBox x:Name="PlaceShadows" DockPanel.Dock="Top" Content="Shadows of the place" Margin="18,0,0,0" Click="OnExtras"
-                IsEnabled="{Binding IsChecked, ElementName=Light}"
-                ToolTip="The place around her casts real shadows on her too, and she casts a sharp one on the ground. Off: the game's own soft shadows" />
-      <CheckBox x:Name="GroundShadows" DockPanel.Dock="Top" Content="On the ground too" Margin="36,0,0,0" Click="OnExtras"
-                ToolTip="The place casts real shadows on the ground and on itself too, as fine as the sun makes them. Under trees, the game's bright spots become softer light. Off: the game's own soft shadows there">
-        <CheckBox.Style>
-          <Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
-            <Setter Property="IsEnabled" Value="False" />
-            <Style.Triggers>
-              <MultiDataTrigger>
-                <MultiDataTrigger.Conditions>
-                  <Condition Binding="{Binding IsChecked, ElementName=Light}" Value="True" />
-                  <Condition Binding="{Binding IsChecked, ElementName=PlaceShadows}" Value="True" />
-                </MultiDataTrigger.Conditions>
-                <Setter Property="IsEnabled" Value="True" />
-              </MultiDataTrigger>
-            </Style.Triggers>
-          </Style>
-        </CheckBox.Style>
-      </CheckBox>
-      <CheckBox x:Name="SharpShadows" DockPanel.Dock="Top" Content="Sharp from any distance" Margin="36,0,0,0" Click="OnExtras"
-                IsEnabled="{Binding IsEnabled, ElementName=GroundShadows}"
-                ToolTip="The place's real shadows stay sharp however far away the thing that casts them is, as from a sun a tenth as wide. Branches high overhead show clearly, and spots of sun under trees are small and crisp. Off: as soft as the real sun makes them" />
-      <CheckBox x:Name="Rays" DockPanel.Dock="Top" Content="Ray-traced reflections" Margin="0,0,0,12" Click="OnExtras"
-                ToolTip="Shiny clothes reflect her body too, which the game doesn't do. Only with Real materials" />
-      <Button DockPanel.Dock="Top" Content="Import outfit…" HorizontalAlignment="Stretch" Margin="0,0,0,12" Click="OnImport"
-              ToolTip="You can also drop Penumbra packages (.pmp) anywhere in this window" />
-      <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
-        <StackPanel>
-          <Border Style="{StaticResource Card}">
-            <StackPanel>
-              <DockPanel>
-                <CheckBox x:Name="GearWorn" Click="OnWorn" ToolTip="Wear it with the rest" MinWidth="0" Margin="0,0,6,0" />
-                <Button Content="Game gear" FontWeight="SemiBold" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="2,4"
-                        ToolTip="Wear only this" Click="OnGearOnly" />
-              </DockPanel>
-              <ItemsControl x:Name="Slots" Margin="0,8,0,0" Visibility="{Binding IsChecked, ElementName=GearWorn, Converter={StaticResource Show}}">
+            </DockPanel>
+            <StackPanel Visibility="{Binding Worn, Converter={StaticResource Show}}" Margin="0,10,4,4">
+              <ItemsControl ItemsSource="{Binding ShownDyes}" ItemTemplate="{StaticResource OutfitDyes}" Focusable="False" />
+              <ItemsControl ItemsSource="{Binding Groups}" Focusable="False">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate>
-                    <StackPanel Margin="0,0,0,12">
-                      <TextBlock Text="{Binding Place}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Place}" Style="{StaticResource Label}" />
-                      <Button Content="{Binding Gear}" ContentTemplate="{StaticResource GearItem}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="4" Margin="0,0,0,4" Click="OnChoose" />
-                      <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource DyeBoxes}" />
-                    </StackPanel>
+                    <Grid Margin="0,0,0,8">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="74" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                      <TextBlock x:Name="Name" Text="{Binding Name}" Style="{StaticResource Beside}" ToolTip="{Binding Name}" />
+                      <ComboBox x:Name="Single" Grid.Column="1" ItemsSource="{Binding Options}" ItemTemplate="{StaticResource Named}" SelectedItem="{Binding Picked}" DropDownClosed="OnChoice" AutomationProperties.Name="{Binding Name}" TextSearch.TextPath="Name" />
+                      <ItemsControl x:Name="Multi" Grid.Column="1" ItemsSource="{Binding Options}" Visibility="Collapsed" Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate><CheckBox IsChecked="{Binding On}" Click="OnChoice" MinHeight="28" AutomationProperties.Name="{Binding Name}"><TextBlock Text="{Binding Name}" TextWrapping="Wrap" /></CheckBox></DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </Grid>
+                    <DataTemplate.Triggers>
+                      <DataTrigger Binding="{Binding Multi}" Value="True">
+                        <Setter TargetName="Single" Property="Visibility" Value="Collapsed" />
+                        <Setter TargetName="Multi" Property="Visibility" Value="Visible" />
+                        <Setter TargetName="Name" Property="VerticalAlignment" Value="Top" />
+                        <Setter TargetName="Name" Property="Margin" Value="0,7,8,0" />
+                      </DataTrigger>
+                    </DataTemplate.Triggers>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
+              <UniformGrid Rows="1" Margin="-3,2,-3,0">
+                <Button x:Name="Swap" Style="{StaticResource Framed}" FontSize="13" Margin="3,0" Content="Previous version" Click="OnEarlier" ToolTip="Wear it as it was before its package was rebuilt" />
+                <Button Style="{StaticResource Framed}" FontSize="13" Margin="3,0" Content="Hide parts…" Click="OnMeshes" ToolTip="Show, hide or single out parts of the clothes and of the skin" />
+              </UniformGrid>
             </StackPanel>
-          </Border>
-          <ItemsControl x:Name="Outfits" ItemTemplate="{StaticResource OutfitCard}" />
+          </StackPanel>
+        </Border>
+        <DataTemplate.Triggers>
+          <DataTrigger Binding="{Binding Worn}" Value="True"><Setter TargetName="Sheet" Property="Background" Value="{StaticResource Sheet}" /><Setter TargetName="Title" Property="FontWeight" Value="SemiBold" /></DataTrigger>
+          <DataTrigger Binding="{Binding Previous}" Value="{x:Null}"><Setter TargetName="Swap" Property="Visibility" Value="Collapsed" /></DataTrigger>
+          <DataTrigger Binding="{Binding Earlier}" Value="True"><Setter TargetName="Swap" Property="Content" Value="Newest version" /><Setter TargetName="Swap" Property="ToolTip" Value="Wear it as it is now" /></DataTrigger>
+        </DataTemplate.Triggers>
+      </DataTemplate>
+    </ResourceDictionary>
+  </Window.Resources>
+
+  <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition /></Grid.ColumnDefinitions>
+
+    <!-- the panel, folded -->
+    <DockPanel x:Name="Strip" Width="92" LastChildFill="False" Visibility="Collapsed">
+      <StackPanel Margin="8,10,8,0" DockPanel.Dock="Top">
+        <Button x:Name="FoldedOutfits" Style="{StaticResource Folded}" Content="Outfits" Tag="{StaticResource IconOutfits}" Click="OnUnfold" />
+        <Button Style="{StaticResource Folded}" Content="Character" Tag="{StaticResource IconCharacter}" Click="OnUnfold" />
+        <Button Style="{StaticResource Folded}" Content="Scene" Tag="{StaticResource IconScene}" Click="OnUnfold" />
+        <Button Style="{StaticResource Folded}" Content="Check fit" Tag="{StaticResource IconCheck}" Click="OnUnfold" />
+      </StackPanel>
+      <Button x:Name="ShortVersion" DockPanel.Dock="Bottom" Style="{StaticResource Quiet}" Height="44" Margin="8,0,8,10" Click="OnShortVersion">
+        <StackPanel>
+          <Ellipse x:Name="VersionDot" Width="8" Height="8" Margin="0,0,0,4" />
+          <TextBlock x:Name="VersionText" FontSize="12" Foreground="{StaticResource Dim}" HorizontalAlignment="Center" />
         </StackPanel>
-      </ScrollViewer>
-      </DockPanel>
-      </ScrollViewer>
+      </Button>
     </DockPanel>
 
+    <!-- the panel -->
+    <Grid x:Name="Side" Width="348">
+      <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+      <UniformGrid x:Name="TabRow" Rows="1" Margin="12,10,12,14" KeyboardNavigation.TabNavigation="Once" KeyboardNavigation.DirectionalNavigation="Cycle" AutomationProperties.Name="Sections">
+        <RadioButton Style="{StaticResource Tab}" Margin="2,0" Content="Outfits" Tag="{StaticResource IconOutfits}" Checked="OnTab" />
+        <RadioButton Style="{StaticResource Tab}" Margin="2,0" Content="Character" Tag="{StaticResource IconCharacter}" Checked="OnTab" />
+        <RadioButton Style="{StaticResource Tab}" Margin="2,0" Content="Scene" Tag="{StaticResource IconScene}" Checked="OnTab" />
+        <RadioButton Style="{StaticResource Tab}" Margin="2,0" Content="Check fit" Tag="{StaticResource IconCheck}" Checked="OnTab" />
+      </UniformGrid>
+
+      <Grid x:Name="Sections" Grid.Row="1">
+        <!-- ==== outfits ==== -->
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+          <StackPanel Margin="14,0,14,14">
+            <StackPanel x:Name="FirstOutfit" Visibility="Collapsed">
+              <Grid>
+                <Rectangle RadiusX="10" RadiusY="10" Stroke="#5A7F7D" StrokeThickness="2" StrokeDashArray="4 3" />
+                <StackPanel Margin="18,28">
+                  <Viewbox Width="44" Height="44" Margin="0,0,0,12"><Path Style="{StaticResource Icon}" Stroke="{StaticResource Teal}" StrokeThickness="0.9" Data="{StaticResource IconOutfits}" /></Viewbox>
+                  <TextBlock Text="Drop an outfit here" FontSize="18" FontWeight="SemiBold" TextAlignment="Center" />
+                  <TextBlock Text="A Penumbra package (.pmp), anywhere in this window. The character puts it on at once." FontSize="14" LineHeight="20" Foreground="{StaticResource Soft}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,8,0,16" />
+                  <Button Style="{StaticResource Main}" Content="Choose a file…" Padding="18,0" HorizontalAlignment="Center" Click="OnImport" />
+                </StackPanel>
+              </Grid>
+              <TextBlock Text="No package at hand? Dress the character in anything from the game." FontSize="14" LineHeight="20" Foreground="{StaticResource Soft}" TextWrapping="Wrap" Margin="0,18,0,10" />
+              <Button Style="{StaticResource Framed}" Content="Choose game gear…" Click="OnGearOnly" />
+            </StackPanel>
+            <StackPanel x:Name="Wardrobes">
+              <TextBlock Text="Saved looks" Style="{StaticResource Label}" />
+              <DockPanel Margin="0,0,0,14">
+                <Button x:Name="LookMenu" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Click="OnLookMenu" ToolTip="More for this look" AutomationProperties.Name="More for this look">
+                  <Path Style="{StaticResource Icon}" Data="{StaticResource IconDots}" StrokeThickness="2.6" />
+                </Button>
+                <Button x:Name="SaveLook" DockPanel.Dock="Right" Style="{StaticResource Framed}" Content="Save" Padding="13,0" Margin="6,0,2,0" Click="OnSaveDesign" ToolTip="Save the character, clothes and dyes under a name" />
+                <Grid>
+                  <ComboBox x:Name="Designs" ItemTemplate="{StaticResource Named}" TextSearch.TextPath="Name" SelectionChanged="OnDesign" AutomationProperties.Name="Saved looks" />
+                  <TextBlock x:Name="DesignNow" IsHitTestVisible="False" VerticalAlignment="Center" Margin="12,0,34,0" TextTrimming="CharacterEllipsis" />
+                </Grid>
+              </DockPanel>
+              <Button Style="{StaticResource Main}" Click="OnImport" ToolTip="You can also drop Penumbra packages (.pmp) anywhere in this window" AutomationProperties.Name="Add outfit" Margin="0,0,0,14">
+                <StackPanel Orientation="Horizontal"><Path Style="{StaticResource Icon}" Data="{StaticResource IconPlus}" StrokeThickness="1.8" Margin="0,0,8,0" /><TextBlock Text="Add outfit…" /></StackPanel>
+              </Button>
+              <Grid x:Name="Finding" Margin="0,0,0,10">
+                <TextBox x:Name="Find" MinHeight="32" TextChanged="OnFind" AutomationProperties.Name="Find an outfit" />
+                <TextBlock x:Name="FindHint" Text="Find an outfit" IsHitTestVisible="False" VerticalAlignment="Center" Margin="12,0" Foreground="{StaticResource Dim}" />
+              </Grid>
+              <ItemsControl x:Name="Outfits" ItemTemplate="{StaticResource OutfitCard}" Focusable="False" />
+              <Border x:Name="GearCard" CornerRadius="8" Padding="12,8,8,8">
+                <Border.Style>
+                  <Style TargetType="Border">
+                    <Setter Property="Background" Value="{StaticResource Card}" />
+                    <Style.Triggers><DataTrigger Binding="{Binding IsChecked, ElementName=GearWorn}" Value="True"><Setter Property="Background" Value="{StaticResource Sheet}" /></DataTrigger></Style.Triggers>
+                  </Style>
+                </Border.Style>
+                <StackPanel>
+                  <DockPanel>
+                    <CheckBox x:Name="GearWorn" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="OnWorn" ToolTip="Wear it with the rest" AutomationProperties.Name="Wear game gear" />
+                    <Button DockPanel.Dock="Right" Style="{StaticResource Quiet}" Click="OnGearMenu" ToolTip="More for game gear" AutomationProperties.Name="More for game gear">
+                      <Path Style="{StaticResource Icon}" Data="{StaticResource IconDots}" StrokeThickness="2.6" />
+                    </Button>
+                    <StackPanel>
+                      <TextBlock Text="Game gear" FontSize="14" LineHeight="20" />
+                      <TextBlock Text="Boots, gloves, any piece of the game" Style="{StaticResource Small}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                  </DockPanel>
+                  <ItemsControl x:Name="Slots" Margin="0,10,4,-2" Focusable="False" ItemTemplate="{StaticResource GearSlot}" Visibility="{Binding IsChecked, ElementName=GearWorn, Converter={StaticResource Show}}" />
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+
+        <!-- ==== character ==== -->
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="Collapsed">
+          <StackPanel Margin="14,0,14,14">
+            <DockPanel Margin="0,0,0,18">
+              <Border Width="76" Height="76" CornerRadius="8" Background="{StaticResource Field}" Margin="0,0,12,0">
+                <Border CornerRadius="8"><Border.Background><ImageBrush x:Name="Haircut" Stretch="UniformToFill" /></Border.Background></Border>
+              </Border>
+              <StackPanel VerticalAlignment="Center">
+                <ComboBox x:Name="Looks" ItemTemplate="{StaticResource Named}" TextSearch.TextPath="Name" SelectionChanged="OnLook" AutomationProperties.Name="Character" />
+                <Button Style="{StaticResource Framed}" Content="Haircut, face, body…" Margin="0,8,0,0" Click="OnEditor" ToolTip="Every haircut of the game, the face and body, and saved characters" />
+              </StackPanel>
+            </DockPanel>
+            <TextBlock Text="Skin" Style="{StaticResource Label}" />
+            <af:Picks x:Name="Skins" Topic="Skin" Margin="0,0,0,18" />
+            <TextBlock Text="How the hair is drawn" Style="{StaticResource Label}" />
+            <af:Picks x:Name="Hairs" Topic="Hair" />
+            <TextBlock x:Name="HairNeeds" Style="{StaticResource Small}" Text="{Binding Text, ElementName=LightNeeds}" Visibility="{Binding Visibility, ElementName=LightNeeds}" TextWrapping="Wrap" Margin="0,2,0,0" />
+            <TextBlock Text="Pose" Style="{StaticResource Label}" Margin="0,18,0,6" />
+            <af:Picks x:Name="PosePicks" Topic="Pose" Margin="0,0,0,18" />
+            <TextBlock Text="Wet" Style="{StaticResource Label}" />
+            <af:Picks x:Name="WetPicks" Topic="Wet" />
+          </StackPanel>
+        </ScrollViewer>
+
+        <!-- ==== scene ==== -->
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="Collapsed">
+          <StackPanel Margin="14,0,14,14">
+            <TextBlock Text="Place" Style="{StaticResource Label}" />
+            <af:Picks x:Name="Places" Look="Tiles" Topic="Place" />
+            <Button x:Name="AllPlaces" Style="{StaticResource Framed}" Content="All places…" Margin="0,0,0,18" Click="OnAllPlaces" />
+            <TextBlock Text="Weather" Style="{StaticResource Label}" />
+            <ComboBox x:Name="Weathers" ItemTemplate="{StaticResource Named}" TextSearch.TextPath="Name" Margin="0,0,0,18" SelectionChanged="OnWeather" AutomationProperties.Name="Weather" />
+            <DockPanel>
+              <TextBlock x:Name="HourLabel" DockPanel.Dock="Right" Style="{StaticResource Label}" Foreground="White" />
+              <TextBlock Text="Time of day" Style="{StaticResource Label}" />
+            </DockPanel>
+            <Slider x:Name="Hour" Maximum="24" SmallChange="0.25" LargeChange="1" Margin="0,0,0,14" ValueChanged="OnHour" AutomationProperties.Name="Time of day" />
+            <DockPanel>
+              <TextBlock x:Name="TurnLabel" DockPanel.Dock="Right" Style="{StaticResource Label}" Foreground="White" />
+              <TextBlock x:Name="TurnName" Text="Light direction" Style="{StaticResource Label}" />
+            </DockPanel>
+            <Slider x:Name="Turn" Maximum="360" SmallChange="5" LargeChange="45" Margin="0,0,0,6" ValueChanged="OnTurn" ToolTip="Moves the light and the reflections around the outfit" AutomationProperties.Name="Light direction" />
+            <af:Picks x:Name="Behind" Topic="Behind the character" Margin="0,4,0,0" Visibility="Collapsed" />
+            <TextBlock Text="Light" Style="{StaticResource Label}" Margin="0,14,0,6" />
+            <af:Picks x:Name="Light" Look="Segments" Topic="Light" Margin="0,0,0,14" />
+            <TextBlock x:Name="LightNeeds" Style="{StaticResource Small}" Text="Seen only when Check fit shows the character in Real." TextWrapping="Wrap" Margin="0,-6,0,14" Visibility="Collapsed" />
+            <Expander x:Name="Shadows" Header="Shadows and reflections" Padding="12,9" HorizontalAlignment="Stretch">
+              <StackPanel>
+                <CheckBox x:Name="PlaceShadows" Content="Shadows of the place" Click="OnExtras" ToolTip="The place casts real shadows on the character too, and the character casts a sharp one on the ground. Off: the game's own soft shadows" />
+                <CheckBox x:Name="GroundShadows" Content="On the ground too" Margin="22,0,0,0" Click="OnExtras" ToolTip="The place casts real shadows on the ground and on itself too, as fine as the sun makes them. Under trees, the game's bright spots become softer light. Off: the game's own soft shadows there" />
+                <CheckBox x:Name="SharpShadows" Content="Sharp from any distance" Margin="22,0,0,0" Click="OnExtras" ToolTip="The place's real shadows stay sharp however far away the thing that casts them is, as from a sun a tenth as wide. Branches high overhead show clearly, and spots of sun under trees are small and crisp. Off: as soft as the real sun makes them" />
+                <CheckBox x:Name="Rays" Content="Reflections on shiny clothes" Click="OnExtras" ToolTip="Shiny clothes reflect the body too, which the game doesn't do" />
+                <TextBlock x:Name="ShadowsNeed" Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,8,0,0" />
+              </StackPanel>
+            </Expander>
+          </StackPanel>
+        </ScrollViewer>
+
+        <!-- ==== check fit ==== -->
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="Collapsed">
+          <StackPanel Margin="14,0,14,14">
+            <Button x:Name="Check" Style="{StaticResource Main}" Content="Check fit" Click="OnCheck" />
+            <ProgressBar x:Name="CheckBar" Height="4" Margin="0,10,0,0" Visibility="Collapsed" AutomationProperties.Name="Checking" />
+            <TextBlock x:Name="CheckSays" FontSize="13" LineHeight="18" Foreground="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite" />
+            <StackPanel x:Name="CheckRest" Margin="0,14,0,0">
+              <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="74" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                <TextBlock Text="Body" Style="{StaticResource Beside}" />
+                <ComboBox x:Name="Bodies" Grid.Column="1" SelectionChanged="OnBody" ToolTip="Try the outfit on another clan. Your character stays the same" AutomationProperties.Name="Body" />
+              </Grid>
+              <DockPanel x:Name="Away" Margin="0,0,0,14" Visibility="Collapsed">
+                <Button DockPanel.Dock="Right" Style="{StaticResource Framed}" Content="Go back" Padding="12,0" FontSize="13" Click="OnComeBack" ToolTip="Put the place, the view, the pose and the animation back as they were" />
+                <TextBlock x:Name="AwayText" Style="{StaticResource Beside}" />
+              </DockPanel>
+              <Border x:Name="StripesCard" CornerRadius="8" Background="{StaticResource Sheet}" Padding="12" Margin="0,0,0,16" Visibility="Collapsed">
+                <StackPanel>
+                  <TextBlock Text="Stripes run over the character as the light turns. Where they bend, break or show teeth, the surface has a dent or an edge." FontSize="13" LineHeight="18" Foreground="{StaticResource Soft}" TextWrapping="Wrap" Margin="0,0,0,10" />
+                  <DockPanel LastChildFill="False">
+                    <af:Picks x:Name="SweepSpeed" Look="Segments" Topic="Speed of the stripes" />
+                    <Button x:Name="Sweep" DockPanel.Dock="Right" Style="{StaticResource Framed}" FontSize="13" Padding="12,0" Click="OnSweep" />
+                  </DockPanel>
+                </StackPanel>
+              </Border>
+              <Border x:Name="Found" CornerRadius="8" Background="{StaticResource Sheet}" Padding="12" Margin="0,0,0,16" Visibility="Collapsed">
+                <StackPanel x:Name="FoundInside" />
+              </Border>
+              <TextBlock Text="Show the character in" Style="{StaticResource Label}" />
+              <af:Picks x:Name="Materials" Topic="Show the character in" Margin="0,0,0,18" />
+              <TextBlock Text="Look closer" Style="{StaticResource Label}" Margin="0,0,0,2" />
+              <StackPanel x:Name="Tools">
+                <Button Style="{StaticResource Opens}" Content="This picture only" AutomationProperties.HelpText="Measures just what you see now" Click="OnInspect" />
+                <Button Style="{StaticResource Opens}" Content="Through a whole motion" AutomationProperties.HelpText="Marks the bad frames on the timeline" Click="OnMotionCheck" />
+                <Button Style="{StaticResource Opens}" Content="Before and after" AutomationProperties.HelpText="Two versions, or any two packages" Click="OnRegression" />
+                <Button Style="{StaticResource Opens}" Content="Room under the cloth" AutomationProperties.HelpText="The space between cloth and skin, in mm" Tag="Clearance" Click="OnInspect" />
+                <Button Style="{StaticResource Opens}" Content="Gap between two pieces" AutomationProperties.HelpText="Do they touch, and where" Click="OnLayers" />
+                <Button Style="{StaticResource Opens}" Content="Skin by body part" AutomationProperties.HelpText="Names every part, left and right" Tag="Sections" Click="OnInspect" />
+                <Button Style="{StaticResource Opens}" Content="Smooth surface" AutomationProperties.HelpText="Stripes run over the clothes and show dents" Click="OnStripes" />
+                <Button Style="{StaticResource Opens}" Content="Hide parts" AutomationProperties.HelpText="Of the clothes and of the skin" Click="OnMeshes" />
+                <Button Style="{StaticResource Opens}" Content="Frame by frame" AutomationProperties.HelpText="Every measured frame of a motion, side by side" Click="OnMotionScan" />
+              </StackPanel>
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </Grid>
+
+      <af:UpdateLine x:Name="Line" Grid.Row="2" Margin="14,10,14,14" Visibility="Collapsed" />
+    </Grid>
+
+    <!-- above the picture, the picture, below it -->
+    <Grid Grid.Column="1">
+      <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+
+      <DockPanel x:Name="TopBar" Height="52" Margin="4,0,14,0" LastChildFill="False" IsEnabled="False">
+        <Button x:Name="Fold" Style="{StaticResource Quiet}" Click="OnFold" Margin="0,0,10,0"><Path Style="{StaticResource Icon}" Data="{StaticResource IconFold}" /></Button>
+        <af:Picks x:Name="SidePicks" Look="Segments" Topic="Side" VerticalAlignment="Center" Margin="0,0,10,0" />
+        <af:Picks x:Name="NearPicks" Look="Segments" Topic="View" VerticalAlignment="Center" Margin="0,0,10,0" />
+        <Button x:Name="MyViews" Style="{StaticResource Framed}" Padding="11,0,8,0" Click="OnMyViews" AutomationProperties.Name="My views">
+          <StackPanel Orientation="Horizontal"><TextBlock Text="My views" FontSize="13" /><Path Style="{StaticResource Icon}" Data="{StaticResource IconDown}" Margin="4,0,0,0" /></StackPanel>
+        </Button>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+          <Button x:Name="Help" Style="{StaticResource Quiet}" Margin="0,0,10,0" Click="OnHelp" ToolTip="Mouse and keys" AutomationProperties.Name="Mouse and keys"><Path Style="{StaticResource Icon}" Data="{StaticResource IconHelp}" /></Button>
+          <Button x:Name="SavePicture" Style="{StaticResource Framed}" Padding="10,0" Click="OnSavePicture" ToolTip="Save the picture (Ctrl+S)" AutomationProperties.Name="Save picture">
+            <StackPanel Orientation="Horizontal"><Path Style="{StaticResource Icon}" Data="{StaticResource IconCamera}" /><TextBlock x:Name="SaveWords" Text="Save picture" Margin="8,0,0,0" /></StackPanel>
+          </Button>
+          <Button x:Name="SaveShape" Style="{StaticResource Framed}" MinWidth="26" Width="26" Margin="-1,0,0,0" Click="OnSaveShape" ToolTip="Shape and size of the picture" AutomationProperties.Name="Shape and size of the picture"><Path Style="{StaticResource Icon}" Data="{StaticResource IconDown}" /></Button>
+          <Button x:Name="Full" Style="{StaticResource Framed}" Width="34" Margin="10,0,0,0" Click="OnFullScreen" ToolTip="Full screen (F11)" AutomationProperties.Name="Full screen"><Path Style="{StaticResource Icon}" Data="{StaticResource IconFull}" /></Button>
+        </StackPanel>
+      </DockPanel>
+
+      <Border x:Name="Stage" Grid.Row="1" Background="Black" SizeChanged="OnStage">
+        <Grid>
+          <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+            <StackPanel x:Name="Arrival" Width="460" Margin="0,0,0,32" Visibility="Collapsed" />
+            <TextBlock x:Name="Message" Text="Starting the game engine…" FontSize="16" HorizontalAlignment="Center" Foreground="#C0FFFFFF" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="560" />
+            <ProgressBar x:Name="Busy" IsIndeterminate="True" Width="220" Margin="0,14" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14">
+              <Button x:Name="GoBack" Margin="0,0,8,0" Visibility="Collapsed" Click="OnGoBack" />
+              <Button x:Name="Restart" Content="Start again" Visibility="Collapsed" Click="OnRestart" />
+            </StackPanel>
+          </StackPanel>
+          <af:ViewHost x:Name="View" Width="0" Height="0" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Grid>
+      </Border>
+
+      <DockPanel x:Name="BottomBar" Grid.Row="2" Height="56" Margin="14,0" IsEnabled="False">
+        <Button x:Name="Pause" Style="{StaticResource Framed}" Width="38" Margin="0,0,8,0" Click="OnPause"><Path x:Name="PauseSign" Style="{StaticResource Icon}" Data="{StaticResource IconPause}" StrokeThickness="1.8" /></Button>
+        <Button x:Name="Back" Style="{StaticResource Framed}" Width="34" Margin="0,0,8,0" Click="OnStep" ToolTip="One frame back" AutomationProperties.Name="One frame back"><Path Style="{StaticResource Icon}" Data="{StaticResource IconBack}" /></Button>
+        <Button x:Name="Next" Style="{StaticResource Framed}" Width="34" Margin="0,0,8,0" Click="OnStep" ToolTip="One frame on" AutomationProperties.Name="One frame on"><Path Style="{StaticResource Icon}" Data="{StaticResource IconOn}" /></Button>
+        <ComboBox x:Name="Motions" Width="150" VerticalAlignment="Center" Margin="0,0,8,0" ItemTemplate="{StaticResource Named}" TextSearch.TextPath="Name" SelectionChanged="OnMotion" ToolTip="Animation" AutomationProperties.Name="Animation">
+          <ComboBox.GroupStyle>
+            <GroupStyle>
+              <GroupStyle.HeaderTemplate>
+                <DataTemplate><TextBlock Text="{Binding Name}" Foreground="{StaticResource Dim}" FontSize="12" Margin="10,8,0,2" /></DataTemplate>
+              </GroupStyle.HeaderTemplate>
+            </GroupStyle>
+          </ComboBox.GroupStyle>
+        </ComboBox>
+        <ComboBox x:Name="Speed" Width="78" VerticalAlignment="Center" Margin="0,0,10,0" SelectionChanged="OnSpeed" ToolTip="Speed" AutomationProperties.Name="Speed" />
+        <StackPanel x:Name="Chips" Orientation="Horizontal" />
+        <TextBlock x:Name="FrameLabel" DockPanel.Dock="Right" Foreground="{StaticResource Dim}" FontSize="13" MinWidth="100" TextAlignment="Right" VerticalAlignment="Center" />
+        <Grid VerticalAlignment="Center" Height="44" MinWidth="60" Margin="4,0,0,0">
+          <Slider x:Name="Frame" SmallChange="1" IsSnapToTickEnabled="True" TickFrequency="1" VerticalAlignment="Center" ValueChanged="OnFrame" AutomationProperties.Name="Moment of the animation" />
+          <!-- below the handle, which has to stay free -->
+          <Canvas x:Name="Marks" Height="9" VerticalAlignment="Bottom" SizeChanged="OnMarks" />
+        </Grid>
+      </DockPanel>
+    </Grid>
+
+    <!-- small panels over everything -->
     <Popup x:Name="Chooser" Placement="Right" HorizontalOffset="12" StaysOpen="False">
-      <Border Width="360" Height="560" Padding="10" Background="#FF2B2B2B" BorderBrush="#30FFFFFF" BorderThickness="1" KeyDown="OnChooserKey">
+      <Border Width="360" Height="560" Style="{StaticResource Panel}" Padding="10" KeyDown="OnChooserKey">
         <DockPanel>
-          <TextBox x:Name="Search" DockPanel.Dock="Top" Margin="0,0,0,8" ToolTip="Part of the name" TextChanged="OnSearch" />
-          <ListBox x:Name="Choices" ItemTemplate="{StaticResource GearItem}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+          <TextBox x:Name="Search" DockPanel.Dock="Top" Margin="0,0,0,8" ToolTip="Part of the name" TextChanged="OnSearch" AutomationProperties.Name="Part of the name" />
+          <ListBox x:Name="Choices" AutomationProperties.Name="Game gear" ItemTemplate="{StaticResource GearItem}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                    VirtualizingPanel.VirtualizationMode="Recycling" SelectionChanged="OnGear" />
         </DockPanel>
       </Border>
     </Popup>
-
-    <Border Grid.Column="1" Background="Black">
-      <Grid>
-        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-          <StackPanel x:Name="Arrival" Width="460" Margin="0,0,0,32" Visibility="Collapsed" />
-          <TextBlock x:Name="Message" Text="Starting the game engine…" FontSize="16" HorizontalAlignment="Center" Foreground="#C0FFFFFF" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="560" />
-          <ProgressBar x:Name="Busy" IsIndeterminate="True" Width="220" Margin="0,14" />
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14">
-            <Button x:Name="GoBack" Margin="0,0,8,0" Visibility="Collapsed" Click="OnGoBack" />
-            <Button x:Name="Restart" Content="Start again" Visibility="Collapsed" Click="OnRestart" />
-          </StackPanel>
+    <Popup x:Name="PlacesPanel" Placement="Right" HorizontalOffset="12" StaysOpen="False" AllowsTransparency="True">
+      <Border Width="372" MaxHeight="620" Style="{StaticResource Panel}">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False"><af:Picks x:Name="EveryPlace" Look="Tiles" Topic="Place" Margin="0,0,4,-8" /></ScrollViewer>
+      </Border>
+    </Popup>
+    <Popup x:Name="Naming" Placement="Bottom" VerticalOffset="6" StaysOpen="False" AllowsTransparency="True">
+      <Border Width="318" Style="{StaticResource Panel}" KeyDown="OnNamingKey">
+        <StackPanel>
+          <TextBlock x:Name="NamingTitle" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,10" />
+          <TextBox x:Name="NamingText" MaxLength="48" MinHeight="32" TextChanged="OnNamingText" AutomationProperties.Name="Name" />
+          <TextBlock x:Name="NamingSays" Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,6,0,0" MinHeight="17" />
+          <Button x:Name="NamingDone" Style="{StaticResource Main}" Height="32" Padding="18,0" HorizontalAlignment="Right" Margin="0,8,0,0" Click="OnNamed" />
         </StackPanel>
-        <af:ViewHost x:Name="View" Width="1" Height="1" />
-      </Grid>
-    </Border>
-
-    <StackPanel x:Name="Controls" Grid.Column="1" Grid.Row="1" Margin="14,12" IsEnabled="False">
-      <DockPanel Margin="0,0,0,12">
-        <DockPanel.Resources>
-          <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets" />
-            <Setter Property="Margin" Value="0,0,6,0" />
-          </Style>
-        </DockPanel.Resources>
-        <Button x:Name="Pause" Click="OnPause" />
-        <Button x:Name="Back" Content="&#xE892;" ToolTip="One frame back" Click="OnStep" />
-        <Button DockPanel.Dock="Right" x:Name="Inspect" Content="Inspect  ▾" Click="OnInspectMenu" FontFamily="Segoe UI"
-                ToolTip="Fit, motion and visibility tools">
-          <Button.ContextMenu>
-            <ContextMenu Placement="Bottom">
-              <MenuItem Header="Inspect fit" Click="OnInspect" ToolTip="Measure visible skin overlap in millimetres"/>
-              <MenuItem Header="Garment clearance" Click="OnInspect" Tag="Clearance" ToolTip="Measure visible clothing to underlying skin"/>
-              <MenuItem Header="Skin sections" Click="OnInspect" Tag="Sections" ToolTip="Colour visible skin by its joint weights and identify the side"/>
-              <MenuItem Header="Inspect motion" Click="OnMotionScan" ToolTip="Scan consecutive frames and find the first measured overlap"/>
-              <MenuItem Header="Garment separation…" Click="OnLayers" ToolTip="Measure the gap and contacts between two garment islands over a motion"/>
-              <MenuItem Header="Compare packages…" Click="OnRegression" ToolTip="Run a multi-angle clipping comparison on two packages and save a ranked report"/>
-              <MenuItem Header="Reflection stripes">
-                <MenuItem Header="Slow   ·   10°/s" Tag="10" Click="OnSweep"/>
-                <MenuItem Header="Medium   ·   30°/s" Tag="30" Click="OnSweep"/>
-                <MenuItem Header="Fast   ·   60°/s" Tag="60" Click="OnSweep"/>
-                <Separator/>
-                <MenuItem Header="Pause sweep" Tag="0" Click="OnSweep"/>
-              </MenuItem>
-              <MenuItem Header="Camera…" Click="OnCamera" ToolTip="Adjust this view precisely and save named camera positions"/>
-              <MenuItem x:Name="BodyMenu" Header="Preview body" ToolTip="Test the outfit on another clan without changing the saved design"/>
-              <MenuItem x:Name="MeshButton" Header="Meshes" Click="OnMeshes" ToolTip="Show, isolate or hide equipment and skin sections"/>
-            </ContextMenu>
-          </Button.ContextMenu>
-        </Button>
-        <Button x:Name="Next" Content="&#xE893;" ToolTip="One frame on" Click="OnStep" />
-        <Button DockPanel.Dock="Right" Content="&#xE740;" ToolTip="Full screen (Escape to leave)" Margin="12,0,0,0" Click="OnFullScreen" />
-        <TextBlock x:Name="FrameLabel" DockPanel.Dock="Right" Opacity="0.65" FontSize="12" MinWidth="90" TextAlignment="Right" VerticalAlignment="Center" />
-        <Slider x:Name="Frame" SmallChange="1" IsSnapToTickEnabled="True" TickFrequency="1" VerticalAlignment="Center" ValueChanged="OnFrame" />
-      </DockPanel>
-      <Grid>
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="170" /><ColumnDefinition Width="170" /><ColumnDefinition /><ColumnDefinition />
-        </Grid.ColumnDefinitions>
-        <StackPanel Margin="0,0,12,0">
-          <TextBlock Text="Place" Style="{StaticResource Label}" />
-          <ComboBox x:Name="Places" DisplayMemberPath="Name" HorizontalAlignment="Stretch" SelectionChanged="OnPlace" />
+      </Border>
+    </Popup>
+    <Popup x:Name="ShapePanel" Placement="Custom" VerticalOffset="6" StaysOpen="False" AllowsTransparency="True">
+      <Border Width="284" Style="{StaticResource Panel}">
+        <StackPanel>
+          <TextBlock Text="Shape" Style="{StaticResource Label}" />
+          <af:Picks x:Name="ShapePicks" Topic="Shape" Margin="0,0,0,14" />
+          <TextBlock Text="Size" Style="{StaticResource Label}" />
+          <af:Picks x:Name="TimesPicks" Topic="Size" />
+          <TextBlock x:Name="SizeSays" Style="{StaticResource Small}" Margin="0,8,0,12" />
+          <Button Style="{StaticResource Framed}" FontSize="13" Content="Open the folder of pictures" Click="OnOpenPictures" />
         </StackPanel>
-        <StackPanel Grid.Column="1" Margin="0,0,12,0">
-          <TextBlock Text="Weather" Style="{StaticResource Label}" />
-          <ComboBox x:Name="Weathers" DisplayMemberPath="Name" HorizontalAlignment="Stretch" SelectionChanged="OnWeather" />
-        </StackPanel>
-        <StackPanel Grid.Column="2" Margin="0,0,12,0">
-          <TextBlock x:Name="HourLabel" Style="{StaticResource Label}" />
-          <Slider x:Name="Hour" Maximum="24" SmallChange="0.25" LargeChange="1" ValueChanged="OnHour" />
-        </StackPanel>
-        <StackPanel Grid.Column="3">
-          <DockPanel>
-            <Button DockPanel.Dock="Right" x:Name="Sweep" Content="Sweep" Click="OnSweep" Padding="6,0" FontSize="11" MinHeight="18"
-                    ToolTip="Pause the pose and rotate the light in Stripes. Click again to hold the angle. Change speed under Inspect."/>
-            <TextBlock x:Name="TurnLabel" Text="Light direction  0°" Style="{StaticResource Label}" TextTrimming="CharacterEllipsis" />
-          </DockPanel>
-          <Slider x:Name="Turn" Maximum="360" SmallChange="5" LargeChange="45" ValueChanged="OnTurn"
-                  ToolTip="Moves the light and the reflections around the outfit" />
-        </StackPanel>
-      </Grid>
-      <Grid Margin="0,12,0,0">
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="170" /><ColumnDefinition Width="170" /><ColumnDefinition />
-        </Grid.ColumnDefinitions>
-        <StackPanel Margin="0,0,12,0">
-          <TextBlock Text="Animation" Style="{StaticResource Label}" />
-          <ComboBox x:Name="Motions" DisplayMemberPath="Name" HorizontalAlignment="Stretch" SelectionChanged="OnMotion">
-            <ComboBox.GroupStyle>
-              <GroupStyle>
-                <GroupStyle.HeaderTemplate>
-                  <DataTemplate><TextBlock Text="{Binding Name}" Opacity="0.55" FontSize="11" Margin="10,8,0,2" /></DataTemplate>
-                </GroupStyle.HeaderTemplate>
-              </GroupStyle>
-            </ComboBox.GroupStyle>
-          </ComboBox>
-        </StackPanel>
-        <StackPanel Grid.Column="1" Margin="0,0,12,0">
-          <TextBlock x:Name="SpeedLabel" Style="{StaticResource Label}" />
-          <Slider x:Name="Speed" Minimum="0.1" Maximum="1" Value="1" SmallChange="0.05" LargeChange="0.25" ValueChanged="OnSpeed" />
-        </StackPanel>
-        <StackPanel Grid.Column="2">
-          <TextBlock Text="View" Style="{StaticResource Label}"
-                     ToolTip="In the picture: drag to turn, right-drag to move, wheel to zoom.&#10;Z, Q, S, D, A and E move her, Space jumps, and / on the number pad switches between running and walking" />
-          <ItemsControl x:Name="Shots">
-            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-            <ItemsControl.ItemTemplate>
-              <DataTemplate><Button Content="{Binding Name}" Margin="0,0,6,0" Click="OnShot" /></DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-        </StackPanel>
-      </Grid>
-    </StackPanel>
+      </Border>
+    </Popup>
   </Grid>
 </Window>

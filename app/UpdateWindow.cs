@@ -59,7 +59,7 @@ sealed class UpdateWindow : Window
         Say(Title48(Doing, "Waiting for pictures"), Text("AetherFrame is still in use, by an AI agent that takes pictures perhaps. The update goes on when that is done."), Moving(), Buttons(Button("Not now", cancel)));
 
     public void Failed(Trouble trouble, Action again, Action open) =>
-        Say(Title48($"You still have {was}", trouble.Title), Text($"{trouble.Text}\n\nAll files are as they were before. Your outfits, designs and settings are untouched."),
+        Say(Title48($"You still have {was}", trouble.Title), Text($"{trouble.Text}\n\nAll files are as they were before. Your outfits, saved looks and settings are untouched."),
             Buttons(Button("Try again", again, true), Button($"Open AetherFrame {was}", open), Quiet("Copy details", "For whoever you ask for help", () => Copy($"AetherFrame {was} to {mine}", trouble))));
 
     async void Run(int studio, string root, string stage)

@@ -20,6 +20,16 @@ Then:
 
 [START-HERE.txt](tools/share/START-HERE.txt) comes with the ZIP and says where to find the benchmark.
 
+## What it does
+
+- **Outfits**: all clothes with their dyes and options, over the game's own gear if you like. Saved looks bring all of it back.
+- **Character**: haircut, face and body, skin, hair, poses, and rain or water on the character.
+- **Scene**: a sunset lake, a salon, a plain studio or a place of the game, with its weather, the time of day and ray-traced light.
+- **Check fit**: one button looks for skin that shows through in five poses from four sides, and brings you to the worst spots. More tools below it measure a whole motion, the room under the cloth, or two versions of an outfit.
+- **Save picture**: in the shape of the window, 4:5, square or 16:9, and up to three times larger than on the screen.
+
+Ctrl+Z undoes what you changed, up to 100 steps back, and Ctrl+Y redoes it. [News.txt](app/News.txt) says what is new in each version.
+
 The line at the bottom left says when there is a newer version, what is new in it, and installs it. AetherFrame asks GitHub for the newest version when it opens and with every picture run, and sends nothing about you or your outfits. It only installs updates signed by its makers.
 
 ## For AI agents
@@ -59,4 +69,4 @@ Outfits belong to their authors. Follow their terms before you share pictures or
 
 Copyright 2026 AlexValliere. AetherFrame is under the [Apache License 2.0](LICENSE.txt). You may use it, change it and publish it, also in a changed version. Whoever gets it from you must also get the licence and what [NOTICE.txt](NOTICE.txt) says. Keep the copyright notices, and mark the files that you changed. The licence doesn't include the name AetherFrame, so give a changed version a name of its own.
 
-AetherFrame uses [MinHook](https://github.com/TsudaKageyu/minhook) ([licence](engine/minhook/LICENSE.txt)) and [Lumina](https://github.com/NotAdam/Lumina). The body mod Bibo+ isn't included. Setup can install the [Bibo+ package](https://www.xivmodarchive.com/modid/29029) that you downloaded yourself.
+AetherFrame uses [MinHook](https://github.com/TsudaKageyu/minhook) ([licence](engine/minhook/LICENSE.txt)) and [Lumina](https://github.com/NotAdam/Lumina). The body mod Bibo+ isn't included. Setup can install the [Bibo+ package](https://www.xivmodarchive.com/modid/29029) that you downloaded yourself. Most clothes made for Bibo+ are invisible without it.
