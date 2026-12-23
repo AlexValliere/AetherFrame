@@ -1,3 +1,6 @@
+1.3.1
+Shoes stand on the ground in Kozama'uka and five other places, instead of sinking in or floating.
+
 1.3
 My views has two new views: Left foot and Right foot stay on that shoe in every pose.
 Long lens, in the same menu, looks from further away, so what is near isn't drawn too large.
