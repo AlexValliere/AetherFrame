@@ -104,7 +104,7 @@ public partial class MainWindow
     /// <param name="motion">The animation that plays, instead of the five poses.</param>
     async Task Run(bool motion)
     {
-        if (!ready || !there || working || saving || motion && returning != null) return;
+        if (!ready || !there || working || saving || motion && returning != null || needs.Count > 0) return;
         var close = through ? shown : null;
         (trouble, shown) = ("", null);
         if (Worn.Count == 0 && !WornGear.Any(s => s.Item > 0))
@@ -197,11 +197,14 @@ public partial class MainWindow
     {
         bool runs = checking != null;
         Check.Content = runs ? "Stop" : result == null ? "Check fit" : "Check again";
-        Check.IsEnabled = ready && there && (runs || !working);
+        Check.IsEnabled = ready && there && (runs || !working && needs.Count == 0);
+        PictureOnly.IsEnabled = WholeMotion.IsEnabled = RoomUnder.IsEnabled = GapBetween.IsEnabled = EachFrame.IsEnabled = needs.Count == 0;
         Tools.IsEnabled = ready && there && returning == null;
         CheckBar.Visibility = runs || measuring ? Visibility.Visible : Visibility.Collapsed;
         if (!runs)
-            CheckSays.Text = measuring ? "Measuring…" : trouble != "" ? trouble
+            CheckSays.Text = measuring ? "Measuring…"
+                : needs.Count > 0 ? Need.Tell(needs, so: ", so the fit can't be checked")     // clothes that aren't there have no faults
+                : trouble != "" ? trouble
                 : result != null && checkedOutfit != Outfitted() ? "The clothes have changed since. Check again to see how they fit now."
                 : "Looks for skin that shows through the clothes, in five poses from four sides.";
         Away.Visibility = away == null || runs ? Visibility.Collapsed : Visibility.Visible;
@@ -228,7 +231,7 @@ public partial class MainWindow
 
     void ShowResult()
     {
-        Found.Visibility = result == null ? Visibility.Collapsed : Visibility.Visible;
+        Found.Visibility = result == null || needs.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
         foreach (var (fault, row) in lines) row.Tag = fault == shown ? "chosen" : null;
         if (ReferenceEquals(result, listed)) return;        // new lines would take the keyboard's place away
         listed = result;
@@ -374,7 +377,7 @@ public partial class MainWindow
             bool regions = what == "Sections";
             var choice = InspectionMeshes(!regions);
             await Ask((regions ? "sections " : "trace ") + path);
-            new FitViewer(new FitOverlay(path, what == "Clearance", regions ? choice.Sections : null, regions ? null : (choice.Sections, choice.Sources)), choice.Sources, path + ".fit") { Owner = this, Title = regions ? "Skin by body part" : what == "Clearance" ? "Room under the cloth" : "This picture" }.ShowDialog();
+            new FitViewer(new FitOverlay(path, what == "Clearance", regions ? choice.Sections : null, regions ? null : (choice.Sections, choice.Sources), [.. needs.SelectMany(n => n.Pieces).Distinct()]), choice.Sources, path + ".fit") { Owner = this, Title = regions ? "Skin by body part" : what == "Clearance" ? "Room under the cloth" : "This picture" }.ShowDialog();
         }
         finally
         {

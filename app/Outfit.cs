@@ -123,6 +123,13 @@ public sealed class Outfit : INotifyPropertyChanged
         (Previous, Renewed, earlier) = (old, DateTime.Now, false);
     }
 
+    /// <summary>Why the character doesn't show it, or not all of it, and what helps. Empty when everything is there, or when it isn't worn.</summary>
+    [JsonIgnore] public string Needs
+    {
+        get;
+        set { if (field == value) return; field = value; PropertyChanged?.Invoke(this, new(nameof(Needs))); }
+    } = "";
+
     /// <summary>The version she wears, with the choices made here.</summary>
     [JsonIgnore] public Outfit Shown
     {
@@ -387,6 +394,66 @@ public sealed class Outfit : INotifyPropertyChanged
     }
 }
 
+/// <summary>An outfit, or the body under it, with a skin that is nowhere. The engine leaves out each piece that has it, with the cloth.</summary>
+/// <param name="Outfit">Nothing for the bare body.</param>
+/// <param name="Skin">The name the models give it. "bibo" is Bibo+.</param>
+/// <param name="Pieces">What is left out, as in "Body".</param>
+/// <param name="All">Nothing of the outfit is left.</param>
+/// <param name="Installed">This copy has a body of its own, but not with this skin.</param>
+/// <param name="File">The texture that is nowhere, when the skin itself is there.</param>
+public sealed record Need(Outfit? Outfit, string Skin, string[] Pieces, bool All, bool Installed, string File = "")
+{
+    // An outfit can bring Bibo+'s skin without its textures.
+    bool Bibo => Skin == "bibo" && (File == "" || !Installed && File.StartsWith("chara/bibo"));
+
+    string Why => !Bibo ? File != "" ? $": a file of the skin isn't here ({File})" : $" without the skin of another body ({Skin})"
+        : Installed ? " on this character: the Bibo+ that is installed has no skin for this clan" : " without Bibo+";
+
+    // Setup's window offers Bibo+ only while there is none.
+    string Way => Bibo && !Installed ? " To add it, close AetherFrame, run Setup.cmd again and choose your Bibo+ package." : "";
+
+    /// <summary>Who lacks what.</summary>
+    /// <param name="models">All that the character has on.</param>
+    /// <param name="bringers">The outfits that brought some of them.</param>
+    public static List<Need> Of(IEnumerable<RaceSkin.Lack> lacks, string[] models, IReadOnlyDictionary<string, Outfit> bringers, bool installed) =>
+        [.. lacks.GroupBy(l => bringers.GetValueOrDefault(l.Model)).Select(own =>
+        {
+            var first = own.OrderByDescending(l => l.Skin == "bibo").First();
+            string[] pieces = [.. own.Select(l => GearTables.Names[Array.IndexOf(models, l.Model)]).Distinct()];
+            // Bare models that ask for Bibo+ are its own, so it is installed.
+            return new Need(own.Key, first.Skin, pieces, own.Key != null && pieces.Length == models.Count(m => bringers.GetValueOrDefault(m) == own.Key),
+                installed || own.Key == null, first.File);
+        })];
+
+    /// <summary>In words, with what helps.</summary>
+    /// <param name="what">In place of the outfits' names.</param>
+    /// <param name="so">What follows from it, as in ", so its fit can't be checked".</param>
+    public static string Tell(IEnumerable<Need> needs, string what = "", string so = "") => string.Join(" ", needs.GroupBy(n => (n.Why, n.Way)).Select(same =>
+    {
+        var clothes = same.Where(n => n.Outfit != null).ToList();
+        string[] names = clothes.Count == 0 ? ["The body"] : [.. clothes.Select(n => n.Outfit!.Name).Distinct()];
+        if (names.Length > 1) names = [.. names.Select(n => $"\"{n}\"")];       // some have an "and" of their own
+        string who = what != "" ? what : names.Length == 1 ? names[0] : $"{string.Join(", ", names[..^1])} and {names[^1]}";
+        return $"{who} can't be shown{(clothes.Count > 0 && clothes.All(n => n.All) ? "" : " in full")}{same.Key.Why}{so}.{same.Key.Way}";
+    }));
+
+    /// <summary>The same for several characters and versions, each thing once. Those that it is about come first, unless it is all of them.</summary>
+    public static List<string> Tell(IReadOnlyCollection<(string Character, string Version, List<Need> Needs)> all, string so)
+    {
+        int characters = all.Select(a => a.Character).Distinct().Count(), versions = all.Select(a => a.Version).Distinct().Count();
+        List<string> lines = [];
+        foreach (var same in all.Where(a => a.Needs.Count > 0).GroupBy(a => Tell(a.Needs, so: so)))
+            foreach (var alike in same.GroupBy(a => a.Version, a => a.Character).GroupBy(v => string.Join(", ", v.Distinct())))
+            {
+                List<string> whose = [];
+                if (alike.First().Distinct().Count() < characters) whose.Add(alike.Key);
+                if (alike.Count() < versions) whose.Add(string.Join(", ", alike.Select(v => v.Key)));
+                lines.Add((whose.Count > 0 ? string.Join(", ", whose) + ": " : "") + same.Key);
+            }
+        return lines;
+    }
+}
+
 /// <summary>Turns the worn outfits into engine commands.</summary>
 static class Wardrobe
 {
@@ -412,8 +479,10 @@ static class Wardrobe
         Kept.TryGetValue(path, out string? disk) ? disk : Kept[path] = GameFiles.ReadOnce(path) is { } bytes ? Keep(bytes, path) : null;
 
     /// <summary>Outfits show over the game's own gear.</summary>
+    /// <param name="needs">Gets what can't be shown, or not in full.</param>
     public static List<string> Commands(IEnumerable<Outfit> worn, IEnumerable<Slot> pieces, byte[] look, Display display,
-        bool headOnly = false, int? onlySet = null, bool hideTail = false, MeshVisibility? visibility = null)
+        bool headOnly = false, int? onlySet = null, bool hideTail = false, MeshVisibility? visibility = null,
+        List<Need>? needs = null)
     {
         // The base skin sits under every outfit, including in an empty wardrobe.
         // Select the bare models after checking which adjacent pieces use the game's body.
@@ -422,6 +491,7 @@ static class Wardrobe
         List<JsonNode> edits = [];
         var gear = new ulong[10];
         var claims = new List<(int Part, int Set, int Variant, List<int> Folders, Dyeing Dyes)>();
+        var bringers = new Dictionary<string, Outfit>();        // of each model
         foreach (var slot in pieces)
             if (slot.Item > 0) claims.Add((slot.Part, slot.Gear.Set, slot.Gear.Variant, [], slot));
         foreach (var outfit in worn)
@@ -429,6 +499,7 @@ static class Wardrobe
             var (own, more) = outfit.Active();
             edits.AddRange(more);
             foreach (var (game, disk) in own) files[game] = disk;
+            foreach (string model in own.Keys.Where(k => k.EndsWith(".mdl"))) bringers[model] = outfit;
             foreach (var (set, part) in GearTables.Replaced(own.Keys))
                 claims.Add((part, set, 0, [.. own.Keys.Select(k => Regex.Match(k, $@"/[ea]{set:d4}/material/v(\d{{4}})/")).Where(m => m.Success).Select(m => int.Parse(m.Groups[1].Value))], outfit.DyesOf(part)));
         }
@@ -496,7 +567,11 @@ static class Wardrobe
         {
             AddBody(files, models, wearer);
             foreach (var (path, disk) in BodyFiles.Where(f => f.Key.EndsWith(".mdl"))) files.TryAdd(path, disk);
-            if (wearer != 801 && RacePreview.Supports(look)) RaceSkin.Apply(files, models, wearer, look[4]);
+            if (RacePreview.Supports(look))
+            {
+                var lacks = RaceSkin.Apply(files, models, wearer, look[4]);
+                needs?.AddRange(Need.Of(lacks, models, bringers, BodyFiles.Count > 0));
+            }
         }
         visibility?.Apply(files, models, gear, headOnly);
         Displays.Apply(display, files);

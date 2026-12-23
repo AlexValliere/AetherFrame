@@ -3,6 +3,8 @@ using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
@@ -473,14 +475,27 @@ public partial class MainWindow : Window
     IEnumerable<Slot> WornGear => GearWorn.IsChecked == true ? saved.Gear : [];
 
     /// <summary>The engine's commands for what she has on.</summary>
-    List<string> Clothes(IEnumerable<Outfit> worn, Appearance look) => Wardrobe.Commands(worn, WornGear, (preview ?? look).Bytes, display, visibility: meshView);
+    List<string> Clothes(IEnumerable<Outfit> worn, Appearance look, List<Need>? needs = null) => Wardrobe.Commands(worn, WornGear, (preview ?? look).Bytes, display, visibility: meshView, needs: needs);
+
+    List<Need> needs = [];      // what she wears and can't show
 
     void Dress()
     {
         if (dressing) return;
         var worn = Worn;
         foreach (var slot in saved.Gear) slot.Show(worn.FindLast(o => o.Covers(slot.Part))?.Name);
-        if (ready && Looks.SelectedItem is Appearance look) foreach (string line in Clothes(worn, look)) engine.Send(line);
+        if (ready && Looks.SelectedItem is Appearance look)
+        {
+            List<Need> lacking = [];
+            foreach (string line in Clothes(worn, look, lacking)) engine.Send(line);
+            needs = lacking;
+            foreach (var outfit in outfits) outfit.Needs = Need.Tell(needs.Where(n => n.Outfit != null && (n.Outfit == outfit || n.Outfit == outfit.Previous)), "This outfit");
+        }
+        else if (!ready)        // known again once the engine runs
+        {
+            needs = [];
+            foreach (var outfit in outfits) outfit.Needs = "";
+        }
         if (meshView?.Hidden.Count == 0) meshView = null;
         dressed = Outfitted();
         SendExtras();
@@ -596,7 +611,13 @@ public partial class MainWindow : Window
         GearWorn.IsChecked = false;
     }
 
-    void OnWorn(object sender, RoutedEventArgs e) => Dress();
+    void OnWorn(object sender, RoutedEventArgs e)
+    {
+        Dress();
+        // for those who can't see the line that came into the card
+        if (Of(sender).Needs is { Length: > 0 } needs) UIElementAutomationPeer.FromElement((UIElement)sender)?.RaiseNotificationEvent(
+            AutomationNotificationKind.ActionCompleted, AutomationNotificationProcessing.MostRecent, needs, "needs");
+    }
     void OnChoice(object sender, EventArgs e) => Dress();
     void OnEarlier(object sender, RoutedEventArgs e) { Of(sender).Earlier ^= true; Dress(); }
 

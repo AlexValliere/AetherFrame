@@ -13,9 +13,9 @@ preview use requires separate permission.
 
 If Setup has a field for Bibo+, choose your own Bibo+ Base Install .pmp for
 the Medium bra and underwear, or leave it empty to use the game body. Most
-clothes made for Bibo+ are invisible without it. You can run Setup.cmd again
-later to add it. The authors provide the base package and their permissions
-here.
+clothes made for Bibo+ are invisible without it, and AetherFrame then says so
+in the outfit's card. You can close it and run Setup.cmd again later to add
+Bibo+. The authors provide the base package and their permissions here.
 https://www.xivmodarchive.com/modid/29029
 
 1. Double-click Setup.cmd. Browse to the benchmark v1.1 ZIP and your

@@ -283,7 +283,12 @@ copyright line, so whoever shares them should credit Square Enix.
 | The game engine stopped. It can't start while two copies of FFXIV are open | Leave them open. Tell the user, or try again later. |
 | Open AetherFrame.exe and select your installed ... folder | If `Setup.cmd` never ran, the user runs it. If the game was moved since, the user opens `AetherFrame.exe`, which asks for the folder. |
 | Only head gear is shown | Add `--full-body`. See **Character** above. |
-| The clothes are missing in the picture, or there is only a head and hands | The outfit was made for the Bibo+ body, which this copy doesn't have. Its checks mean nothing then. The user runs `Setup.cmd` again and chooses their Bibo+ package. |
+| Warning: ... can't be shown without Bibo+ | The outfit was made for the Bibo+ body, which this copy doesn't have, so its clothes are missing in the pictures. Tell the user, and don't judge the fit from them. The user closes AetherFrame, runs `Setup.cmd` again and chooses their Bibo+ package. |
+| Warning: ... the Bibo+ that is installed has no skin for this clan | The other clans are shown right. The user closes AetherFrame and runs `Setup.cmd -BodyPackage "<their Bibo+ package>.pmp"`, which completes an old Bibo+ with the skin of all clans. If it says that a body is already installed, choose another clan. |
+| Warning: ... without the skin of another body | The outfit was made for a body that `Setup.cmd` can't add. It shows only if its package brings that skin along. |
+| Warning: ... a file of the skin isn't here | The package brings a skin that uses this file, but not the file. Whoever makes the outfit has to add it. |
+| A clan, `before` or `after` in front of such a warning | It is only about those pictures. The others are complete. |
+| "Not measured" or "parts are missing" beside a measurement | One of these warnings is at the start of the run. `LeftOut` in the `.json` file names the missing pieces. |
 | "..." isn't one of: ... | Take a name from that list. |
 | A place such as Lake or Salon isn't in the list | Its files are missing. `pictures.cmd --version` says how to bring them back. |
 | Nothing is printed for minutes | Another picture run goes first. Wait. |

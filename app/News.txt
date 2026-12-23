@@ -1,9 +1,12 @@
+1.2.1
+Outfits now say when they need Bibo+ to be shown.
+
 1.2
 The whole window is new, with four sections on the left: Outfits, Character, Scene and Check fit.
-Check fit looks for skin that shows through in five poses from four sides, and shows you where.
+Check fit finds skin that shows through the clothes.
 Ctrl+Z undoes up to 100 changes, such as an outfit you removed, a dye or a pose. Ctrl+Y redoes them.
 Save picture (Ctrl+S) saves what you see, also as 4:5, square or 16:9, and up to three times larger.
-The keys that move the character now fit your keyboard, such as WASD or ZQSD.
+The keys to walk now fit your keyboard, as in ZQSD.
 Designs are now called saved looks. "Wear only this" is behind the three dots of an outfit.
 Materials and what was under Inspect are in Check fit, and your camera positions in My views.
 

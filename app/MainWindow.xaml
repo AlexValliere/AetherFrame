@@ -98,6 +98,7 @@
                 <TextBlock Text="{Binding Detail}" Style="{StaticResource Small}" TextTrimming="CharacterEllipsis" />
               </StackPanel>
             </DockPanel>
+            <TextBlock x:Name="Needs" Text="{Binding Needs}" Style="{StaticResource Small}" Foreground="{StaticResource Orange}" TextWrapping="Wrap" Margin="0,6,4,0" />
             <StackPanel Visibility="{Binding Worn, Converter={StaticResource Show}}" Margin="0,10,4,4">
               <ItemsControl ItemsSource="{Binding ShownDyes}" ItemTemplate="{StaticResource OutfitDyes}" Focusable="False" />
               <ItemsControl ItemsSource="{Binding Groups}" Focusable="False">
@@ -133,6 +134,7 @@
         </Border>
         <DataTemplate.Triggers>
           <DataTrigger Binding="{Binding Worn}" Value="True"><Setter TargetName="Sheet" Property="Background" Value="{StaticResource Sheet}" /><Setter TargetName="Title" Property="FontWeight" Value="SemiBold" /></DataTrigger>
+          <DataTrigger Binding="{Binding Needs}" Value=""><Setter TargetName="Needs" Property="Visibility" Value="Collapsed" /></DataTrigger>
           <DataTrigger Binding="{Binding Previous}" Value="{x:Null}"><Setter TargetName="Swap" Property="Visibility" Value="Collapsed" /></DataTrigger>
           <DataTrigger Binding="{Binding Earlier}" Value="True"><Setter TargetName="Swap" Property="Content" Value="Newest version" /><Setter TargetName="Swap" Property="ToolTip" Value="Wear it as it is now" /></DataTrigger>
         </DataTemplate.Triggers>
@@ -321,15 +323,15 @@
               <af:Picks x:Name="Materials" Topic="Show the character in" Margin="0,0,0,18" />
               <TextBlock Text="Look closer" Style="{StaticResource Label}" Margin="0,0,0,2" />
               <StackPanel x:Name="Tools">
-                <Button Style="{StaticResource Opens}" Content="This picture only" AutomationProperties.HelpText="Measures just what you see now" Click="OnInspect" />
-                <Button Style="{StaticResource Opens}" Content="Through a whole motion" AutomationProperties.HelpText="Marks the bad frames on the timeline" Click="OnMotionCheck" />
+                <Button x:Name="PictureOnly" Style="{StaticResource Opens}" Content="This picture only" AutomationProperties.HelpText="Measures just what you see now" Click="OnInspect" />
+                <Button x:Name="WholeMotion" Style="{StaticResource Opens}" Content="Through a whole motion" AutomationProperties.HelpText="Marks the bad frames on the timeline" Click="OnMotionCheck" />
                 <Button Style="{StaticResource Opens}" Content="Before and after" AutomationProperties.HelpText="Two versions, or any two packages" Click="OnRegression" />
-                <Button Style="{StaticResource Opens}" Content="Room under the cloth" AutomationProperties.HelpText="The space between cloth and skin, in mm" Tag="Clearance" Click="OnInspect" />
-                <Button Style="{StaticResource Opens}" Content="Gap between two pieces" AutomationProperties.HelpText="Do they touch, and where" Click="OnLayers" />
+                <Button x:Name="RoomUnder" Style="{StaticResource Opens}" Content="Room under the cloth" AutomationProperties.HelpText="The space between cloth and skin, in mm" Tag="Clearance" Click="OnInspect" />
+                <Button x:Name="GapBetween" Style="{StaticResource Opens}" Content="Gap between two pieces" AutomationProperties.HelpText="Do they touch, and where" Click="OnLayers" />
                 <Button Style="{StaticResource Opens}" Content="Skin by body part" AutomationProperties.HelpText="Names every part, left and right" Tag="Sections" Click="OnInspect" />
                 <Button Style="{StaticResource Opens}" Content="Smooth surface" AutomationProperties.HelpText="Stripes run over the clothes and show dents" Click="OnStripes" />
                 <Button Style="{StaticResource Opens}" Content="Hide parts" AutomationProperties.HelpText="Of the clothes and of the skin" Click="OnMeshes" />
-                <Button Style="{StaticResource Opens}" Content="Frame by frame" AutomationProperties.HelpText="Every measured frame of a motion, side by side" Click="OnMotionScan" />
+                <Button x:Name="EachFrame" Style="{StaticResource Opens}" Content="Frame by frame" AutomationProperties.HelpText="Every measured frame of a motion, side by side" Click="OnMotionScan" />
               </StackPanel>
             </StackPanel>
           </StackPanel>

@@ -13,8 +13,8 @@ static class Pictures
     const string Options = """
         pictures <folder> [<package.pmp>...] [options]
 
-        Saves pictures of the character and any supplied outfits, and sheets of twelve. It shows her
-        standing, sitting, running and sprinting from four sides, unless told otherwise.
+        Saves pictures of the character and any supplied outfits, and sheets of twelve: standing,
+        sitting, running and sprinting from four sides, unless told otherwise.
         A wrong name lists the right ones.
 
           --design <name>            also wears a design saved in the studio
@@ -29,9 +29,9 @@ static class Pictures
           --hide <id>...             hide a slot, mesh, component, skin region or material, e.g. top.3.2 glv
           --before-hide [<id>...]    set earlier visibility separately (empty shows everything)
           --only-set <id>            equip only the given model set from the active options, as in 6243
-          --haircut <haircut>...     her haircut: its number or name, as in the character editor, or "all"
+          --haircut <haircut>...     the haircut: its number or name, as in the character editor, or "all"
           --pose <pose>...           a pose from the character editor, as in "Left knee up", or turns of bones
-                                     written as "j_asi_a_l -70 0 0, j_asi_b_l 20 0 0". Bones of her clothes and
+                                     written as "j_asi_a_l -70 0 0, j_asi_b_l 20 0 0". Bones of the clothes and
                                      hair work too, as in "j_ex_top_a_l 35 0 0" for the left sleeve of some tops
           --wet <wetness>            Drizzle, Rain, Knee-deep, Waist-deep or Soaked, or "<rain 0-1> <depth in metres>"
           --before <package.pmp>...  the previous outfit: shows both, close to what changed
@@ -570,6 +570,19 @@ static class Pictures
                 return;
             }
 
+            List<(string Character, string Version, List<Need> Needs)> lacks = [];
+            foreach (var version in versions)
+                foreach (var session in sessions)
+                {
+                    lacks.Add((session.Name, version.Name.TrimStart(',', ' '), []));
+                    Wardrobe.Commands(version.Outfits, design?.Gear ?? [], session.Look, Display.Real, HeadOnly(session.Name, session.Look), onlySet, hideTail, needs: lacks[^1].Needs);
+                }
+            // A gap or a bend is only measured on pieces that are there.
+            string[] slots = [.. new[] { "layers", "before-layers", "bend" }.SelectMany(option => Given[option]).Select(id => id.Split('.')[0])];
+            var gone = lacks.Select(l => l with { Needs = [.. l.Needs.Where(n => n.Pieces.Any(p => slots.Contains(GearTables.Parts[Array.IndexOf(GearTables.Names, p)], StringComparer.OrdinalIgnoreCase)))] }).ToList();
+            if (Need.Tell(gone, ", so these pieces can't be measured") is { Count: > 0 } why) throw new ArgumentException(string.Join(" ", why));
+            foreach (string warning in Need.Tell(lacks, ", so the pictures and checks are incomplete")) Console.WriteLine("Warning: " + warning);
+
             // These begin empty each time, because a job may be done again.
             var timeline = new List<object>();
             var layerShots = new List<LayerShot>();
@@ -593,8 +606,10 @@ static class Pictures
                         bool trace = layers || bend || fit, kept = layers || bend || fit && (source || keepFit);
                         if (inspect) selection ??= new MeshVisibility();
                         if (selection != null) selection.TraceSources = trace;
+                        List<Need> needs = [];
                         foreach (string line in Wardrobe.Commands(version.Outfits, design?.Gear ?? [], look, display, headOnly,
-                            onlySet, hideTail, selection)) Ask(line);
+                            onlySet, hideTail, selection, needs)) Ask(line);
+                        string[] leftOut = [.. needs.SelectMany(n => n.Pieces).Distinct()];
                         Poses.Check(poses.SelectMany(p => p.Turns), string.Join(", ", new[] { session.Name, haircut.Name, version.Name.TrimStart(',', ' ') }.Where(n => n != "")), line => Task.FromResult(Ask(line))).GetAwaiter().GetResult();
                         var pair = layers ? LayerCheck.Select(selection!.Parts,
                             Given[version.Name == ", before" ? "before-layers" : "layers"]) : null;
@@ -682,7 +697,7 @@ static class Pictures
                                         else
                                         {
                                             overlay = new FitOverlay(Shot(shot), display == Display.Clearance, display == Display.Sections ? selection!.Sections : null,
-                                                fit ? (selection!.Sections, selection.Sources) : null);
+                                                fit ? (selection!.Sections, selection.Sources) : null, leftOut);
                                             overlay.Save(Path.Combine(folder, shot + ".png"));
                                             Console.WriteLine($"{shot}   {overlay.Summary}");
                                             if (overlay.Where != "") Console.WriteLine("      " + overlay.Where);
@@ -699,12 +714,12 @@ static class Pictures
                                         timeline.Add(new
                                         {
                                             Picture = shot + ".png", sample.Motion, sample.Frame, sample.Count, sample.Seconds,
-                                            View = view.Name, Display = display.ToString(), Version = version.Name.TrimStart(',', ' '),
-                                            Pixels = display == Display.Sections ? overlay!.Map.RegionPixels.Values.Sum() :
+                                            View = view.Name, Display = display.ToString(), Version = version.Name.TrimStart(',', ' '), LeftOut = leftOut,
+                                            Pixels = overlay?.Unmeasured == true ? null : display == Display.Sections ? overlay!.Map.RegionPixels.Values.Sum() :
                                                 overlay?.Map.Clearance?.Pixels ?? overlay?.Map.Spots.Sum(s => s.Pixels),
                                             DistanceMm = layer?.Gap.DistanceMm, ContactPairs = layer?.Gap.ContactPairs,
                                             BendDegrees = bent?.Straps.Max(b => b.Worst.ChangeDegrees),
-                                            PeakMm = overlay == null || display == Display.Sections ? (float?)null : overlay.Map.Clearance?.MaximumMm ?? overlay.Map.Spots.FirstOrDefault()?.Millimetres ?? 0
+                                            PeakMm = overlay == null || overlay.Unmeasured || display == Display.Sections ? (float?)null : overlay.Map.Clearance?.MaximumMm ?? overlay.Map.Spots.FirstOrDefault()?.Millimetres ?? 0
                                         });
                                         if (inspect && !layers && !bend) Save(Load(shot), Path.Combine(folder, shot + ", original.png"));
                                     }
@@ -739,7 +754,7 @@ static class Pictures
             }
             int compared = names.Count - inspections.Count;
             bool counted = versions.Count > 1 && compared > 0 && steps == 1;
-            if (counted) Console.WriteLine($"{names.Count - shown.Count / 2} of {compared} pictures look the same in both versions{(hat || unmasked.Count == compared ? "" : ". Her hair moves, so changes close to her head don't count")}.");
+            if (counted) Console.WriteLine($"{names.Count - shown.Count / 2} of {compared} pictures look the same in both versions{(hat || unmasked.Count == compared ? "" : ". The hair moves, so changes close to the head don't count")}.");
             int sheets = 0;
             foreach (var shots in shown.Chunk(12))
             {

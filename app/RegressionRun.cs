@@ -88,6 +88,11 @@ internal static class RegressionRun
         Dictionary<string, CameraPose> cameras, Func<string, Task<string>> send, Action<string> progress,
         CancellationToken cancel = default)
     {
+        // Clothes that aren't there have no faults.
+        List<(string Character, string Version, List<Need> Needs)> lacks = [("", "before", []), ("", "after", [])];
+        foreach (var (version, needs) in new[] { (before, lacks[0].Needs), (after, lacks[1].Needs) })
+            Wardrobe.Commands(version.Outfits, gear, look, Display.Real, headOnly, onlySet, hideTail, needs: needs);
+        if (Need.Tell(lacks, ", so the two versions can't be compared") is { Count: > 0 } why) throw new InvalidOperationException(string.Join(" ", why));
         var presets = new Dictionary<string, CameraPose>(cameras, StringComparer.OrdinalIgnoreCase);
         foreach (var (key, camera) in suite.Cameras ?? []) presets[key] = camera;
         var tests = Prepare(suite, presets, headOnly ? 0 : GearTables.RaceCode(look));

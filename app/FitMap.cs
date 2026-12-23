@@ -94,7 +94,8 @@ internal sealed class FitMap
         return pieces;
     }
 
-    public FitMap(int width, int height, Piece[] pieces, bool clearance = false, SkinSections? sections = null)
+    /// <param name="incomplete">Clothes are known to be missing, perhaps all of them.</param>
+    public FitMap(int width, int height, Piece[] pieces, bool clearance = false, SkinSections? sections = null, bool incomplete = false)
     {
         Width = width;
         Height = height;
@@ -131,7 +132,7 @@ internal sealed class FitMap
                 if (region != null) RegionPixels[region] = RegionPixels.GetValueOrDefault(region) + 1;
             return;
         }
-        if (!pieces.Any(p => p.Kind == Surface.Garment) || (!clearance && !pieces.Any(p => IsSkin(p.Kind))))
+        if (!incomplete && !pieces.Any(p => p.Kind == Surface.Garment) || (!clearance && !pieces.Any(p => IsSkin(p.Kind))))
             throw new InvalidDataException("Inspection needs skin and clothing in the character draws.");
 
         static bool IsSkin(Surface kind) => kind is Surface.Body or Surface.Face;
