@@ -50,7 +50,7 @@ internal sealed class FitOverlay
         Map = new FitMap(Original.PixelWidth, Original.PixelHeight, FitMap.Read(path + ".fit"), clearance, sections, LeftOut.Length > 0);
         Stops = clearance
             ? [(0, 0x5675FF), (2, 0x14DCF3), (5, 0x34DB93), (10, 0xFFE261), (25, 0xFF7836), (100, 0xF52387)]
-            : [(.05f, 0xFFE992), (1, 0xFFAA22), (3, 0xFF4926), (6, 0xFF1375), (20, 0xD56BFF)];
+            : Depths;
         if (names is { } n)
         {
             Map.Name(n.Sections, n.Sources);
@@ -61,19 +61,24 @@ internal sealed class FitOverlay
     }
 
     readonly (float At, uint Rgb)[] Stops;
+    /// <summary>For something that comes through something else, up to FitMap.Limit.</summary>
+    internal static readonly (float At, uint Rgb)[] Depths = [(.05f, 0xFFE992), (1, 0xFFAA22), (3, 0xFF4926), (6, 0xFF1375), (20, 0xD56BFF)];
 
-    uint Colour(float mm)
+    /// <summary>The picture behind the colours: grey and dark.</summary>
+    internal static uint Dim(uint p) => ((3 * ((p >> 16) & 255) + 6 * ((p >> 8) & 255) + (p & 255)) / 15 + 15) * 0x010101;
+
+    internal static uint Colour(float mm, (float At, uint Rgb)[] stops)
     {
-        for (int i = 1; i < Stops.Length; i++)
+        for (int i = 1; i < stops.Length; i++)
         {
-            var (low, a) = Stops[i - 1];
-            var (high, b) = Stops[i];
+            var (low, a) = stops[i - 1];
+            var (high, b) = stops[i];
             if (mm > high) continue;
             float t = (mm - low) / (high - low);
             uint Channel(int shift) => (uint)(((a >> shift) & 255) * (1 - t) + ((b >> shift) & 255) * t) << shift;
             return Channel(16) | Channel(8) | Channel(0);
         }
-        return Stops[^1].Rgb;
+        return stops[^1].Rgb;
     }
 
     BitmapSource Paint()
@@ -83,13 +88,12 @@ internal sealed class FitOverlay
         new FormatConvertedBitmap(Original, PixelFormats.Bgr32, null, 0).CopyPixels(pixels, 4 * w, 0);
         for (int i = 0; i < pixels.Length; ++i)
         {
-            uint p = pixels[i];
-            uint grey = (3 * ((p >> 16) & 255) + 6 * ((p >> 8) & 255) + (p & 255)) / 15;
+            uint grey = Dim(pixels[i]);
             if (Map.Regions?[i] is { } region) pixels[i] = SkinSections.Colour(region);
-            else if (Map.Target[i] >= 0) pixels[i] = Colour(Map.Depth[i]);
+            else if (Map.Target[i] >= 0) pixels[i] = Colour(Map.Depth[i], Stops);
             else if (Map.Clearance != null && Map.GarmentAt(i))
                 pixels[i] = ((i / w + i % w) % 12 < 3) ? 0x646A79u : 0x353943u;
-            else pixels[i] = (grey + 15) * 0x010101;
+            else pixels[i] = grey;
         }
         var image = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgr32, null, pixels, w * 4);
         DrawingVisual visual = new();

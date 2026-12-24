@@ -187,7 +187,7 @@ public partial class MainWindow
                 if (pose != Pose.Command([])) Quietly(() => SetPose(Pose.Command([])));
             }
             shown = fault;
-            Send($"play {fault.Motion}");
+            Send(Lists.Play(fault.Motion));
             ShowPaused(true);
             Send(MotionSample.Seek(fault.Frame, true));
             ShowCamera(fault.Near);
@@ -203,7 +203,7 @@ public partial class MainWindow
         bool runs = checking != null;
         Check.Content = runs ? "Stop" : result == null ? "Check fit" : "Check again";
         Check.IsEnabled = ready && there && (runs || !working && needs.Count == 0);
-        PictureOnly.IsEnabled = WholeMotion.IsEnabled = RoomUnder.IsEnabled = GapBetween.IsEnabled = AroundOpening.IsEnabled = EachFrame.IsEnabled = needs.Count == 0;
+        PictureOnly.IsEnabled = WholeMotion.IsEnabled = RoomUnder.IsEnabled = GapBetween.IsEnabled = AroundOpening.IsEnabled = EachFrame.IsEnabled = ClothThrough.IsEnabled = needs.Count == 0;
         Tools.IsEnabled = ready && there && returning == null;
         CheckBar.Visibility = runs || measuring ? Visibility.Visible : Visibility.Collapsed;
         if (!runs)
@@ -384,9 +384,18 @@ public partial class MainWindow
         {
             bool regions = what == "Sections";
             var choice = InspectionMeshes(!regions);
+            string[] leftOut = [.. needs.SelectMany(n => n.Pieces).Distinct()];
+            if (Enum.TryParse(what, out Display check) && check is Display.Backs or Display.Cloth)
+            {
+                // The others show both sides of all cloth, so what is good would be marked.
+                if (display != Display.Real) throw new InvalidOperationException("This check needs the real materials. Choose Real under \"Show the character in\" first.");
+                await Ask("surfaces " + path);
+                new SurfaceViewer(new SurfaceOverlay(path, check, choice, Checked, leftOut)) { Owner = this }.ShowDialog();
+                return;
+            }
             await Ask((regions ? "sections " : "trace ") + path);
             var overlay = new FitOverlay(path, what == "Clearance", regions ? choice.Sections : null, regions ? null : (choice.Sections, choice.Sources),
-                pieces: Checked, leftOut: [.. needs.SelectMany(n => n.Pieces).Distinct()]);
+                pieces: Checked, leftOut: leftOut);
             new FitViewer(overlay, choice.Sources, path + ".fit") { Owner = this, Title = regions ? "Skin by body part" : what == "Clearance" ? "Room under the cloth" : "This picture" }.ShowDialog();
         }
         finally
@@ -505,7 +514,7 @@ public partial class MainWindow
                         {
                             foreach (string command in restore) Send(command);
                             Send(pose);
-                            Send($"play {now.Motion}");
+                            Send(Lists.Play(now.Motion));
                             Send(MotionSample.Seek(now.Frame, true));
                             await engine.Ask(camera.Command()).WaitAsync(TimeSpan.FromSeconds(30));
                         }

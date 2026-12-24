@@ -1,6 +1,7 @@
 using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Lumina;
 
 namespace AetherFrame;
@@ -15,6 +16,8 @@ internal sealed class MeshVisibility(params string[] selectors)
     public bool TraceSources { get; set; }
     public SourceLookup? Sources { get; private set; }
     public List<MeshParts.Part> Parts { get; } = [];
+    /// <summary>For which people each slot's model is made, as in 201. Models for different ones don't fit together before the game fits them to her.</summary>
+    public Dictionary<string, int> Races { get; } = [];
     public HashSet<string> Hidden { get; set; } = [];
     readonly Dictionary<string, string> identities = [];
 
@@ -29,6 +32,7 @@ internal sealed class MeshVisibility(params string[] selectors)
     public void Apply(Dictionary<string, string> files, string[] models, ulong[] gear, bool headOnly)
     {
         Parts.Clear();
+        Races.Clear();
         Sections = new();
         Sources = TraceSources ? new() : null;
         var current = new Dictionary<string, string>();
@@ -59,6 +63,7 @@ internal sealed class MeshVisibility(params string[] selectors)
                 continue;
             }
             current[slot] = Convert.ToHexString(SHA256.HashData(bytes));
+            if (Regex.Match(path, @"/c(\d{4})[ea]\d{4}_\w+\.mdl$") is { Success: true } made) Races[slot] = int.Parse(made.Groups[1].Value);
             loaded[path] = mesh;
             Parts.AddRange(mesh.Parts);
         }

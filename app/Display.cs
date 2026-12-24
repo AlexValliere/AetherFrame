@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace AetherFrame;
 
-public enum Display { Real, Parts, Grey, Mirror, Clipping, Clearance, Sections, Layers, Bend }
+public enum Display { Real, Parts, Grey, Mirror, Clipping, Clearance, Sections, Layers, Bend, Backs, Cloth }
 public enum Hair { Game, Natural, Glossy, Washed, WashedShiny, WashedMatte }
 
 /// <summary>How the character's skin looks. The numbers behind each, but for the game's own, are in engine/skin.cpp.</summary>
@@ -18,7 +18,7 @@ static class Displays
 
     public static void Apply(Display display, Dictionary<string, string> files)
     {
-        if (display is Display.Real or Display.Clipping or Display.Clearance or Display.Sections or Display.Layers or Display.Bend) return;
+        if (display is not (Display.Parts or Display.Grey or Display.Mirror)) return;       // the others are measured on the real clothes
         files[Folder + "flat_n.tex"] = Wardrobe.Keep(Texture(1, _ => (128, 128, 255)), "flat_n.tex");
         files[Folder + "white_m.tex"] = Wardrobe.Keep(Texture(1, _ => (255, 255, 255)), "white_m.tex");
         // each texel picks one colour row: red chooses the pair, green the first or second of it

@@ -1,0 +1,32 @@
+<Window x:ClassModifier="internal" x:Class="AetherFrame.SurfaceViewer"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="1180" Height="820" MinWidth="780" MinHeight="480"
+        WindowStartupLocation="CenterOwner" Background="#11161C">
+  <DockPanel>
+    <Border DockPanel.Dock="Top" Background="#20262F" Padding="16,12">
+      <DockPanel>
+        <Button Content="Save picture and data…" DockPanel.Dock="Right" Click="OnSave" Padding="14,6"/>
+        <CheckBox x:Name="Source" Foreground="White" Content="Original frame" DockPanel.Dock="Right" VerticalAlignment="Center"
+                  Margin="10,0,20,0" Click="OnOriginal"/>
+        <StackPanel>
+          <TextBlock x:Name="Heading" FontSize="18" FontWeight="SemiBold" Foreground="White"/>
+          <TextBlock x:Name="Summary" Foreground="#C0CFDC" FontSize="13" TextTrimming="CharacterEllipsis"/>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+    <Border DockPanel.Dock="Bottom" Background="#20262F" Padding="16,10">
+      <TextBlock x:Name="Readout" Foreground="#DDE8EF" FontSize="14" TextWrapping="Wrap" />
+    </Border>
+    <Border DockPanel.Dock="Right" Background="#191F28" Width="332" Padding="14">
+      <DockPanel>
+        <TextBlock DockPanel.Dock="Top" Text="Pieces" FontSize="18" FontWeight="SemiBold" Foreground="White"/>
+        <TextBox x:Name="Details" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Pieces"
+                 Background="Transparent" BorderThickness="0" Foreground="#E1EDF6" Padding="0,6" FontSize="13"/>
+      </DockPanel>
+    </Border>
+    <Viewbox Stretch="Uniform" Margin="8">
+      <Image x:Name="Picture" MouseMove="OnPoint" MouseLeave="OnLeave" Cursor="Cross" />
+    </Viewbox>
+  </DockPanel>
+</Window>

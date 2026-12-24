@@ -513,6 +513,10 @@ constexpr float FRAME = 1 / 30.f;
 static float g_speed = 1, g_moment;     // the moment shown while paused, in seconds
 static bool g_paused;
 static int g_lead;                      // frames still to play up to that moment, so that hair and body hang as in motion
+static int g_tries;                     // how often that may still be put right for an animation that ends, 0 once the moment is there
+static bool g_once;                     // the animation last played ends, so she waits in its first frame and then plays it from there
+static u16 g_timeline;                  // its number
+constexpr int FADE = 14;                // frames in which one animation gives way to the next
 
 // The animations playing on the body, newest last. There are several while one fades into another.
 static std::span<u8 *> animations() {
@@ -521,25 +525,75 @@ static std::span<u8 *> animations() {
     return {field<u8 **>(o, 0x20), field<u32>(o, 0x28)};
 }
 static float &timeOf(u8 *animation) { return field<float>(animation, 0x10); }
-static float lengthOf(u8 *animation) { return field<float>(field<u8 *>(field<u8 *>(animation, 0x38), 0x18), 0x14); }
+static float weightOf(u8 *animation) { return field<float>(animation, 0x14); }      // how much of the pose is from it
+static float &rateOf(u8 *animation) { return field<float>(animation, 0x5C); }       // the game slows parts of some, such as a long fall
+static u8 *clipOf(u8 *animation) { return field<u8 *>(field<u8 *>(animation, 0x38), 0x18); }
+static float lengthOf(u8 *animation) { return field<float>(clipOf(animation), 0x14); }
 
-static void passTime(void *framework) {
-    auto playing = animations();
-    bool loading = g_loading || playing.empty();        // needs time to pass, even while paused
-    if (loading && g_paused) g_lead = 20;
-    field<int>(framework, 0x17C8) = g_paused && !loading;
-    field<float>(framework, 0x16C4) = loading ? 1 : g_speed;
-    if (!g_paused || loading || !g_lead) return;
-    float length = lengthOf(playing.back()), from = g_moment - g_lead-- * FRAME;
-    for (u8 *animation : playing) timeOf(animation) = from - floorf(from / length) * length;
-    field<float>(framework, 0x17CC) = FRAME / g_speed;  // lets one frame pass
+// The one she is seen in: where the newest has only begun again, the copy that is still fading out.
+static u8 *shown(std::span<u8 *> playing) {
+    u8 *most = playing.back();
+    for (u8 *animation : playing) if (clipOf(animation) == clipOf(playing.back()) && weightOf(animation) > weightOf(most)) most = animation;
+    return most;
 }
+
+static bool ending() { return g_once && field<u16>(g_actor, 0xAA0) == g_timeline; }        // and not walking since
+static bool leading() { return g_paused && (g_lead || g_tries); }                           // on the way to the moment, so no time for a picture
+static int framesTo(float moment) { return static_cast<int>(lroundf(moment / FRAME)); }
 
 static void play(u16 timeline) {
     u8 *container = static_cast<u8 *>(g_actor) + 0x9B0;
     at<void (*)(void *, int, int)>(0x1408a0c30)(g_actor, 8, 0);     // lets the base animation be chosen freely
-    field<u16>(container, 0x2E0) = timeline;
+    field<u16>(container, 0x2E0) = g_timeline = timeline;
     at<void (*)(void *, u16, void *)>(0x1405e0ea0)(container + 0x10, timeline, nullptr);
+}
+
+// Plays some frames up to the moment, so that what hangs settles. An animation that ends begins again for it, or the game would be through
+// with it on the way: it has a clock of its own for those, and goes on to a later part or to the next animation when that runs out.
+static void leadUp(int frames) {
+    g_lead = std::max(g_lead, frames);
+    g_tries = ending() ? 3 : 0;
+    if (frames > FADE && ending()) play(g_timeline);
+}
+
+static void passTime(void *framework) {
+    static std::vector<std::pair<u8 *, float>> held;    // animations that stood still for one frame, and how fast they went
+    static bool again;                                  // she was loaded anew in the middle of an animation that ends
+    auto playing = animations();
+    for (auto [animation, rate] : held) if (std::ranges::find(playing, animation) != playing.end()) rateOf(animation) = rate;
+    held.clear();
+    bool loading = g_loading || playing.empty();        // needs time to pass, even while paused
+    if (!g_paused) again = false;
+    else if (loading) { g_lead = 20; g_tries = ending() ? 3 : 0; again |= ending(); }
+    field<int>(framework, 0x17C8) = g_paused && !loading;
+    field<float>(framework, 0x16C4) = loading ? 1 : g_speed;
+    if (!leading() || loading) return;
+    float length = lengthOf(playing.back()), last = std::max(length - FRAME, 0.f);
+    if (!g_lead) {
+        // The game may have begun the animation again in the last frame, which is over in the next one. Or it holds it at the start of a later
+        // part, and lets go only when all of it is played from the beginning. Copies without weight are at any moment, and don't show.
+        float due = std::clamp(g_moment, 0.f, last);
+        bool there = !ending() || std::ranges::all_of(playing, [&](u8 *animation) {
+            return weightOf(animation) < .01f || clipOf(animation) != clipOf(playing.back()) || fabsf(timeOf(animation) - due) < FRAME / 2;
+        });
+        if (there) { g_tries = 0; return; }
+        again = --g_tries == 1;
+        g_lead = again ? std::clamp(framesTo(g_moment), 20, 80) : 1;
+    }
+    float from = g_moment - g_lead * FRAME;
+    if (ending()) {
+        float next = std::clamp(from + FRAME, 0.f, last);
+        for (u8 *animation : playing) {
+            if (next < rateOf(animation) * FRAME) { held.emplace_back(animation, rateOf(animation)); rateOf(animation) = 0; }       // time can't begin before 0
+            timeOf(animation) = next - rateOf(animation) * FRAME;
+        }
+        // While she waits in the first frame, it begins again and again. That doesn't show: what fades out is at the same moment as what comes in.
+        int waiting = g_lead - framesTo(g_moment);
+        again |= waiting >= 0 && waiting % FADE == 0;
+    } else for (u8 *animation : playing) timeOf(animation) = from - floorf(from / length) * length;
+    if (std::exchange(again, false)) play(g_timeline);
+    --g_lead;
+    field<float>(framework, 0x17CC) = FRAME / g_speed;  // lets one frame pass
 }
 
 // ---- walking --------------------------------------------------------------------------
@@ -714,7 +768,7 @@ static void present(u8 *output) {
         } else {
             u32 reads = g_reads;
             bool read = reads != std::exchange(g_readsSeen, reads);
-            if (g_loading || (g_paused && g_lead) || hair::growing()) g_age = 0;
+            if (g_loading || leading() || hair::growing()) g_age = 0;
             else if (--g_wait, read && g_wait) g_age = 0;
             else if (++g_age % STEP == 0 || !g_wait) {
                 Picture now = frameOf(chain);
@@ -933,10 +987,10 @@ static std::string command(const std::string &line) {
     }
     if (verb == "lift") { in >> g_lift; return onMainThread([] { place(); return std::string("ok"); }); }
     if (verb == "turn") { float angle; in >> angle; return onMainThread([&] { turn(angle - std::exchange(g_turn, angle)); return std::string("ok"); }); }
-    if (verb == "picture" || verb == "inspect" || verb == "sections" || verb == "trace") {
+    if (verb == "picture" || verb == "inspect" || verb == "sections" || verb == "trace" || verb == "surfaces") {
         std::string path; std::getline(in >> std::ws, path);
         std::unique_lock l(g_pictureLock);
-        g_bind = verb == "trace" ? inspection::Bind::All :
+        g_bind = verb == "surfaces" ? inspection::Bind::Sides : verb == "trace" ? inspection::Bind::All :
                  verb == "sections" ? inspection::Bind::Body : inspection::Bind::None;
         g_inspect = verb != "picture";
         g_wait = g_noWait ? 1 : 300; g_age = 0; g_shown = g_view;
@@ -954,26 +1008,29 @@ static std::string command(const std::string &line) {
     }
     if (verb == "pose") {      // pose clear | pose <bone> <x> <y> <z>...   see pose.cpp
         std::string reply = pose::posing(in);
-        return onMainThread([&] { if (g_paused) g_lead = std::max(g_lead, 30); return reply; });      // hair and skirts settle into it
+        return onMainThread([&] { if (g_paused) leadUp(30); return reply; });      // hair and skirts settle into it
     }
     if (verb == "bones") return onMainThread(pose::bones);
     if (verb == "wet") return pose::wetting(in);       // wet off | wet <from rain> <from water> <up to>
     if (verb == "dropped") { std::lock_guard l(g_droppedLock); return std::exchange(g_dropped, ""); }
-    if (verb == "play") { u32 id; in >> id; return onMainThread([&] { g_paused = false; play(static_cast<u16>(id)); return std::string("ok"); }); }
+    if (verb == "play") {      // play <number> [once]      once: the game doesn't repeat it
+        u32 id; std::string how; in >> id >> how;
+        return onMainThread([&] { g_paused = false; g_lead = g_tries = 0; g_once = how == "once"; play(static_cast<u16>(id)); return std::string("ok"); });
+    }
     if (verb == "speed") { in >> g_speed; return "ok"; }
     if (verb == "pause") { bool on; in >> on; return onMainThread([&] {
-        if (on && !g_paused && !animations().empty()) { g_moment = timeOf(animations().back()); g_lead = 0; }
+        if (on && !g_paused && !animations().empty()) { g_moment = timeOf(shown(animations())); g_lead = g_tries = 0; }
         g_paused = on; return std::string("ok");
     }); }
     if (verb == "moment") {    // moment [<seconds> [<frames played up to it>]]     pauses there; returns the moment, the animation's length and number
         float moment; int lead = 1; bool go(in >> moment);
         if (!(in >> lead)) lead = 1;
         return onMainThread([&] {
-            if (go) { g_moment = moment; g_lead = std::max(g_lead, lead); g_paused = true; }
+            if (go) { g_moment = moment; leadUp(lead); g_paused = true; }
             auto playing = animations();
             if (playing.empty()) return std::string("0 0 0");
-            float now = timeOf(playing.back()), length = lengthOf(playing.back());
-            if (g_paused && g_lead) now = g_moment - floorf(g_moment / length) * length;        // where she is about to be, not how she gets there
+            float now = timeOf(shown(playing)), length = lengthOf(playing.back());
+            if (leading()) now = ending() ? std::min(g_moment, length) : g_moment - floorf(g_moment / length) * length;     // where she is about to be, not how she gets there
             return std::to_string(now) + " " + std::to_string(length) + " " + std::to_string(field<u16>(g_actor, 0xAA0));
         });
     }

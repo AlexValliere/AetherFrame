@@ -18,6 +18,20 @@ internal readonly record struct MotionSample(double Seconds, int Count, int Moti
         return new(time, Math.Max(1, (int)Math.Round(length * 30)), motion);
     }
 
+    /// <summary>For the caption of a picture.</summary>
+    public string Caption => $"frame {Frame} of 0–{Count - 1}";
+
+    /// <summary>What to say when a picture doesn't show what was asked for, or shows less than it seems to. Nothing if all is well.</summary>
+    /// <param name="asked">The words of the moment, as in "Kneel 40".</param>
+    /// <param name="once">The game doesn't repeat this animation, and no frame was named.</param>
+    public string? Remark(string asked, int motion, int frame, bool once)
+    {
+        if (Motion != motion) return $"{asked}: the engine played animation {Motion} in place of {motion}. The picture shows its frame {Frame}.";
+        if (frame >= Count) return $"{asked}: this animation has frames 0 to {Count - 1}, and the picture shows frame {Frame}.";
+        if (Frame != frame) return $"{asked}: the engine shows frame {Frame} in place of {frame}.";
+        return once && Count > 1 ? $"{asked}: the picture shows frame 0, before anything has moved. Name another: this animation has frames 0 to {Count - 1}." : null;
+    }
+
     public static string Seek(int frame, bool first) =>
         FormattableString.Invariant($"moment {frame / 30.0:R} {(first ? 80 : 1)}");
 

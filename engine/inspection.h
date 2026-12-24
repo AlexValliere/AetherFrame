@@ -6,7 +6,7 @@
 
 namespace inspection {
     enum Surface : unsigned { Other, Body, Face, Garment };
-    enum class Bind { None, Body, All };
+    enum class Bind { None, Body, All, Sides };     // Sides: all, and which sides of each draw show
     void begin(Bind mode);
     bool recording();
     void keep(ID3D11DeviceContext *context, ID3D11VertexShader *shader, unsigned count,

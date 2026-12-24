@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 
 namespace AetherFrame;
@@ -95,15 +96,32 @@ internal sealed class SurfaceIndex
     public bool Hit(Vector3 origin, Vector3 direction, Vector3 facing, float limit, out float distance, out int piece)
         => Hit(origin, direction, facing, limit, out distance, out piece, out _);
 
+    /// <summary>A hit, and which piece it is on.</summary>
+    public readonly record struct Found(int Piece, float Distance, Intersection Hit);
+
+    /// <summary>The closest hit of every piece but one, by the same rule as Hit. What was in the list is replaced.</summary>
+    public void Hits(Vector3 origin, Vector3 direction, Vector3 facing, float limit, int except, List<Found> found, float agree = Agree)
+    {
+        found.Clear();
+        Hit(origin, direction, facing, limit, out _, out _, out _, except: except, all: found, agree: agree);
+    }
+
+    /// <summary>Surfaces face the same way when the dot product of their normals is above this.</summary>
+    const float Agree = .1f;
+
+    /// <param name="only">Look for this piece alone, if it isn't -1.</param>
+    /// <param name="except">Pass through this piece.</param>
+    /// <param name="all">Takes the closest hit of each piece. The closest of all is then not looked for.</param>
+    /// <param name="agree">How well the normals must agree, as their dot product.</param>
     public bool Hit(Vector3 origin, Vector3 direction, Vector3 facing, float limit,
-        out float distance, out int piece, out Intersection hit)
+        out float distance, out int piece, out Intersection hit, int only = -1, int except = -1, List<Found>? all = null, float agree = Agree)
     {
         distance = limit;
         piece = -1;
         hit = default;
         if (faces.Length == 0 || !(limit >= 0)) return false;
         Vector3 inverse = Vector3.One / direction;
-        float threshold = .1f * facing.Length();
+        float threshold = agree * facing.Length();
         bool found = false;
         // Depth-first traversal defers at most one sibling per level.
         Span<int> pending = stackalloc int[MaxDepth + 1];
@@ -123,6 +141,7 @@ internal sealed class SurfaceIndex
             for (int i = node.First; i < node.First + node.Count; i++)
             {
                 ref readonly var t = ref faces[i];
+                if (only >= 0 && t.Piece != only || except >= 0 && t.Piece == except) continue;
                 Vector3 ab = t.B - t.A, ac = t.C - t.A;
                 Vector3 p = Vector3.Cross(direction, ac);
                 float det = Vector3.Dot(ab, p);
@@ -137,6 +156,14 @@ internal sealed class SurfaceIndex
                 if (!(d >= 0 && d <= distance)) continue;
                 Vector3 normal = (1 - u - v) * t.NA + u * t.NB + v * t.NC;
                 if (!(Vector3.Dot(normal, facing) > threshold * normal.Length())) continue;
+                if (all != null)
+                {
+                    int known = 0;
+                    while (known < all.Count && all[known].Piece != t.Piece) known++;
+                    if (known == all.Count) all.Add(new(t.Piece, d, new(t.Index, u, v)));
+                    else if (d < all[known].Distance) all[known] = new(t.Piece, d, new(t.Index, u, v));
+                    continue;
+                }
                 distance = d;
                 piece = t.Piece;
                 hit = new(t.Index, u, v);

@@ -1197,7 +1197,7 @@ public partial class MainWindow : Window
     {
         if (following || Motions.SelectedItem is not Motion motion) return;
         over.Ring("");
-        Send($"play {motion.Id}");
+        Send(Lists.Play(motion.Id));
         ShowPaused(false);
         ShowMarks();
         Track();
@@ -1221,19 +1221,20 @@ public partial class MainWindow : Window
 
     bool asking;                // the engine still owes an answer. A slow scene must not build up a queue of questions
     int turns;                  // of the clock
+    int seeks;                  // moments chosen on the timeline. An answer from before the last one would undo it
 
     /// <summary>Moves the timeline with the animation, and shows which one it is when the keys change it.</summary>
     async void Follow()
     {
         if (asking) return;
         asking = true;
-        int start = starts;
+        int start = starts, sought = seeks;
         try
         {
             if (rotation.IsRunning) await AdvanceSweep();
             string reply = await engine.Ask("moment");
             if (++turns % 8 == 0) await WatchView();
-            if (start != starts || !clock.IsEnabled || reply == "0 0 0" || reply.StartsWith("error")) return;
+            if (start != starts || sought != seeks || !clock.IsEnabled || reply == "0 0 0" || reply.StartsWith("error")) return;
             MotionSample now;
             try { now = MotionSample.Parse(reply); }
             catch (InvalidDataException) { return; }
@@ -1272,6 +1273,8 @@ public partial class MainWindow : Window
     void OnFrame(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (following) return;
+        seeks++;
+        FrameLabel.Text = $"Frame {Frame.Value:0} of {Frame.Maximum:0}";
         ShowPaused(true);
         over.Ring("");
         Send(FormattableString.Invariant($"moment {Frame.Value / 30}"));

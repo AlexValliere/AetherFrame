@@ -14,7 +14,14 @@ internal sealed class FitMap
     public record Piece(Surface Kind, Vertex[] Vertices)
     {
         public Vector3[]? Bind { get; init; }
+        /// <summary>The sides that the game shows. Older captures don't say, and count as if it showed both.</summary>
+        public Sides Shown { get; init; } = Sides.Front | Sides.Back;
     }
+    /// <summary>A material can hide the backs of its triangles. CounterClockwise says which way round the front is.</summary>
+    [Flags]
+    public enum Sides : byte { Front = 1, Back = 2, CounterClockwise = 4 }
+    /// <summary>As many corners as engine/inspection.cpp keeps.</summary>
+    public const int MaxVertices = 6000000;
     // Keep interpolation weights instead of a second copy of positions and normals per pixel.
     public readonly record struct Pixel(Vector3 Weights, float InverseW, int Draw, int Triangle);
     public readonly record struct Hit(int Draw, int Triangle, Vector3 Barycentric, Vector3 Position, Vector3 Normal);
@@ -61,13 +68,14 @@ internal sealed class FitMap
         using var input = File.OpenRead(file);
         using var reader = new BinaryReader(input);
         var magic = reader.ReadBytes(4).AsSpan();
-        bool bodyOnly = magic.SequenceEqual("AFI2"u8), allSources = magic.SequenceEqual("AFI3"u8);
+        bool sides = magic.SequenceEqual("AFI4"u8);
+        bool bodyOnly = magic.SequenceEqual("AFI2"u8), allSources = sides || magic.SequenceEqual("AFI3"u8);
         if (!bodyOnly && !allSources && !magic.SequenceEqual("AFI1"u8))
             throw new InvalidDataException("Unknown inspection format.");
         int count = reader.ReadInt32();
         if (count is <= 0 or > 16384) throw new InvalidDataException("Invalid inspection draw count.");
         Piece[] pieces = new Piece[count];
-        int remaining = 3000000;
+        int remaining = MaxVertices;
         for (int i = 0; i < count; ++i)
         {
             var kind = (Surface)reader.ReadInt32();
@@ -94,6 +102,9 @@ internal sealed class FitMap
                     input.ReadExactly(MemoryMarshal.AsBytes(positions.AsSpan()));
                     pieces[i] = pieces[i] with { Bind = positions };
                 }
+        if (sides)
+            for (int i = 0; i < count; ++i)
+                pieces[i] = pieces[i] with { Shown = reader.ReadByte() is > 0 and < 8 and var shown ? (Sides)shown : throw new InvalidDataException("Invalid inspection sides.") };
         if (input.Position != input.Length) throw new InvalidDataException("Incorrect inspection length.");
         return pieces;
     }
@@ -124,7 +135,7 @@ internal sealed class FitMap
                     if (kind == Surface.Face) region = "face";
                     if (region != null) RegionTriangles[region] = RegionTriangles.GetValueOrDefault(region) + 1;
                 }
-                Raster(a, b, c, k, i / 3, region);
+                Raster(a, b, c, k, i / 3, width, height, Visible, Regions, region);
                 if (sections != null) continue;
                 if (clearance ? IsSkin(kind) : kind == Surface.Garment)
                     opposite.Add(new(a.Place, b.Place, c.Place, a.Normal, b.Normal, c.Normal, k, i / 3));
@@ -284,17 +295,19 @@ internal sealed class FitMap
 
     // Screen coordinates come straight from the game's vertex shader, including camera jitter.
     // Interpolate camera-relative position and normal with perspective-correct weights.
-    void Raster(in Vertex a, in Vertex b, in Vertex c, int draw, int triangle, string? region)
+    internal static void Raster(in Vertex a, in Vertex b, in Vertex c, int draw, int triangle, int width, int height, Pixel[] visible,
+        string?[]? regions = null, string? region = null, Sides shown = Sides.Front | Sides.Back)
     {
-        Vector2 Project(Vector4 p) => new((1 + p.X / p.W) * Width / 2 - .5f, (1 - p.Y / p.W) * Height / 2 - .5f);
+        Vector2 Project(Vector4 p) => new((1 + p.X / p.W) * width / 2 - .5f, (1 - p.Y / p.W) * height / 2 - .5f);
         if (a.Clip.W <= 0 || b.Clip.W <= 0 || c.Clip.W <= 0) return;
         var p = Project(a.Clip); var q = Project(b.Clip); var r = Project(c.Clip);
         var low = Vector2.Max(Vector2.Zero, Vector2.Min(p, Vector2.Min(q, r)));
-        var high = Vector2.Min(new Vector2(Width - 1, Height - 1), Vector2.Max(p, Vector2.Max(q, r)));
+        var high = Vector2.Min(new Vector2(width - 1, height - 1), Vector2.Max(p, Vector2.Max(q, r)));
         if (low.X > high.X || low.Y > high.Y) return;
         Vector2 u = q - p, v = r - p;
         float det = u.X * v.Y - u.Y * v.X;
         if (!float.IsFinite(det) || Math.Abs(det) < 1e-8f) return;
+        if ((shown & (det > 0 != shown.HasFlag(Sides.CounterClockwise) ? Sides.Front : Sides.Back)) == 0) return;
         for (int y = (int)MathF.Ceiling(low.Y); y <= high.Y; y++)
         for (int x = (int)MathF.Ceiling(low.X); x <= high.X; x++)
         {
@@ -303,11 +316,33 @@ internal sealed class FitMap
             if (s < 0 || t < 0 || s + t > 1) continue;
             float wa = (1 - s - t) / a.Clip.W, wb = s / b.Clip.W, wc = t / c.Clip.W;
             float scale = wa + wb + wc;
-            ref var pixel = ref Visible[y * Width + x];
+            ref var pixel = ref visible[y * width + x];
             if (scale <= pixel.InverseW) continue;
-            if (Regions != null) Regions[y * Width + x] = region;
+            if (regions != null) regions[y * width + x] = region;
             pixel = new(new(wa, wb, wc), scale, draw, triangle);
         }
+    }
+
+    /// <summary>The surface that the game shows at each pixel.</summary>
+    /// <param name="sides">Which sides of a triangle count, from its draw, its number there and the sides that the game shows.</param>
+    internal static Pixel[] Surfaces(int width, int height, Piece[] pieces, Func<int, int, Sides, Sides>? sides = null)
+    {
+        var seen = new Pixel[checked(width * height)];
+        for (int k = 0; k < pieces.Length; k++)
+        {
+            var v = pieces[k].Vertices;
+            var shown = pieces[k].Shown;
+            for (int i = 0; i < v.Length; i += 3) Raster(v[i], v[i + 1], v[i + 2], k, i / 3, width, height, seen, shown: sides?.Invoke(k, i / 3, shown) ?? shown);
+        }
+        return seen;
+    }
+
+    /// <summary>Whether a triangle that is seen shows its front.</summary>
+    internal static bool IsFront(in Vertex a, in Vertex b, in Vertex c, Sides shown)
+    {
+        static Vector2 Flat(Vector4 p) => new(p.X / p.W, -p.Y / p.W);
+        Vector2 p = Flat(a.Clip), u = Flat(b.Clip) - p, v = Flat(c.Clip) - p;
+        return u.X * v.Y - u.Y * v.X > 0 != shown.HasFlag(Sides.CounterClockwise);
     }
 
     // Keep even one-pixel contacts. Their centre can disappear at a different camera angle.
@@ -392,5 +427,5 @@ internal sealed class Sight
         }
     }
     public string Little => string.Join(", ", known.Except(Unseen).Select(s => FormattableString.Invariant($"only {map.Worn[s].Within * 100:0.#}% of the {Said([s])}")));
-    static string Said(string[] slots) => string.Join(", ", slots.Select(s => $"{Names.GetValueOrDefault(s, s)} ({s})"));
+    internal static string Said(string[] slots) => string.Join(", ", slots.Select(s => $"{Names.GetValueOrDefault(s, s)} ({s})"));
 }

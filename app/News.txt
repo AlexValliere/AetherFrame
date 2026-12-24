@@ -1,3 +1,10 @@
+1.6
+Cloth through cloth, in Check fit, marks where one layer of the clothes comes through another, such as a strap through its band.
+Backs of surfaces, in Check fit, marks what is inside out, and holes where a surface turns its back.
+Walk and Run go left and right too, and Walk goes back. These bend the waist and the neck.
+Kneel, Bow, Clap and others that play once now stop at exactly the frame you ask for.
+pictures.cmd has all of this: --materials Cloth and Backs. AGENTS.md explains them.
+
 1.5
 Around an opening, in Check fit, measures how a collar, an armhole or a hem sits, all the way round.
 It shows the closest and the widest place in mm, and where the edge is inside the skin.

@@ -51,12 +51,12 @@ internal static class FitCheck
         using var measure = new Measuring(ask, mesh, Moments.Length * Sides.Length, progress);
         await ask("pose clear");
         // Clothes that were changed just before have to be there first
-        await ask($"play {Moments[0].Motion}");
+        await ask(Lists.Play(Moments[0].Motion));
         await ask(MotionSample.Seek(0, true));
         for (int m = 0; m < Moments.Length; m++)
         {
             var moment = Moments[m];
-            await ask($"play {moment.Motion}");
+            await ask(Lists.Play(moment.Motion));
             await ask(MotionSample.Seek(moment.Frame, true));
             for (int s = 0; s < Sides.Length; s++)
             {

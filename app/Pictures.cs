@@ -40,7 +40,8 @@ static class Pictures
           --before-options [<group=option>...]  choose the earlier outfit independently. With no choices, use its defaults.
           --regression [suite.json]  compare both packages with a saved suite or the built-in dress checks
           --repeat <count>          repeat both sides of each regression case 1 to 10 times
-          --moments <moment>...      an animation and a frame, as in "Sprint 14"
+          --moments <moment>...      an animation and a frame, as in "Sprint 14". Run left, Walk back and so on are there too.
+                                     Without a frame it is frame 0. Sheets say which frame each picture shows.
           --frames <first> <last>    inspect consecutive frames, inclusive, of each named animation in --moments
           --views <view>...          front, left, back, right or an angle,
                                      with Face, Shoulders, Chest, Hips or Feet to come closer, as in "back hips", or "@Saved camera".
@@ -61,7 +62,10 @@ static class Pictures
                                      with Clipping or Clearance. Includes hidden arcs. Loop numbers start at zero.
         pictures --openings-from <pose.fit> [<new.json> <draw> [loop]]
                                      list garment draws or measure one saved draw without starting the engine
-          --materials <name>...      Real, Parts (a colour for each piece), Grey, Mirror, Clipping, Clearance (mm + JSON) or Sections
+          --materials <name>...      Real, Parts (a colour for each piece), Grey or Mirror.
+                                     Or a check, with its numbers in JSON: Clipping (skin through clothes), Cloth (clothes
+                                     through clothes), Clearance (room under the clothes), Backs (inside out, or seen through)
+                                     or Sections (skin by body part)
           --skin <name>              Smooth (default), Game, Glowing, Matte, Natural
           --hair <name>              Game (unless told otherwise), or Natural, Glossy, Washed, WashedShiny or WashedMatte to draw every hair
           --place <name>             a place from the studio's Place list (default Studio)
@@ -528,7 +532,7 @@ static class Pictures
             throw new ArgumentException("Use --layers with two island IDs from --list-meshes.");
         if (displays.Contains(Display.Bend) && Given["bend"].Length == 0)
             throw new ArgumentException("Use --bend with strap IDs from --list-meshes.");
-        if ((source || keepFit && !displays.Any(d => d is Display.Layers or Display.Bend)) && !displays.Any(d => d is Display.Clipping or Display.Clearance))
+        if ((source || keepFit && !displays.Any(d => d is Display.Layers or Display.Bend or Display.Backs or Display.Cloth)) && !displays.Any(d => d is Display.Clipping or Display.Clearance))
             throw new ArgumentException("Choose --materials Clipping or Clearance for source inspection.");
         bool scan = Given["frames"].Length != 0;
         var moments = Given["moments"].Select(m =>
@@ -536,18 +540,18 @@ static class Pictures
             if (scan)
             {
                 var clip = Pick(Lists.Motions, m, c => c.Name);
-                return (Name: clip.Name, Motion: clip.Id, Line: "", Frame: 0, Exact: true);
+                return (Name: clip.Name, Motion: clip.Id, Line: "", Frame: 0, Exact: true, Once: false);
             }
             string line = MomentOf(m, out int id, out int frame, out bool exact);
-            return (Name: m, Motion: id, Line: line, Frame: frame, Exact: exact);
+            return (Name: m, Motion: id, Line: line, Frame: frame, Exact: exact, Once: Lists.Motions.Any(c => c.Once && c.Name.Equals(m, StringComparison.OrdinalIgnoreCase)));
         }).ToList();
         var (start, end) = scan ? MotionSample.Range(Given["frames"]) : (0, 0);
-        IEnumerable<(string Name, string Line, int Motion, int Frame, bool Exact, bool First)> Sequence()
+        IEnumerable<(string Name, string Line, int Motion, int Frame, bool Exact, bool First, bool Once)> Sequence()
         {
             foreach (var m in moments)
                 for (int i = start; i <= end; ++i)
                     yield return (scan ? $"{m.Name} {i:D4}" : m.Name, scan ? MotionSample.Seek(i, i == start) : m.Line,
-                        m.Motion, scan ? i : m.Frame, m.Exact, i == start);
+                        m.Motion, scan ? i : m.Frame, m.Exact, i == start, m.Once);
         }
         int steps = lightSteps.Length > 0 ? lightSteps.Length : Given["sweep"].Length == 0 ? 1 : int.Parse(Given["sweep"][0]);
         IEnumerable<(double Degrees, string Label)> Angles()
@@ -600,7 +604,7 @@ static class Pictures
             return Pieces(version.Outfits, given, onlySet, headOnly, given == 0 ? design?.Gear : null);
         }
         // Clothes that nobody puts on have no faults either
-        if (!listMeshes && (suite != null || displays.Any(d => d is Display.Clipping or Display.Clearance)) && sessions.Any(s => HeadOnly(s.Name, s.Look)) &&
+        if (!listMeshes && (suite != null || displays.Any(d => d is Display.Clipping or Display.Clearance or Display.Backs or Display.Cloth)) && sessions.Any(s => HeadOnly(s.Name, s.Look)) &&
             versions.All(v => Checked(v, true).Length == 0 && Checked(v, false).Length > 0))
             throw new ArgumentException("Only head gear is worn here, and there is none, so nothing can be measured. " +
                 (Given["faces"].Length > 0 ? "Use --bodies for whole outfits." : Given["head-only"].Length > 0 ? "Leave --head-only out." :
@@ -669,6 +673,8 @@ static class Pictures
             List<string> names = [];
             HashSet<string> inspections = [], rendered = [], unmasked = [];     // unmasked: what matters is close to the head
             Dictionary<string, double[]> heads = [];
+            Dictionary<string, string> frames = [];         // which frame of the animation each picture shows
+            HashSet<string> remarks = [];
             bool hat = versions.SelectMany(v => v.Outfits).Where(o => design?.Outfits.Any(d => d.Name == o.Name) != true).SelectMany(o => o.Dyes).Any(d => d.Piece is "Head" or "Earrings" or "Necklace");
             foreach (var version in versions)
                 foreach (var display in displays)
@@ -680,8 +686,9 @@ static class Pictures
                         bool headOnly = HeadOnly(session.Name, look);
                         var selection = selections.GetValueOrDefault((version.Name, session.Name));
                         bool layers = display == Display.Layers, bend = display == Display.Bend, fit = display is Display.Clipping or Display.Clearance;
-                        bool inspect = layers || bend || fit || display == Display.Sections;
-                        bool trace = layers || bend || fit, kept = layers || bend || fit && (source || keepFit || opening != null);
+                        bool surfaces = display is Display.Backs or Display.Cloth;
+                        bool inspect = layers || bend || fit || surfaces || display == Display.Sections;
+                        bool trace = layers || bend || fit || surfaces, kept = layers || bend || surfaces && keepFit || fit && (source || keepFit || opening != null);
                         string[] pieces = Checked(version, headOnly);
                         if (inspect) selection ??= new MeshVisibility();
                         if (selection != null) selection.TraceSources = trace;
@@ -704,7 +711,7 @@ static class Pictures
                             Ask(Pose.Command(pose.Turns));
                             foreach (var moment in Sequence())
                             {
-                                if (moment.First) Ask($"play {moment.Motion}");
+                                if (moment.First) Ask(Lists.Play(moment.Motion));
                                 Ask(moment.Line);
                                 foreach (var view in views[GearTables.RaceCode(look)])
                                 foreach (var angle in Angles())
@@ -746,18 +753,22 @@ static class Pictures
                                         if (!sweeps.TryGetValue(key, out var cycle)) sweeps[key] = cycle = [];
                                         cycle.Add((angle.Degrees, shot + ".png"));
                                     }
-                                    string verb = trace ? "trace" : inspect ? "sections" : "picture";
+                                    string verb = surfaces ? "surfaces" : trace ? "trace" : inspect ? "sections" : "picture";
                                     heads[name] = [.. Ask($"{verb} {Shot(shot)}").Split(' ').Select(n => double.Parse(n, CultureInfo.InvariantCulture))];
                                     string taken = "";
-                                    var sample = scan || kept ? MotionSample.Parse(Ask("moment")) : default;
-                                    if (scan || kept)
+                                    var sample = MotionSample.Parse(Ask("moment"));
+                                    frames[shot] = sample.Caption;
+                                    if (scan || kept && !surfaces)
                                     {
                                         taken = sample.Verify(moment.Motion, moment.Frame, moment.Exact);
                                         if (end >= sample.Count) throw new ArgumentException($"Last frame for animation {sample.Motion} is {sample.Count - 1}.");
                                     }
+                                    if (!scan && sample.Remark(moment.Name, moment.Motion, moment.Frame, moment.Once) is { } remark && remarks.Add(remark))
+                                        Console.WriteLine("Note: " + remark);
                                     FitOverlay? overlay = null;
                                     LayerShot? layer = null;
                                     BendShot? bent = null;
+                                    SurfaceOverlay? surface = null;
                                     if (inspect)
                                     {
                                         inspections.Add(name);
@@ -776,6 +787,15 @@ static class Pictures
                                             bendShots.Add(bent);
                                             Console.WriteLine($"{shot}   {bent.Summary}");
                                         }
+                                        else if (surfaces)
+                                        {
+                                            surface = new SurfaceOverlay(Shot(shot), display, selection!, pieces, leftOut);
+                                            surface.Save(Path.Combine(folder, shot + ".png"));
+                                            Console.WriteLine($"{shot}   {surface.Summary}");
+                                            foreach (string line in surface.Where.Take(8)) Console.WriteLine("      " + line);
+                                            if (surface.Where.Length > 8) Console.WriteLine($"      and {surface.Where.Length - 8} more, in the JSON file");
+                                            foreach (string line in surface.Not) Console.WriteLine("      " + line);
+                                        }
                                         else
                                         {
                                             overlay = new FitOverlay(Shot(shot), display == Display.Clearance, display == Display.Sections ? selection!.Sections : null,
@@ -791,7 +811,7 @@ static class Pictures
                                             if (fit && opening != null)
                                                 opening.Capture(Path.Combine(folder, shot + ".openings.json"), overlay.Map.Pieces, selection!.Sources, leftOut, overlay.Unseen);
                                         }
-                                        if (kept && fit && !scan) Save(Load(shot), Path.Combine(folder, shot + ", original.png"));
+                                        if (kept && (fit || surfaces) && !scan) Save(Load(shot), Path.Combine(folder, shot + ", original.png"));
                                         File.Delete(Shot(shot) + ".fit");
                                     }
                                     if (scan)
@@ -800,13 +820,13 @@ static class Pictures
                                         {
                                             Picture = shot + ".png", sample.Motion, sample.Frame, sample.Count, sample.Seconds,
                                             View = view.Name, Display = display.ToString(), Version = version.Name.TrimStart(',', ' '), LeftOut = leftOut,
-                                            Pixels = overlay?.Unmeasured == true ? null : display == Display.Sections ? overlay!.Map.RegionPixels.Values.Sum() :
+                                            Pixels = surface != null ? surface.Unmeasured ? null : surface.Pixels : overlay?.Unmeasured == true ? null : display == Display.Sections ? overlay!.Map.RegionPixels.Values.Sum() :
                                                 overlay?.Map.Clearance?.Pixels ?? overlay?.Map.Spots.Sum(s => s.Pixels),
                                             DistanceMm = layer?.Gap.DistanceMm, ContactPairs = layer?.Gap.ContactPairs,
                                             // Without the clothes in the picture, no pixels and 0 mm aren't a clean frame.
-                                            Unseen = overlay?.Unseen,
+                                            Unseen = surface?.Unseen ?? overlay?.Unseen,
                                             BendDegrees = bent?.Straps.Max(b => b.Worst.ChangeDegrees),
-                                            PeakMm = overlay == null || overlay.Unmeasured || display == Display.Sections ? (float?)null : overlay.Map.Clearance?.MaximumMm ?? overlay.Map.Spots.FirstOrDefault()?.Millimetres ?? 0
+                                            PeakMm = surface != null ? surface.Unmeasured ? null : surface.PeakMm : overlay == null || overlay.Unmeasured || display == Display.Sections ? (float?)null : overlay.Map.Clearance?.MaximumMm ?? overlay.Map.Spots.FirstOrDefault()?.Millimetres ?? 0
                                         });
                                         if (inspect && !layers && !bend) Save(Load(shot), Path.Combine(folder, shot + ", original.png"));
                                     }
@@ -848,7 +868,7 @@ static class Pictures
                 if (versions.Count > 1)
                     foreach (var shot in shots.Where(s => !rendered.Contains(s.Name))) Save(Load(shot.Name), Path.Combine(folder, shot.Name + ".png"));
                 string sheet = Path.Combine(folder, $"sheet {++sheets}.png");
-                Save(BitmapFrame.Create(Sheet(shots, folder)), sheet);
+                Save(BitmapFrame.Create(Sheet(shots, folder, frames)), sheet);
                 Console.WriteLine(sheet);
             }
             if (sweeps.Count != 0) Console.WriteLine(StripePlayer.Write(folder, sweeps, lightSteps.Length > 0));
@@ -957,12 +977,12 @@ static class Pictures
         png.Save(file);
     }
 
-    static RenderTargetBitmap Sheet((string Name, Int32Rect Part)[] shots, string folder)
+    static RenderTargetBitmap Sheet((string Name, Int32Rect Part)[] shots, string folder, Dictionary<string, string> frames)
     {
         var (width, height) = Landscape ? (512, 288) : (390, 488);
         // Keep the angle and version in their own tile even for long camera names.
         var face = new Typeface("Segoe UI");
-        var captions = shots.Select(shot => new FormattedText(shot.Name, CultureInfo.InvariantCulture,
+        var captions = shots.Select(shot => new FormattedText($"{shot.Name}   ·   {frames[shot.Name]}", CultureInfo.InvariantCulture,
             FlowDirection.LeftToRight, face, 17, Brushes.White, 1)).ToArray();
         bool compact = captions.Any(c => c.Width > width - 16);
         if (compact)

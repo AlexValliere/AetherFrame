@@ -144,7 +144,7 @@ internal static class RegressionRun
                     var test = tests[t];
                     var c = test.Case;
                     await Ask(Pose.Command(test.Turns));
-                    await Ask($"play {test.Id}");
+                    await Ask(Lists.Play(test.Id));
                     for (int f = c.First; f <= c.Last; ++f)
                     {
                         await Ask(MotionSample.Seek(f, f == c.First));

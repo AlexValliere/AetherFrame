@@ -63,6 +63,8 @@ moment and the view, such as `Sprint 14, front hips.png`.
 | Which piece is this? | `--materials Real Parts` |
 | What did my change do? | `--before old.pmp` |
 | Does skin come through the cloth? | `--materials Real Clipping` |
+| Does one layer of the clothes come through another? | `--materials Real Cloth` |
+| Is a piece inside out, or is there a hole? | `--materials Real Backs` |
 | Which triangles meet there? | `--materials Clipping --source peak` |
 | Which triangles meet at each spot in the same picture? | `--materials Clipping --source all-spots` |
 | Does a collar or hem fit all the way round? | `--list-meshes`, then `--openings top.1.1` |
@@ -86,8 +88,12 @@ default. A wrong name lists the right ones.
 
 **Moments.** `--moments Idle "On a chair" "On the ground" "Run 5" "Sprint 4" "Sprint 14"`.
 A moment is an animation and a frame, 30 a second, counted from 0. Others include Walk, Jump,
-"In the air", Kneel, Bow, Stretch, "Pose 1" to "Pose 6" and the dances. Without a frame, one that
-doesn't repeat, such as Bow, can be some frames further. `--openings` and `--source` then say at which one it was taken.
+"In the air", Kneel, Bow, Stretch, "Pose 1" to "Pose 6" and the dances, and "Walk left", "Walk right", "Walk back",
+"Run left" and "Run right", which bend the waist and the neck as nothing else does.
+A name alone is frame 0. For `Jump`, `Kneel` or `Bow` that is before anything has moved, so give a number, such as `"Kneel 40"`.
+The sheet says at the top of each picture which frame it shows. Where that isn't the one you asked for, the run prints a `Note:`.
+With `--source`, `--openings`, `--layers`, `--bend`, or Clipping and Clearance pictures kept with `--keep-fit`, a frame past the end
+stops the run instead.
 `--moments Sprint --frames 10 15` takes every frame from 10 to 15 and writes their exact
 times in `timeline.json`.
 
@@ -128,7 +134,7 @@ shiny surfaces. `--light 90` turns the light. For pictures to show, `--render-sc
 takes them larger and `--landscape` takes 16:9.
 
 **Materials.** `Real` is the outfit as it is. `Parts` gives each piece its own colour. `Grey`
-shows the shape alone, `Mirror` shows dents. `Clipping`, `Clearance` and `Sections` measure.
+shows the shape alone, `Mirror` shows dents. `Clipping`, `Cloth`, `Backs`, `Clearance` and `Sections` measure.
 Several can follow each other: `--materials Real Parts Mirror`. The skin has the studio's
 Smooth look. `--skin Game` shows it as the game does, to compare with a screenshot or to judge a
 seam between skin and cloth.
@@ -171,9 +177,49 @@ each body part under `Regions`, with depth and piece. Their `X` and `Y` are what
 next to nothing was checked. In the JSON files `Pixels` is `null` when nothing was measured. In
 `timeline.json`, `Unseen` is `true` for a picture without the clothes, or with hardly any of them, also where
 `Pixels` is 0: don't count it as clean. In the `.json` of a picture, `Unseen` lists the slots that nobody sees.
+Cloth and Backs differ in both: see below.
 
 No colour in one view means only that. Check the poses that stretch the piece: sitting for
 skirts and hips, `Sprint 4` and `Sprint 14` for legs, `Arms up` for tops.
+
+### Cloth: one layer through another
+
+`--materials Cloth` colours each pixel where a piece is seen that another one should cover, such as a bra strap in front of the
+neckband. The resting model says which one belongs on top, so you name nothing and check the whole outfit at once.
+
+- Each line is one mesh through another, with its pixels, the depth in mm, and the two pieces at the deepest pixel.
+  `through itself` comes last: the cords of a net do that where the net folds, and it is often right.
+- `loose pixels not counted` are dots and lines one pixel thin along seams. Come closer to check stitches and thin cords.
+- `top.2, doubled piece 1` is cloth of the mesh `top.2` that has each triangle twice, as a front and a back in the same place. It
+  has no ID of its own: `--hide top.2` hides the whole mesh, and `--layers` can't measure it.
+- A piece that is on the wrong side at rest too isn't found, nor is a fold through its own piece. Look at Idle yourself.
+- Only pieces that lie over each other at rest, within 30 mm, are compared, and only down to 20 mm deep. A cuff or a glove that goes
+  through a skirt isn't found, nor what is behind see-through cloth. Look at those in `Real`.
+- Where you look at the inside of open cloth, as into a skirt from below, layers can be missed. Look at the same place from outside.
+- `are made for different people, so not compared`: those two models have no common resting pose. Look at that seam yourself.
+- It finds what sticks out in the picture. Take the views and poses that stretch the place, "Run left 3" for example.
+- The `.json` of the picture has each pair of pieces under `Crossings`, in `Pairs`, with `X` and `Y` of the deepest pixel. For Cloth
+  and Backs, `NotInPicture` and `SeeThroughOrHidden` list the slots that weren't checked, and in `timeline.json` `Unseen` is `true`
+  only when none of the clothes is seen: look at the picture where just an edge of them is in it.
+
+### Backs: inside out
+
+`--materials Backs` marks in pink where the back of a surface is seen, in orange where the nearest surface turns its back and is
+left out, so that one sees through it, and in blue where the normals and the order of the corners disagree, so that light falls on
+it from the wrong side. Black cloth hides these faults from the eye. Check every new package once like this at Idle, from the front
+and from the back.
+
+`81% of it` is a share of what this picture shows of the piece, so what decides is where the colour lies:
+
+- On the outside of a piece: it is inside out. Pink or orange: turn its triangles round, and its normals with them if they point
+  inwards too. Blue: turn only the one of the two that is wrong. A lining is the exception: it faces in, so where it comes through
+  its cloth it is pink on the outside, up to 100 %. If `Cloth` marks the same place, correct that and turn nothing.
+- Where one looks into an open skirt, sleeve or collar, or at the back of a scarf: pink is right there, up to 100 %. Sitting shows
+  the inside of a skirt, for example. **Don't turn anything** before you have seen the outside of the piece marked in another view.
+- Orange there is a hole: give the cloth a lining, or let its material show both sides.
+
+`has a front and a back in the same place and shows both, so it may flicker`: let that material hide backs.
+The `.json` of the picture has each marked piece under `Backs`, in `Pieces`, with its share and one of its pixels.
 
 ### Source: from a pixel to the mesh
 
