@@ -328,6 +328,7 @@
                 <Button Style="{StaticResource Opens}" Content="Before and after" AutomationProperties.HelpText="Two versions, or any two packages" Click="OnRegression" />
                 <Button x:Name="RoomUnder" Style="{StaticResource Opens}" Content="Room under the cloth" AutomationProperties.HelpText="The space between cloth and skin, in mm" Tag="Clearance" Click="OnInspect" />
                 <Button x:Name="GapBetween" Style="{StaticResource Opens}" Content="Gap between two pieces" AutomationProperties.HelpText="Do they touch, and where" Click="OnLayers" />
+                <Button x:Name="AroundOpening" Style="{StaticResource Opens}" Content="Around an opening" AutomationProperties.HelpText="How a collar or a hem sits, all the way round" Click="OnOpenings" />
                 <Button Style="{StaticResource Opens}" Content="Skin by body part" AutomationProperties.HelpText="Names every part, left and right" Tag="Sections" Click="OnInspect" />
                 <Button Style="{StaticResource Opens}" Content="Smooth surface" AutomationProperties.HelpText="Stripes run over the clothes and show dents" Click="OnStripes" />
                 <Button Style="{StaticResource Opens}" Content="Hide parts" AutomationProperties.HelpText="Of the clothes and of the skin" Click="OnMeshes" />

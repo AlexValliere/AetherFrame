@@ -57,13 +57,20 @@ internal sealed record ContactSource(int X, int Y, string Mode, ContactSource.Si
         return best;
     }
 
+    public static bool AllSpots(string[] args) =>
+        args is [var word] && word.Equals("all-spots", StringComparison.OrdinalIgnoreCase);
+
     public static int Pixel(string[] args, int width, int height)
     {
         if (args is [var word] && word.Equals("peak", StringComparison.OrdinalIgnoreCase)) return -1;
         if (args is [var col, var row] && int.TryParse(col, out int x) && int.TryParse(row, out int y) &&
             (uint)x < width && (uint)y < height) return y * width + x;
-        throw new ArgumentException($"Use --source peak or --source X Y within 0–{width-1}, 0–{height-1}.");
+        throw new ArgumentException($"Use --source peak, --source X Y within 0–{width-1}, 0–{height-1}, or --source all-spots for Clipping.");
     }
+
+    const string Units = "Millimetres. Posed coordinates are camera relative. Rest is native model space. Pixel origin is top left. Indices start at zero. Packed weights use 255 per unit.";
+    const string Method = "Visible ray length and its projection onto the interpolated target normal. Only unique matches carry equipment IDs.";
+    static readonly JsonSerializerOptions Json = new() { IncludeFields = true, WriteIndented = true };
 
     public static void Save(string file, FitMap map, SourceLookup? index, int pixel)
     {
@@ -71,11 +78,30 @@ internal sealed record ContactSource(int X, int Y, string Mode, ContactSource.Si
         var report = new
         {
             map.Width, map.Height, Request = pixel < 0 ? "peak" : $"{pixel % map.Width} {pixel / map.Width}",
-            Units = "Millimetres. Posed coordinates are camera relative. Rest is native model space. Pixel origin is top left. Indices start at zero. Packed weights use 255 per unit.",
-            Method = "Visible ray length and its projection onto the interpolated target normal. Only unique matches carry equipment IDs. Null contact means unmeasured.",
+            Units, Method = Method + " Null contact means unmeasured.",
             MissingSlots = index?.MissingSlots, Contact = At(map, index, i)
         };
-        File.WriteAllText(file, JsonSerializer.Serialize(report, new JsonSerializerOptions { IncludeFields = true, WriteIndented = true }));
+        File.WriteAllText(file, JsonSerializer.Serialize(report, Json));
+    }
+
+    /// <summary>Trace the peak of each connected overlap on the very map used to draw it.
+    /// Neither the annotation limit on the image nor grouping by body part applies here.</summary>
+    public static void SaveSpots(string file, FitMap map, SourceLookup? index, string[] leftOut, Sight sight)
+    {
+        if (map.Clearance != null || map.Regions != null)
+            throw new ArgumentException("--source all-spots requires a Clipping map.");
+        var report = new
+        {
+            map.Width, map.Height, Request = "all-spots", Units,
+            Method = Method + " One peak per eight-connected overlap. Null Pixels means unmeasured. Zero means no overlap found in this view.",
+            MissingSlots = index?.MissingSlots, LeftOut = leftOut, sight.Unseen, sight.Unknown,
+            Pixels = sight.Unknown == "" ? map.Spots.Sum(s => s.Pixels) : (int?)null,
+            Contact = At(map, index, Peak(map)),
+            Spots = map.Spots.Select(s => new { Spot = s, Contact = At(map, index, s.Y * map.Width + s.X) })
+        };
+        // A noisy view can have thousands of single-pixel spots. Stream their corner tables.
+        using var output = File.Create(file);
+        JsonSerializer.Serialize(output, report, Json);
     }
 
     public string Describe()

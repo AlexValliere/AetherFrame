@@ -99,6 +99,8 @@ public partial class MainWindow
         else _ = Run(false);
     }
 
+    bool Naked => Worn.Count == 0 && !WornGear.Any(s => s.Item > 0);
+
     /// <summary>The slots of the clothes that are checked, as in sho.</summary>
     string[] Checked => Pictures.Pieces(Worn, 0, null, false, WornGear);
 
@@ -110,7 +112,7 @@ public partial class MainWindow
         if (!ready || !there || working || saving || motion && returning != null || needs.Count > 0) return;
         var close = through ? shown : null;
         (trouble, shown) = ("", null);
-        if (Worn.Count == 0 && !WornGear.Any(s => s.Item > 0))
+        if (Naked)
         {
             trouble = "There are no clothes to check. Put an outfit on first.";
             ShowCheck();
@@ -201,7 +203,7 @@ public partial class MainWindow
         bool runs = checking != null;
         Check.Content = runs ? "Stop" : result == null ? "Check fit" : "Check again";
         Check.IsEnabled = ready && there && (runs || !working && needs.Count == 0);
-        PictureOnly.IsEnabled = WholeMotion.IsEnabled = RoomUnder.IsEnabled = GapBetween.IsEnabled = EachFrame.IsEnabled = needs.Count == 0;
+        PictureOnly.IsEnabled = WholeMotion.IsEnabled = RoomUnder.IsEnabled = GapBetween.IsEnabled = AroundOpening.IsEnabled = EachFrame.IsEnabled = needs.Count == 0;
         Tools.IsEnabled = ready && there && returning == null;
         CheckBar.Visibility = runs || measuring ? Visibility.Visible : Visibility.Collapsed;
         if (!runs)
@@ -443,6 +445,23 @@ public partial class MainWindow
             finally { Send(MotionSample.Seek(now.Frame, true)); }
         }
         finally { try { temp.Delete(true); } catch (IOException ex) { System.Diagnostics.Trace.WriteLine(ex.Message); } }
+    });
+
+    void OnOpenings(object sender, RoutedEventArgs e) => _ = Still("Around an opening", async () =>
+    {
+        if (Naked) throw new InvalidOperationException("There are no clothes to measure. Put an outfit on first.");
+        string path = Path.Combine(Path.GetTempPath(), $"AetherFrame-{Guid.NewGuid():N}.bmp");
+        try
+        {
+            var choice = InspectionMeshes(true);
+            await Ask("trace " + path);
+            new OpeningDialog(path, choice.Sources) { Owner = this }.ShowDialog();
+        }
+        finally
+        {
+            File.Delete(path);
+            File.Delete(path + ".fit");
+        }
     });
 
     void OnRegression(object sender, RoutedEventArgs e) => Compare(outfits.Where(o => o.Worn).MaxBy(o => o.Since));

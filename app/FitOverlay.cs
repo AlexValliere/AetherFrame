@@ -154,6 +154,9 @@ internal sealed class FitOverlay
         return bitmap;
     }
 
+    public void SaveSpots(string path, SourceLookup? sources) =>
+        ContactSource.SaveSpots(path, Map, sources, LeftOut, sight);
+
     public void Save(string path)
     {
         using (var output = File.Create(path))

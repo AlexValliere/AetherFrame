@@ -27,6 +27,7 @@ internal partial class FitViewer : Window
             Next.IsEnabled = overlay.Map.Spots.Count > 0;
             if (overlay.Map.Spots.Count <= 1) Next.Content = "Peak";
             if (overlay.Map.Clearance is { Pixels: > 0 }) Next.IsEnabled = true;
+            if (overlay.Map.Spots.Count > 0) Every.Visibility = Visibility.Visible;
             SelectPixel(ContactSource.Peak(overlay.Map));
         }
         else Inspector.Visibility = Visibility.Collapsed;
@@ -98,6 +99,14 @@ internal partial class FitViewer : Window
         if (file.ShowDialog(this) != true) return;
         try { ContactSource.Save(file.FileName, overlay.Map, sources, selected); }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Could not save contact"); }
+    }
+
+    void OnEverySave(object sender, RoutedEventArgs e)
+    {
+        var file = new SaveFileDialog { Filter = "Contact JSON|*.json", FileName = $"{overlay.Mode}, every spot.json" };
+        if (file.ShowDialog(this) != true) return;
+        try { overlay.SaveSpots(file.FileName, sources); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Could not save the spots"); }
     }
 
     void OnGeometry(object sender, RoutedEventArgs e)

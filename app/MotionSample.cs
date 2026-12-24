@@ -29,6 +29,13 @@ internal readonly record struct MotionSample(double Seconds, int Count, int Moti
             throw new InvalidDataException($"Requested animation {motion} frame {frame}, but captured {Motion} frame {Frame} at {Seconds:F5} s.");
     }
 
+    /// <summary>An animation by its name alone means where it starts. One that doesn't loop can be a frame further when the picture is taken.</summary>
+    public string Verify(int motion, int frame, bool exact)
+    {
+        if (exact || Motion != motion || Frame == frame) { Verify(motion, frame); return ""; }
+        return $"Taken at frame {Frame}.";
+    }
+
     public static (int First, int Last) Range(string[] args)
     {
         if (args is not [var a, var b] || !int.TryParse(a, out int first) || first < 0 ||

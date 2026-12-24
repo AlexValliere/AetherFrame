@@ -25,7 +25,7 @@ Then:
 - **Outfits**: all clothes with their dyes and options, over the game's own gear if you like. Saved looks bring all of it back.
 - **Character**: haircut, face and body, skin, hair, poses, and rain or water on the character.
 - **Scene**: a sunset lake, a salon, a plain studio or a place of the game, with its weather, the time of day and ray-traced light.
-- **Check fit**: one button looks for skin that shows through in five poses from four sides, and brings you to the worst spots. More tools below it measure a whole motion, the room under the cloth, or two versions of an outfit.
+- **Check fit**: one button looks for skin that shows through in five poses from four sides, and brings you to the worst spots. More tools below it measure a whole motion, the room under the cloth, how a collar or a hem sits all the way round, or two versions of an outfit.
 - **My views**: stay on one shoe in every pose, look through a longer lens, or keep views of your own.
 - **Save picture**: in the shape of the window, 4:5, square or 16:9, and up to three times larger than on the screen.
 

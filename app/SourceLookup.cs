@@ -47,7 +47,13 @@ internal sealed class SourceLookup
 
     // Per-triangle scans need only the stable island ID. No per-query allocations.
     public string? PartId(Vector3 a, Vector3 b, Vector3 c) =>
-        faces.GetValueOrDefault(Ordered(a, b, c)).Source?.Part.Id;
+        PartOf(a, b, c)?.Id;
+
+    /// <summary>Whether at least one triangle of this part can be told apart.</summary>
+    public bool Knows(MeshParts.Part part) => faces.Values.Any(f => f.Source?.Part == part);
+
+    public MeshParts.Part? PartOf(Vector3 a, Vector3 b, Vector3 c) =>
+        faces.GetValueOrDefault(Ordered(a, b, c)).Source?.Part;
 
     public Face? Lookup(Vector3 a, Vector3 b, Vector3 c)
     {

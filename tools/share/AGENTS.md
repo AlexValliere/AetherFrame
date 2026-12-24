@@ -64,6 +64,8 @@ moment and the view, such as `Sprint 14, front hips.png`.
 | What did my change do? | `--before old.pmp` |
 | Does skin come through the cloth? | `--materials Real Clipping` |
 | Which triangles meet there? | `--materials Clipping --source peak` |
+| Which triangles meet at each spot in the same picture? | `--materials Clipping --source all-spots` |
+| Does a collar or hem fit all the way round? | `--list-meshes`, then `--openings top.1.1` |
 | How does one shoe look in every pose? | `--views "45 left foot" "90 left foot" --hide right` |
 | How much room is under the cloth? | `--materials Clearance` |
 | Did my fix break another pose? | `--before old.pmp --regression --repeat 2` |
@@ -84,7 +86,8 @@ default. A wrong name lists the right ones.
 
 **Moments.** `--moments Idle "On a chair" "On the ground" "Run 5" "Sprint 4" "Sprint 14"`.
 A moment is an animation and a frame, 30 a second, counted from 0. Others include Walk, Jump,
-"In the air", Kneel, Bow, Stretch, "Pose 1" to "Pose 6" and the dances.
+"In the air", Kneel, Bow, Stretch, "Pose 1" to "Pose 6" and the dances. Without a frame, one that
+doesn't repeat, such as Bow, can be some frames further. `--openings` and `--source` then say at which one it was taken.
 `--moments Sprint --frames 10 15` takes every frame from 10 to 15 and writes their exact
 times in `timeline.json`.
 
@@ -189,6 +192,46 @@ mesh, triangle and vertices, with their positions at rest and their bone weights
   smaller the more they are tilted to each other. Neither number is the amount to move the cloth
   by. Find the cause first: the pattern, the weights, or a missing cut in the skin.
 
+Use `--source all-spots` with Clipping to get the deepest pixel of every separate overlap,
+including single pixels. Read each `Spots[k].Contact` alongside `Spots[k].Spot`. The top-level
+`Contact` is still the overall peak. Null `Pixels` means unmeasured. Read `Unknown`, `LeftOut`
+and `Unseen`. Run Clearance separately.
+
+### Openings: collars, armholes and hems
+
+```powershell
+& $af "out\collar" "my-outfit.pmp" --openings top.1.1 --moments Idle --views "front Shoulders" --materials Real Clipping
+```
+
+Take the ID of a piece of the outer cloth from `--list-meshes`. The run measures from each open edge that
+closes to a ring to the nearest skin of the body and face, all the way round, also where the camera can't
+see it. It prints every ring, and the `.openings.json` beside the Clipping or Clearance picture has every point.
+
+- One run measures one piece, together with all pieces of the same mesh (`Group` in `meshes.json`, such as `top.1`).
+  A trim of another material is another mesh and has edges of its own. So measure the trim of a collar as well as
+  its cloth, each in a line of its own with `--jobs`.
+- Find your opening by its height, `Y` of `RestCentreMm`, and its length, `RestLengthMm`. `--openings top.1.1 0`
+  measures only the first ring of the list.
+- `ClosestMm` is the distance at the closest place. Below 0, the edge is inside the skin there. `InsideMm` is how much
+  of its length is more than 0.05 mm inside, and `Inside` marks those points in `Samples`. Go by these three.
+- Where skin presses into skin, as at the hips when sitting or sprinting or under a lowered arm, only a part of what is
+  inside is counted. `InsideMm` is the least it can be there, so look at the Clipping picture as well.
+- The size of `SignedMm` is always the distance to the skin, but its sign can be wrong: below 0 beside skin that was cut
+  away under the cloth or beside a fingertip, above 0 in a fold. `Inward`, `MinimumMm`, `MedianMm` and `MaximumMm` go by
+  that sign too. The closest place is the sample whose `SignedMm` has the size of `ClosestMm`.
+- `Unmeasured` counts points without skin within 100 mm, as on a wide skirt. Their `SignedMm` is `null`, and `MaximumMm`
+  leaves them out.
+- A large distance isn't always a gap. Where the skin was cut away under the cloth, the nearest skin is what is left
+  beside it. It can also be a hand or an arm close by. `Target` says where it is, and `RestMm` where the edge is.
+- Read `Problems`, and check that `FaceTriangles` isn't 0 for a collar. An edge that branches isn't in the list, which
+  says nothing about its fit. Cloth that has each triangle twice, as a front and a back in the same place, can't be measured.
+
+The numbers are the same from every side, so one view for each pose is enough. With `--keep-fit`, a run also saves
+each Clipping or Clearance picture as a `.fit` file, often of 40 MB. `& $af --openings-from pose.fit` lists the clothes
+drawn in it by number, and `& $af --openings-from pose.fit new.json 12` measures number 12 without the engine. The
+run says which number the piece had. To find another one, add up the `Triangles` of its mesh in `meshes.json`. The
+numbers change from picture to picture.
+
 ### Regression: the same poses for two versions
 
 ```powershell
@@ -221,7 +264,7 @@ For checks of your own, give a file: `--regression suite.json`.
 its ID, such as `top.3.2` (slot, mesh and piece, counted from 1), its material, place and number of
 triangles. IDs belong to one build of one package with one set of options, so list them again after
 a change. With `--before` it writes one list for each version. If the IDs of the earlier one differ,
-give them with `--before-layers` and `--before-hide`. For `--bend`, run each version by itself then.
+give them with `--before-layers` and `--before-hide`. For `--bend` and `--openings`, run each version by itself then.
 
 `--layers top.5.8 top.5.15` measures the smallest gap between two pieces in each moment and
 writes `layers.json`. Zero can mean an intended seam, a touch or a crossing: look at the
@@ -340,7 +383,8 @@ Tell them about these when it helps. Some have no counterpart in `pictures.cmd`.
   animations, also in slow motion or frame by frame. The keyboard moves the character.
 - **Check fit** looks for skin that shows through in five poses from four sides, and brings the
   user to the worst spots. **Look closer** has the measurements above except `--bend`, to point at with
-  the mouse, and compares two packages.
+  the mouse, and compares two packages. **Around an opening** marks each collar, armhole or hem on the picture. **This
+  picture only** has **Save every spot…**, which is `--source all-spots`.
 - **My views** has **Left foot** and **Right foot**, which stay on that foot in every pose, and **Long lens**, which
   shows as much from further away. **Keep this view** saves a view by name, with its foot and its lens. Use it
   with `--views "@Name"`.

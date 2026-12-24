@@ -4,7 +4,7 @@ namespace AetherFrame;
 
 /// <summary>Unsigned Euclidean separation of two sets of posed triangles in millimetres.
 /// Both sides of every face count, including faces hidden from the camera.</summary>
-internal static class LayerDistance
+internal static partial class LayerDistance
 {
     public readonly record struct Triangle(Vector3 A, Vector3 B, Vector3 C, int Draw, int Face);
     public sealed record Result(double DistanceMm, Triangle First, Triangle Second,
@@ -85,6 +85,12 @@ internal static class LayerDistance
         return x*x + y*y + z*z;
     }
 
+    internal static bool Usable(Triangle triangle)
+    {
+        double n = new Face(triangle).Normal.Length2;
+        return n > 0 && double.IsFinite(n);
+    }
+
     sealed class Tree
     {
         public readonly Triangle[] Faces;
@@ -94,11 +100,7 @@ internal static class LayerDistance
         public Tree(Triangle[] faces, string parameter)
         {
             ArgumentNullException.ThrowIfNull(faces, parameter);
-            Faces = Array.FindAll(faces, static t =>
-            {
-                var n = new Face(t).Normal;
-                return n.Length2 > 0 && double.IsFinite(n.Length2);
-            });
+            Faces = Array.FindAll(faces, Usable);
             if (Faces.Length == 0)
                 throw new ArgumentException("No finite, non-degenerate triangles in the selected surface.", parameter);
             Nodes = new Node[2 * Faces.Length];
@@ -245,18 +247,23 @@ internal static class LayerDistance
                 }
             }
 
-            // Includes containment in a coplanar face. For an outside
-            // projection the nearest point lies on one of the three edges.
-            var projection = p - b.Normal * (d / b.Normal.Length2);
-            if (b.Contains(projection)) best.Consider(p, projection, reverse);
-            else for (int j = 0; j < 3; j++)
-            {
-                var start = b[j];
-                var edge = b[(j + 1) % 3] - start;
-                double t = Math.Clamp((p - start).Dot(edge) / edge.Length2, 0, 1);
-                best.Consider(p, start + edge*t, reverse);
-            }
+            Corner(p, b, d, reverse, ref best);
             if (best.Squared == 0) return;
+        }
+    }
+
+    // Includes containment in a coplanar face. For an outside
+    // projection the nearest point lies on one of the three edges.
+    static void Corner(V p, in Face b, double d, bool reverse, ref Pair best)
+    {
+        var projection = p - b.Normal * (d / b.Normal.Length2);
+        if (b.Contains(projection)) best.Consider(p, projection, reverse);
+        else for (int j = 0; j < 3; j++)
+        {
+            var start = b[j];
+            var edge = b[(j + 1) % 3] - start;
+            double t = Math.Clamp((p - start).Dot(edge) / edge.Length2, 0, 1);
+            best.Consider(p, start + edge*t, reverse);
         }
     }
 }

@@ -1,0 +1,66 @@
+<Window x:ClassModifier="internal" x:Class="AetherFrame.OpeningDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Around an opening" Icon="icon.ico" Width="1120" Height="820" MinWidth="820" MinHeight="525"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner" Background="#11161C">
+  <DockPanel>
+    <Border DockPanel.Dock="Top" Background="#20262F" Padding="16,12">
+      <StackPanel>
+        <TextBlock Text="Around an opening" Foreground="White" FontSize="18" FontWeight="SemiBold"/>
+        <TextBlock Foreground="#C0CFDC" FontSize="13" TextWrapping="Wrap" Margin="0,2,0,10"
+                   Text="Measures from the open edges of a piece, such as a collar, an armhole or a hem, to the nearest skin. It goes all the way round, also behind the character."/>
+        <DockPanel>
+          <Label Target="{Binding ElementName=Sheets}" Content="_Piece" VerticalAlignment="Center" Padding="0,0,10,0"/>
+          <CheckBox x:Name="Source" DockPanel.Dock="Right" Content="Original frame" VerticalAlignment="Center" Margin="20,0,0,0" Click="OnOriginal"/>
+          <ComboBox x:Name="Sheets" SelectionChanged="OnSheet" HorizontalContentAlignment="Stretch" AutomationProperties.Name="Piece">
+            <ComboBox.ItemTemplate>
+              <DataTemplate>
+                <DockPanel>
+                  <TextBlock DockPanel.Dock="Right" Text="{Binding Triangles, StringFormat={}{0:N0} tris}" Foreground="#C0CFDC" FontSize="12" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                  <TextBlock DockPanel.Dock="Left" FontFamily="Consolas" Text="{Binding Part.Id}" Foreground="#A5DFDE" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                  <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+        </DockPanel>
+      </StackPanel>
+    </Border>
+    <Border DockPanel.Dock="Bottom" Background="#20262F" Padding="16,12">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Content="Close" IsCancel="True" MinWidth="87" Margin="8,0,0,0"/>
+        <Button x:Name="Save" DockPanel.Dock="Right" Content="_Save report…" IsEnabled="False" Click="OnSave"
+                ToolTip="Save the measurements of these openings, with this picture and the original beside them"/>
+        <ScrollViewer MaxHeight="64" VerticalAlignment="Center" VerticalScrollBarVisibility="Auto" Margin="0,0,10,0">
+          <TextBlock x:Name="Status" Foreground="#DDE8EF" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        </ScrollViewer>
+      </DockPanel>
+    </Border>
+    <Grid Margin="12">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="446"/><ColumnDefinition/>
+      </Grid.ColumnDefinitions>
+      <DockPanel>
+        <TextBlock DockPanel.Dock="Bottom" FontSize="12" Foreground="#C0CFDC" TextWrapping="Wrap" Margin="2,8,2,0"
+                   Text="From the top down, in mm. Height and length are those of the piece at rest. Below 0, the edge is inside the skin. The nearest skin counts, and that can also be a hand or an arm close by. Where limbs press together, more of the edge can be inside than shown. In the picture, orange is inside the skin, turquoise is outside, and grey has no skin within 100 mm. Dashes are behind something, and the ring is the closest place."/>
+        <DataGrid x:Name="Openings" IsReadOnly="True" AutoGenerateColumns="False" HeadersVisibility="Column"
+                  SelectionMode="Single" SelectionUnit="FullRow" SelectionChanged="OnOpening" GridLinesVisibility="None"
+                  CanUserReorderColumns="False" CanUserSortColumns="False" RowHeight="30"
+                  Background="#161D25" BorderBrush="#334150" AutomationProperties.Name="Openings of this piece">
+          <DataGrid.Resources>
+            <Style x:Key="Cell" TargetType="TextBlock"><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="8,0,4,0"/></Style>
+          </DataGrid.Resources>
+          <DataGrid.Columns>
+            <DataGridTextColumn ElementStyle="{StaticResource Cell}" Header="Height" Binding="{Binding Height}" Width="72"/>
+            <DataGridTextColumn ElementStyle="{StaticResource Cell}" Header="Length" Binding="{Binding Length}" Width="72"/>
+            <DataGridTextColumn ElementStyle="{StaticResource Cell}" Header="Closest" Binding="{Binding Closest}" Width="74"/>
+            <DataGridTextColumn ElementStyle="{StaticResource Cell}" Header="Middle" Binding="{Binding Middle}" Width="74"/>
+            <DataGridTextColumn ElementStyle="{StaticResource Cell}" Header="Widest" Binding="{Binding Widest}" Width="74"/>
+            <DataGridTextColumn ElementStyle="{StaticResource Cell}" Header="In skin" Binding="{Binding InSkin}" Width="*"/>
+          </DataGrid.Columns>
+        </DataGrid>
+      </DockPanel>
+      <Image x:Name="Picture" Grid.Column="1" Margin="12,0,0,0" Stretch="Uniform" AutomationProperties.Name="The chosen opening, marked on the picture"/>
+    </Grid>
+  </DockPanel>
+</Window>

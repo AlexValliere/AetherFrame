@@ -1,3 +1,9 @@
+1.5
+Around an opening, in Check fit, measures how a collar, an armhole or a hem sits, all the way round.
+It shows the closest and the widest place in mm, and where the edge is inside the skin.
+This picture only, in Check fit, now saves every spot where skin shows through, in one file.
+pictures.cmd does both, with --openings and --source all-spots. AGENTS.md explains them.
+
 1.4
 AetherFrame no longer counts towards the two copies of FFXIV that can be open on one PC.
 Two runs of pictures.cmd can work at the same time, also while the studio is open. A third waits.

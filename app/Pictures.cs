@@ -55,7 +55,12 @@ static class Pictures
           --before-layers <id> <id>  previous island IDs if they changed between packages
           --bend <id>...             where the pose changes the bend of a strap or ribbon, over 6 mm, using IDs from --list-meshes
           --source peak|<x> <y>      write the source triangles, corner weights and both normal depths for Clipping or Clearance
+          --source all-spots         trace the deepest pixel of every separate overlap in Clipping, including single pixels
           --keep-fit                 retain the raw inspection geometry for offline replay (large files)
+          --openings <id> [loop]     measure closed edges of the draw containing this island, e.g. top.1.1, against Body and Face
+                                     with Clipping or Clearance. Includes hidden arcs. Loop numbers start at zero.
+        pictures --openings-from <pose.fit> [<new.json> <draw> [loop]]
+                                     list garment draws or measure one saved draw without starting the engine
           --materials <name>...      Real, Parts (a colour for each piece), Grey, Mirror, Clipping, Clearance (mm + JSON) or Sections
           --skin <name>              Smooth (default), Game, Glowing, Matte, Natural
           --hair <name>              Game (unless told otherwise), or Natural, Glossy, Washed, WashedShiny or WashedMatte to draw every hair
@@ -94,7 +99,7 @@ static class Pictures
 
     static Dictionary<string, string[]> Unspoken() => new()
     {
-        ["bend"] = [], ["full-wait"] = [],
+        ["bend"] = [], ["openings"] = [], ["full-wait"] = [],
         ["light-steps"] = [], ["render-scale"] = ["1"],
         ["lens"] = [], ["landscape"] = [], ["regression"] = [], ["repeat"] = [], ["layers"] = [], ["before-layers"] = [], ["source"] = [], ["keep-fit"] = [], ["sweep"] = [], ["camera"] = [], ["frames"] = [], ["list-meshes"] = [], ["hide"] = [], ["before-hide"] = [],
         ["faces"] = [], ["bodies"] = [], ["full-body"] = [], ["head-only"] = [], ["hide-tail"] = [], ["before-options"] = [], ["only-set"] = [],
@@ -153,6 +158,8 @@ static class Pictures
     public static int Run(string[] words)
     {
         Console.SetOut(new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true });
+        if (words.Length > 0 && words[0].Equals("--openings-from", StringComparison.OrdinalIgnoreCase))
+            return OpeningReport.Replay(words[1..]);
         string root = AppContext.BaseDirectory;
         if (words is ["--version"])
         {
@@ -300,8 +307,16 @@ static class Pictures
                 throw new ArgumentException("Give --before-layers two earlier IDs alongside --before and --layers.");
         }
         else Given["before-layers"] = Given["layers"];
-        if (words.Contains("--source", StringComparer.OrdinalIgnoreCase))
+        if (words.Contains("--source", StringComparer.OrdinalIgnoreCase) && !ContactSource.AllSpots(Given["source"]))
             ContactSource.Pixel(Given["source"], Width, Height);
+        if (words.Contains("--openings", StringComparer.OrdinalIgnoreCase))
+        {
+            if (words.Count(w => w.Equals("--openings", StringComparison.OrdinalIgnoreCase)) > 1) OpeningReport.Parse(["", "."]);
+            OpeningReport.Parse(Given["openings"]);
+            if (Given["list-meshes"].Length > 0) throw new ArgumentException("Run --list-meshes separately before --openings.");
+            if (!words.Contains("--materials", StringComparer.OrdinalIgnoreCase))
+                Given["materials"] = [.. Given["materials"], "Clipping"];
+        }
         if (Given["keep-fit"].Length > 1) throw new ArgumentException("--keep-fit takes no arguments.");
         if (words.Contains("--sweep", StringComparer.OrdinalIgnoreCase))
         {
@@ -310,7 +325,7 @@ static class Pictures
             if (Given["place"].Length > 0 && !Given["place"][0].Equals("Stripes", StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("--sweep uses the Stripes place.");
             Given["place"] = ["Stripes"];
-            if (Given["layers"].Length == 0 && Given["bend"].Length == 0 && !words.Contains("--materials", StringComparer.OrdinalIgnoreCase)) Given["materials"] = ["Mirror"];
+            if (Given["layers"].Length == 0 && Given["bend"].Length == 0 && Given["openings"].Length == 0 && !words.Contains("--materials", StringComparer.OrdinalIgnoreCase)) Given["materials"] = ["Mirror"];
         }
         if (lightSteps.Length > 0 || Given["sweep"].Length > 0)
         {
@@ -345,7 +360,7 @@ static class Pictures
             if (Given["before"].Length == 0 || Given[""].Length < 2)
                 throw new ArgumentException("Regression needs a candidate package and --before <package>.");
             foreach (string flag in new[] { "moments", "frames", "views", "camera", "lens", "materials", "pose", "sweep",
-                "source", "keep-fit", "layers", "bend", "faces", "bodies", "haircut", "list-meshes" })
+                "source", "keep-fit", "layers", "bend", "openings", "faces", "bodies", "haircut", "list-meshes" })
                 if (words.Contains("--" + flag, StringComparer.OrdinalIgnoreCase))
                     throw new ArgumentException($"--regression does not take --{flag}. Each case defines its own clipping views.");
             suite = RegressionSuite.Parse(Given["regression"] switch
@@ -364,17 +379,28 @@ static class Pictures
         return capture == null ? null : new(job.Name, Given, RenderScale, new(Width, Height), capture);
     }
 
+    /// <summary>Refuses a piece that can't be measured before the engine starts.</summary>
+    static void Measurable(string id, MeshVisibility worn, bool incomplete, string where)
+    {
+        var part = worn.Parts.FirstOrDefault(p => p.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+        if (part == null && incomplete) return;         // the run says what is missing
+        string? why = part == null ? "isn't there" : part.Region.Length > 0 ? "is skin" : worn.Hidden.Contains(part.Id) ? "is hidden" :
+            worn.Sources?.Knows(part) == false ? "has each triangle twice, as a front and a back in the same place" : null;
+        if (why != null) throw new ArgumentException($"{id}{where} {why}, so --openings can't measure it. Choose another piece of cloth from --list-meshes, with the same packages and options.");
+    }
+
     static T Pick<T>(IEnumerable<T> all, string name, Func<T, string> nameOf)
     {
         foreach (var one in all) if (nameOf(one).Equals(name, StringComparison.OrdinalIgnoreCase)) return one;
         throw new ArgumentException($"\"{name}\" isn't one of: {string.Join(", ", all.Select(nameOf).Distinct())}");
     }
 
-    static string MomentOf(string text, out int motion, out int frame)
+    static string MomentOf(string text, out int motion, out int frame, out bool exact)
     {
         int cut = text.LastIndexOf(' ');
         frame = 0;
-        if (!Lists.Motions.Any(m => m.Name.Equals(text, StringComparison.OrdinalIgnoreCase)) && cut > 0 && int.TryParse(text[cut..], out frame)) text = text[..cut];
+        exact = !Lists.Motions.Any(m => m.Name.Equals(text, StringComparison.OrdinalIgnoreCase)) && cut > 0 && int.TryParse(text[cut..], out frame);
+        if (exact) text = text[..cut];
         motion = Pick(Lists.Motions, text, m => m.Name).Id;
         return FormattableString.Invariant($"moment {frame / 30.0} 80");        // hair and skirts need a while to swing
     }
@@ -490,8 +516,14 @@ static class Pictures
         var wet = Given["wet"].Length == 0 ? null : Wetness.Parse(string.Join(' ', Given["wet"]));
         var displays = Given["materials"].Select(m => Enum.Parse<Display>(Pick(Enum.GetNames<Display>(), m, n => n))).ToList();
         bool keepFit = Given["keep-fit"].Length > 0;
+        var opening = Given["openings"].Length == 0 ? null : OpeningReport.Parse(Given["openings"]);
+        if (opening != null && !displays.Any(d => d is Display.Clipping or Display.Clearance))
+            throw new ArgumentException("Choose --materials Clipping or Clearance for --openings.");
         bool source = Given["source"].Length > 0;
-        int sourcePixel = source ? ContactSource.Pixel(Given["source"], Width, Height) : -1;
+        bool allSpots = ContactSource.AllSpots(Given["source"]);
+        if (allSpots && (!displays.Contains(Display.Clipping) || displays.Contains(Display.Clearance)))
+            throw new ArgumentException("Use --source all-spots with --materials Clipping. Run Clearance separately with --source peak or X Y.");
+        int sourcePixel = source && !allSpots ? ContactSource.Pixel(Given["source"], Width, Height) : -1;
         if (displays.Contains(Display.Layers) && Given["layers"].Length != 2)
             throw new ArgumentException("Use --layers with two island IDs from --list-meshes.");
         if (displays.Contains(Display.Bend) && Given["bend"].Length == 0)
@@ -504,18 +536,18 @@ static class Pictures
             if (scan)
             {
                 var clip = Pick(Lists.Motions, m, c => c.Name);
-                return (Name: clip.Name, Motion: clip.Id, Line: "", Frame: 0);
+                return (Name: clip.Name, Motion: clip.Id, Line: "", Frame: 0, Exact: true);
             }
-            string line = MomentOf(m, out int id, out int frame);
-            return (Name: m, Motion: id, Line: line, Frame: frame);
+            string line = MomentOf(m, out int id, out int frame, out bool exact);
+            return (Name: m, Motion: id, Line: line, Frame: frame, Exact: exact);
         }).ToList();
         var (start, end) = scan ? MotionSample.Range(Given["frames"]) : (0, 0);
-        IEnumerable<(string Name, string Line, int Motion, int Frame, bool First)> Sequence()
+        IEnumerable<(string Name, string Line, int Motion, int Frame, bool Exact, bool First)> Sequence()
         {
             foreach (var m in moments)
                 for (int i = start; i <= end; ++i)
                     yield return (scan ? $"{m.Name} {i:D4}" : m.Name, scan ? MotionSample.Seek(i, i == start) : m.Line,
-                        m.Motion, scan ? i : m.Frame, i == start);
+                        m.Motion, scan ? i : m.Frame, m.Exact, i == start);
         }
         int steps = lightSteps.Length > 0 ? lightSteps.Length : Given["sweep"].Length == 0 ? 1 : int.Parse(Given["sweep"][0]);
         IEnumerable<(double Degrees, string Label)> Angles()
@@ -573,6 +605,15 @@ static class Pictures
             throw new ArgumentException("Only head gear is worn here, and there is none, so nothing can be measured. " +
                 (Given["faces"].Length > 0 ? "Use --bodies for whole outfits." : Given["head-only"].Length > 0 ? "Leave --head-only out." :
                 RacePreview.Supports(look) ? "Add --full-body." : "Whole outfits need a female Hyur, Elezen, Miqo'te, Au Ra or Viera."));
+        if (opening != null)
+            foreach (var version in versions)
+                foreach (var session in sessions)
+                {
+                    var worn = new MeshVisibility(Given[version.Name == ", before" ? "before-hide" : "hide"]) { TraceSources = true };
+                    List<Need> needs = [];
+                    Wardrobe.Commands(version.Outfits, design?.Gear ?? [], session.Look, Display.Real, HeadOnly(session.Name, session.Look), onlySet, hideTail, worn, needs: needs);
+                    Measurable(opening.Part, worn, needs.Count > 0, (version.Name == ", before" ? " in the earlier version" : "") + (session.Name == "" ? "" : " on " + session.Name));
+                }
         string folder = Directory.CreateDirectory(Given[""][0]).FullName;
         if (!listMeshes) Held.Add(Turns.Hold(folder));
         var selections = new Dictionary<(string Version, string Wearer), MeshVisibility>();
@@ -615,6 +656,7 @@ static class Pictures
                 }
             // A gap or a bend is only measured on pieces that are there.
             string[] slots = [.. new[] { "layers", "before-layers", "bend" }.SelectMany(option => Given[option]).Select(id => id.Split('.')[0])];
+            if (opening != null) slots = [.. slots, opening.Part.Split('.')[0]];
             var gone = lacks.Select(l => l with { Needs = [.. l.Needs.Where(n => n.Pieces.Any(p => slots.Contains(GearTables.Parts[Array.IndexOf(GearTables.Names, p)], StringComparer.OrdinalIgnoreCase)))] }).ToList();
             if (Need.Tell(gone, ", so these pieces can't be measured") is { Count: > 0 } why) throw new ArgumentException(string.Join(" ", why));
             foreach (string warning in Need.Tell(lacks, ", so the pictures and checks are incomplete")) Console.WriteLine("Warning: " + warning);
@@ -639,7 +681,7 @@ static class Pictures
                         var selection = selections.GetValueOrDefault((version.Name, session.Name));
                         bool layers = display == Display.Layers, bend = display == Display.Bend, fit = display is Display.Clipping or Display.Clearance;
                         bool inspect = layers || bend || fit || display == Display.Sections;
-                        bool trace = layers || bend || fit, kept = layers || bend || fit && (source || keepFit);
+                        bool trace = layers || bend || fit, kept = layers || bend || fit && (source || keepFit || opening != null);
                         string[] pieces = Checked(version, headOnly);
                         if (inspect) selection ??= new MeshVisibility();
                         if (selection != null) selection.TraceSources = trace;
@@ -706,10 +748,11 @@ static class Pictures
                                     }
                                     string verb = trace ? "trace" : inspect ? "sections" : "picture";
                                     heads[name] = [.. Ask($"{verb} {Shot(shot)}").Split(' ').Select(n => double.Parse(n, CultureInfo.InvariantCulture))];
+                                    string taken = "";
                                     var sample = scan || kept ? MotionSample.Parse(Ask("moment")) : default;
                                     if (scan || kept)
                                     {
-                                        sample.Verify(moment.Motion, moment.Frame);
+                                        taken = sample.Verify(moment.Motion, moment.Frame, moment.Exact);
                                         if (end >= sample.Count) throw new ArgumentException($"Last frame for animation {sample.Motion} is {sample.Count - 1}.");
                                     }
                                     FitOverlay? overlay = null;
@@ -719,6 +762,8 @@ static class Pictures
                                     {
                                         inspections.Add(name);
                                         rendered.Add(shot);
+                                        if (trace && keepFit)       // first, so that a measurement that fails can be looked into
+                                            File.Copy(Shot(shot) + ".fit", Path.Combine(folder, shot + ".fit"), true);
                                         if (layers)
                                         {
                                             layer = LayerShot.Capture(Shot(shot), selection!, pair!, folder, shot, moment.Name, sample);
@@ -738,11 +783,14 @@ static class Pictures
                                             overlay.Save(Path.Combine(folder, shot + ".png"));
                                             Console.WriteLine($"{shot}   {overlay.Summary}");
                                             if (overlay.Where != "") Console.WriteLine("      " + overlay.Where);
-                                            if (fit && source)
+                                            if (taken != "") Console.WriteLine("      " + taken);
+                                            if (fit && allSpots)
+                                                overlay.SaveSpots(Path.Combine(folder, shot + ".contact.json"), selection!.Sources);
+                                            else if (fit && source)
                                                 ContactSource.Save(Path.Combine(folder, shot + ".contact.json"), overlay.Map, selection!.Sources, sourcePixel);
+                                            if (fit && opening != null)
+                                                opening.Capture(Path.Combine(folder, shot + ".openings.json"), overlay.Map.Pieces, selection!.Sources, leftOut, overlay.Unseen);
                                         }
-                                        if (trace && keepFit)
-                                            File.Copy(Shot(shot) + ".fit", Path.Combine(folder, shot + ".fit"), true);
                                         if (kept && fit && !scan) Save(Load(shot), Path.Combine(folder, shot + ", original.png"));
                                         File.Delete(Shot(shot) + ".fit");
                                     }

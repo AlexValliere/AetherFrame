@@ -35,6 +35,8 @@
         </StackPanel>
         <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
           <Button x:Name="Export" Content="Save contact JSON…" Click="OnContactSave" HorizontalAlignment="Stretch"/>
+          <Button x:Name="Every" Content="Save every spot…" Margin="0,6,0,0" Click="OnEverySave" HorizontalAlignment="Stretch" Visibility="Collapsed"
+                  ToolTip="The contact of each separate mark in this picture, also of a single pixel"/>
           <Button Content="Save frame geometry…" Margin="0,6,0,0" Click="OnGeometry" HorizontalAlignment="Stretch"/>
         </StackPanel>
         <TextBox x:Name="Details" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
