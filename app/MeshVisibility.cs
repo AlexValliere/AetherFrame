@@ -15,9 +15,13 @@ internal sealed class MeshVisibility(params string[] selectors)
     public SkinSections Sections { get; private set; } = new();
     public bool TraceSources { get; set; }
     public SourceLookup? Sources { get; private set; }
+    public bool TraceNames { get; set; }
+    public DrawNames.Catalogue? Names { get; private set; }
     public List<MeshParts.Part> Parts { get; } = [];
     /// <summary>For which people each slot's model is made, as in 201. Models for different ones don't fit together before the game fits them to her.</summary>
     public Dictionary<string, int> Races { get; } = [];
+    /// <summary>Clothing actually equipped. Empty slots may still supply a model with underwear.</summary>
+    public HashSet<string> Equipped { get; } = [];
     public HashSet<string> Hidden { get; set; } = [];
     readonly Dictionary<string, string> identities = [];
 
@@ -29,23 +33,36 @@ internal sealed class MeshVisibility(params string[] selectors)
         return copy;
     }
 
-    public void Apply(Dictionary<string, string> files, string[] models, ulong[] gear, bool headOnly)
+    public void Apply(Dictionary<string, string> files, string[] models, ulong[] gear, bool headOnly, byte[] look, int[] materials)
     {
         Parts.Clear();
         Races.Clear();
+        Equipped.Clear();
         Sections = new();
-        Sources = TraceSources ? new() : null;
+        Sources = TraceSources || TraceNames ? new() : null;
+        byte[]? Read(string path) => files.TryGetValue(path, out string? disk) ? File.ReadAllBytes(disk) :
+            Benchmark.Value.GetFile(path)?.Data;
+        Names = TraceNames ? new(Sources!, Read) : null;
+        if (Names != null)
+            foreach (var (slot, path) in DrawNames.Character(GearTables.RaceCode(look), look))
+                Names.Add(slot, path);
         var current = new Dictionary<string, string>();
         var loaded = new Dictionary<string, MeshParts>();
         for (int i = 0; i < models.Length; ++i)
         {
             string path = models[i], slot = GearTables.Parts[i];
             bool bare = (gear[i] & 0xFFFF) == 0;
-            if (bare && (i is < 1 or > 4 || headOnly)) continue;
+            if (!bare) Equipped.Add(slot);
+            if (bare && i is < 1 or > 4) continue;
+            if (bare && headOnly)
+            {
+                Names?.Add(slot, path, bare);
+                continue;
+            }
+            Names?.Equip(slot, path, bare, materials[i]);
             // The base skin can be in the benchmark's archives.
             // Importing the installed game's stock skin instead would change the fit.
-            var bytes = files.TryGetValue(path, out string? disk) ? File.ReadAllBytes(disk) :
-                Benchmark.Value.GetFile(path)?.Data;
+            var bytes = Read(path);
             bool optional = Sources != null && selectors.Length == 0 && Hidden.Count == 0;
             if (bytes == null)
             {

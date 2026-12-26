@@ -1,6 +1,7 @@
 AetherFrame for Windows x64
 
-Extract the whole ZIP to a writable folder with at least 7 GB free.
+Extract the whole ZIP to a writable folder with at least 7 GB free. Long lists
+of pictures need more room for a while, on the drive with Windows.
 Install the .NET 10 Desktop Runtime for Windows x64 if it is missing.
 https://dotnet.microsoft.com/en-us/download/dotnet/10.0
 
@@ -47,8 +48,8 @@ there is a newer one. Click it to see what is new. If you then click Update now,
 AetherFrame downloads the new version, closes and opens again, and the
 character comes back with the same pose, light and view.
 Your outfits, saved looks and settings stay. Most updates are small, but one
-with a new Lake is about 120 MB. Looking for a newer version sends nothing about
-you or your outfits.
+with a new place, such as the Winter Garden, is about 100 MB. Looking for a
+newer version sends nothing about you or your outfits.
 
 If the game engine doesn't start after an update, the studio offers to go back to
 the version before.
@@ -71,9 +72,16 @@ agent should ask you before it updates. These commands are for that.
   pictures.cmd --update skip    no more word of that version
   pictures.cmd --version        this version, and whether there is a newer one
 
-For beautiful pictures, choose the Lake or the Salon under Scene. At the Lake
-you also choose what is behind the character: the sunset, the moon or the tree.
-With pictures.cmd, add --place Lake or --place Salon.
+For beautiful pictures, choose the Winter Garden, the Lake or the Salon under
+Scene. In the first two you also choose what is behind the character, such as
+the long garden, the sunset or the moon. The Winter Garden is seen through a
+camera's lens, which you can turn off under Scene. The shadow on its floor needs
+a graphics card with ray tracing. With pictures.cmd, add --place Lake.
+When an outfit is finished, --showcase takes the pictures for its release, in
+the Winter Garden:
+
+  pictures.cmd "release" "my-outfit.pmp" --showcase
+
 Smooth surface, under Check fit, runs stripes over an outfit to show dents.
 New Gridania and the benchmark's own places are under All places.
 Your imports, saved looks and local game path live in this copy's library

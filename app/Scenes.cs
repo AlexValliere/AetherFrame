@@ -1,12 +1,56 @@
+using Microsoft.Win32;
+
 namespace AetherFrame;
 
-public record Scene(string Name, string Place);
+public record Scene(string Name, string Place, PhotoSet? Set = null);
+
+/// <summary>What a place made for pictures asks of the engine. Its own light is all found beforehand, it has one best side, and a lens and film finish the picture.</summary>
+/// <param name="Front">From this angle, in degrees, the best side is behind the character.</param>
+/// <param name="Ground">How the character darkens the polished floor.</param>
+/// <param name="Photo">The lens and the film.</param>
+/// <param name="Behind">What can be behind the character, and how far everything is turned for it.</param>
+public sealed record PhotoSet(double Front, string Ground, string Photo, params (int Turn, string Name)[] Behind)
+{
+    /// <summary>How far everything has to turn, in degrees, so that a camera at this angle has the best side behind the character and the light beside itself.</summary>
+    public double Facing(double angle) => Front - angle;
+
+    // Measured in the Winter Garden from 1.3 to 11.8 million dots: 1.27 GB and 0.72 GB more for each million. The lens and the polished
+    // floor need pictures of their own. Windows and other programs keep a part of the card, too.
+    const double Base = 1270, PerMillion = 724, Others = 2900;
+    /// <summary>The graphics memory in MB that pictures of so many dots need here, without other programs.</summary>
+    public static double Needs(long dots) => Base + PerMillion * dots / 1e6;
+
+    /// <summary>More dots than this don't fit on this graphics card. With 21 million the engine closed on a card with 16 GB.</summary>
+    public static int MostDots { get; } = Most(Card());
+    internal static int Most(double memory) => (int)Math.Clamp((memory == 0 ? 8192 - Others - Base : memory - Others - Base) / PerMillion * 1e6, 1_000_000, 15_000_000);
+
+    /// <summary>The memory of the largest graphics card in MB, or 0 when Windows doesn't say.</summary>
+    static double Card()
+    {
+        double most = 0;
+        try
+        {
+            using var cards = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}");
+            foreach (string name in cards?.GetSubKeyNames().Where(n => n.All(char.IsAsciiDigit)) ?? [])
+            {
+                using var card = cards!.OpenSubKey(name);
+                if (card?.GetValue("HardwareInformation.qwMemorySize") is long bytes) most = Math.Max(most, bytes / 1048576.0);
+            }
+        }
+        catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+        return most;
+    }
+}
 
 static class Scenes
 {
     /// <summary>Position, facing and level of each place. The heights are measured to the ground one sees. What the game takes for solid is 32 mm higher in Yak T'el and 10 mm in the Dark ruins.</summary>
     public static readonly Scene[] Places =
     [
+        .. Shipped(new Scene("Winter Garden", "0 0 0 -0.2617994 ffxiv/zon_z1/chr/glas/level/glas", new(15,
+            "ground 8.1 0.35 0.4 0.5 0 -3 3 3 0.8 0 0.8 0 1 0 5 4 3",
+            "photo 1.4 0.55 0.15 0.06 1.15 1.05 1 1 1 0 0 0 0.28 0 1",
+            (0, "Garden"), (90, "Windows"), (180, "Doors")))),
         new("Studio", "0 0 0 0 ffxiv/zon_z1/chr/room/level/room"),
         new("Stripes", "0 0 0 0 ffxiv/zon_z1/chr/bars/level/room"),
         .. Shipped(
@@ -25,10 +69,10 @@ static class Scenes
         new("Starlight", "0 0 0 0 ffxiv/zon_z1/chr/z1c1/level/z1c1"),
     ];
 
-    public static Scene Default => Places[0];
+    public static Scene Default => Places.First(p => p.Name == "Studio");
 
     /// <summary>The rooms that this copy can show.</summary>
-    static IEnumerable<Scene> Shipped(params Scene[] rooms) => rooms.Where(r => Rooms.Here.Has(r.Name));
+    static IEnumerable<Scene> Shipped(params Scene[] rooms) => rooms.Where(r => Rooms.Here.Has(r.Name.ToLowerInvariant().Replace(' ', '-')));
 
     public static Scene Restore(string name)
     {

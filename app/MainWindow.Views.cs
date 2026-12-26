@@ -431,7 +431,7 @@ public partial class MainWindow
     {
         var (w, h) = View.Dots;
         int times = saved.Times;
-        while (times > 1 && ((long)w * h * times * times > MostDots || Math.Max(w, h) * times > 16384)) times--;
+        while (times > 1 && ((long)w * h * times * times > (place.Set == null ? MostDots : PhotoSet.MostDots) || Math.Max(w, h) * times > 16384)) times--;
         return (w * times, h * times, times);
     }
 

@@ -1,3 +1,12 @@
+1.7
+Winter Garden, a new place under Scene: a glass house at dusk, with a camera's lens and a soft background.
+Gaps between pieces, in Check fit, finds skin between edges that should meet, from all sides.
+This picture only, in Check fit, also checks where the tail and the hair go through the clothes.
+Cloth through cloth names the part of the body and finds more: folds of one cloth count separately.
+When two ticked options of a group replace the same file, the first one now wins, as in Penumbra.
+pictures.cmd: --showcase, --compare-with, --every-option, and lists that go on after a stop.
+There, Kneel, Bow and Jump now need a frame, and a new run moves earlier pictures aside. See AGENTS.md.
+
 1.6
 Cloth through cloth, in Check fit, marks where one layer of the clothes comes through another, such as a strap through its band.
 Backs of surfaces, in Check fit, marks what is inside out, and holes where a surface turns its back.

@@ -15,8 +15,16 @@ static class Pictures
 
         Saves pictures of the character and any supplied outfits, and sheets of twelve: standing,
         sitting, running and sprinting from four sides, unless told otherwise.
-        A wrong name lists the right ones.
+        A wrong name lists the right ones. Notes and warnings appear again at the end and in
+        <folder>\notes.txt, with job names when using --jobs.
+        Each job's run.json lists complete pictures, their other files and checksums. A new run
+        moves the old set under "earlier YYYYMMDD-HHMMSS", keeping job paths for --compare-with.
+        Check jobs.json in <folder> before using a job. Waiting or skipped folders can still hold
+        old pictures. --list-meshes leaves pictures alone.
 
+          --showcase                 pictures to show a finished outfit with: in the Winter Garden, through a camera's lens,
+                                     at twice the size, standing, from the front, half from each side, from the back, and closer.
+                                     --place, --moments, --views, --lens, --render-scale and --landscape still choose something else.
           --design <name>            also wears a design saved in the studio
           --character <name>         a character from the studio's Character list, or a saved file, as in FFXIV_CHARA_07
           --faces <clan>...          head gear on every face in a clan, or "all". Try Raen, Keeper-f, Midlander-m-7.
@@ -37,14 +45,27 @@ static class Pictures
                                      hair work too, as in "j_ex_top_a_l 35 0 0" for the left sleeve of some tops
           --wet <wetness>            Drizzle, Rain, Knee-deep, Waist-deep or Soaked, or "<rain 0-1> <depth in metres>"
           --before <package.pmp>...  the previous outfit: shows both, close to what changed
+          --compare-with <folder>... compare a new package capture with saved pictures, matching by job and filename.
+                                     Give it once on the command line, including for --jobs.
+                                     Ranks the photographs by what changed, and compares the checks by their numbers.
+        pictures <current> --compare-with <earlier>...
+                                     With just folders, compare existing PNGs without starting the engine.
+                                     Writes comparison.html, comparison.json and paired crops under <current>.
+          --comparison-masks         save masks to ignore hair, tail and background in future comparisons.
+                                     Automatic when taking pictures with --compare-with.
           --before-options [<group=option>...]  choose the earlier outfit independently. With no choices, use its defaults.
           --regression [suite.json]  compare both packages with a saved suite or the built-in dress checks
           --repeat <count>          repeat both sides of each regression case 1 to 10 times
-          --moments <moment>...      an animation and a frame, as in "Sprint 14". Run left, Walk back and so on are there too.
-                                     Without a frame it is frame 0. Sheets say which frame each picture shows.
+          --moments <moment>...      animations that play once need a frame, as in "Stretch 60", or a range with --frames.
+                                     Use "Stretch 0" for the starting pose. Loops such as Run default to frame 0.
+                                     Try "Pose 1 start 28" through "Pose 6 start 28", "Run start 12", "Turn left" or "Turn right".
+                                     Frames are checked for each wearer, including loops. --check lists their ranges.
+                                     Sheets say which frame each picture shows.
           --frames <first> <last>    inspect consecutive frames, inclusive, of each named animation in --moments
           --views <view>...          front, left, back, right or an angle,
                                      with Face, Shoulders, Chest, Hips or Feet to come closer, as in "back hips", or "@Saved camera".
+                                     End a view with "with chest" or "with hips" to turn with the character, as in "front Shoulders with chest".
+                                     Use this in dances, in Run left and Run right, or to check a strap or neckline.
                                      Left foot or Right foot stays on that shoe in every pose, as in "90 left foot"
           --camera <values>          yaw pitch distance x y z [follow] in degrees and mm. Replaces --views.
                                      With follow left foot, x y z is a point of the resting model: left, up, forward.
@@ -57,15 +78,26 @@ static class Pictures
           --bend <id>...             where the pose changes the bend of a strap or ribbon, over 6 mm, using IDs from --list-meshes
           --source peak|<x> <y>      write the source triangles, corner weights and both normal depths for Clipping or Clearance
           --source all-spots         trace the deepest pixel of every separate overlap in Clipping, including single pixels
-          --keep-fit                 retain the raw inspection geometry for offline replay (large files)
+          --what <x> <y> [<x> <y>]... list surfaces front to back in each picture and .what.json, with any material.
+                                     Count from 0, 0 at the upper left. Depth along the view in mm, including hidden sides.
+                                     Opaque geometry only, before texture holes.
+          --keep-fit                 retain inspection geometry for offline replay (large files) and draw names in .parts.json
+          --bones                    write a .bones.json beside each picture with its clip, frame and posed skeleton,
+                                     including physics. Positions in metres and rotations as XYZW quaternions from the character's root.
           --openings <id> [loop]     measure closed edges of the draw containing this island, e.g. top.1.1, against Body and Face
                                      with Clipping or Clearance. Includes hidden arcs. Loop numbers start at zero.
         pictures --openings-from <pose.fit> [<new.json> <draw> [loop]]
                                      list garment draws or measure one saved draw without starting the engine
-          --materials <name>...      Real, Parts (a colour for each piece), Grey or Mirror.
-                                     Or a check, with its numbers in JSON: Clipping (skin through clothes), Cloth (clothes
-                                     through clothes), Clearance (room under the clothes), Backs (inside out, or seen through)
-                                     or Sections (skin by body part)
+          --materials <name>...      Real, Parts (one colour per outfit mesh and character group with a legend), Grey or Mirror.
+                                     Or a check, with its numbers in JSON: Clipping (skin, tail and separate hair contacts), Cloth (clothes
+                                     through clothes), Clearance (room under the clothes), Backs (inside out, or seen through),
+                                     Sections (skin by body part) or Gaps (skin between edges, covered at rest).
+                                     Gaps also checks 36 sides per moment. See gaps.json for worst moments and --before changes.
+          --one-cloth <group>...     for Cloth, group materials or meshes in the same slot, e.g. cotton+lace top.5+top.6.
+                                     Pale marks show crossings within one cloth. By default only pieces of one mesh count together.
+                                     Use material names with --before and --every-option. Mesh numbers may change.
+                                     A large number within one cloth can still be a fault.
+                                     With --before, see cloth.json for each change by material and body location.
           --skin <name>              Smooth (default), Game, Glowing, Matte, Natural
           --hair <name>              Game (unless told otherwise), or Natural, Glossy, Washed, WashedShiny or WashedMatte to draw every hair
           --place <name>             a place from the studio's Place list (default Studio)
@@ -74,10 +106,25 @@ static class Pictures
                                      Writes light-steps.html. Use instead of --light or --sweep.
           --sweep <steps>            one turn under Stripes. Defaults to Mirror, Idle and front. Writes stripes.html.
           --dyes <first> [<second>]
-          --options <group=option>...
+          --options <group=option>...  name one choice per single-choice group. To tick several checkboxes, name the
+                                     group for each: --options "Extras=Bow" "Extras=Belt". "Extras=" clears them.
+          --every-option             one folder per combination, including no boxes ticked. --options holds groups fixed.
+                                     Up to 1024 combinations per job. Works on its own or with --jobs.
           --jobs <file>              several runs in one start of the engine. Each line of the file is a folder inside
                                      <folder> and its own options, as in: hips --views "front hips" --materials Clipping
                                      What stands before --jobs applies to every line, unless the line gives it again.
+                                     Define a view anywhere in the file: --camera "left cuff" 20 4 560 60 700 0 --lens 14
+                                     Use --views "@left cuff" front. A camera's own lens in the file takes precedence.
+          --first                    on a job line, take it before the others. Runs share a start by picture size.
+                                     The plan shows their order and estimated time. Each job reports the time left.
+          --only <job>...            run just these named lines of --jobs, including all their option combinations.
+          --go-on [<folder>...]      keep finished jobs whose inputs and files still match. Check here first, then
+                                     copy matches from earlier folders. Take a changed job in full. Always run regressions.
+                                     Give the package before it. With --jobs, an earlier folder is the common one.
+                                     Combine with --check to preview what would be kept without writing anything.
+          --check                    check selected lines and count pictures without writing output or taking an engine turn.
+          --keep-going               skip bad lines and record them in notes.txt. Returns 1 if any were skipped.
+                                     With --check, returns 0 if at least one line can run. Both flags apply to the whole command.
           --full-wait                take 300 frames for every picture, instead of stopping when it no longer changes
 
         pictures --update            installs the newest version of AetherFrame. Outfits, designs and settings stay.
@@ -98,13 +145,23 @@ static class Pictures
 
     static readonly (string Name, double Angle)[] Sides = [("front", 15), ("left", 90), ("back", 195), ("right", 270)];
 
+    /// <summary>What --showcase stands for.</summary>
+    static readonly (string Name, string[] Usual)[] Showcase =
+    [
+        ("place", ["Winter Garden"]), ("moments", ["Idle"]), ("render-scale", ["2"]),
+        ("views", ["front", "50", "320", "back", "front chest", "40 hips", "back hips", "40 feet"]),
+    ];
+
+    /// <summary>Its angle of view, for what has none of its own.</summary>
+    const double ShowcaseLens = 24;
+
     /// <summary>What the words of the present run say.</summary>
     static Dictionary<string, string[]> Given = [];
 
     static Dictionary<string, string[]> Unspoken() => new()
     {
-        ["bend"] = [], ["openings"] = [], ["full-wait"] = [],
-        ["light-steps"] = [], ["render-scale"] = ["1"],
+        ["bend"] = [], ["openings"] = [], ["full-wait"] = [], ["showcase"] = [], ["every-option"] = [], ["what"] = [],
+        ["light-steps"] = [], ["render-scale"] = ["1"], ["bones"] = [], ["comparison-masks"] = [], ["one-cloth"] = [],
         ["lens"] = [], ["landscape"] = [], ["regression"] = [], ["repeat"] = [], ["layers"] = [], ["before-layers"] = [], ["source"] = [], ["keep-fit"] = [], ["sweep"] = [], ["camera"] = [], ["frames"] = [], ["list-meshes"] = [], ["hide"] = [], ["before-hide"] = [],
         ["faces"] = [], ["bodies"] = [], ["full-body"] = [], ["head-only"] = [], ["hide-tail"] = [], ["before-options"] = [], ["only-set"] = [],
         [""] = [], ["design"] = [], ["character"] = [], ["haircut"] = [], ["pose"] = [], ["wet"] = [], ["before"] = [], ["materials"] = ["Real"], ["skin"] = [Saved.DefaultSkin.ToString()], ["hair"] = ["Game"], ["place"] = [], ["light"] = ["0"], ["dyes"] = [], ["options"] = [],
@@ -112,13 +169,11 @@ static class Pictures
     };
 
     /// <summary>A run whose words are all checked, and which only needs the engine.</summary>
-    sealed record Plan(string Name, Dictionary<string, string[]> Given, int Scale, Start Start, Action<Func<string, string>> Capture);
+    sealed record Plan(JobList.Job Job, string Name, Dictionary<string, string[]> Given, int Scale, Start Start, long Pictures, double Seconds, bool Posed, string Frames,
+        PictureRun Run, List<Action> Outputs, Action<Func<string, string>> Capture);
 
     /// <summary>What can't change once the engine runs.</summary>
     readonly record struct Start(int Width, int Height);
-
-    /// <summary>The folders this run writes to.</summary>
-    static readonly List<IDisposable> Held = [];
 
     /// <summary>A hidden engine that is ready to take pictures.</summary>
     sealed class Session
@@ -145,9 +200,11 @@ static class Pictures
         public string Ask(string line)
         {
             var reply = engine.Ask(line);
+            // A slow card needs its time for a large picture with a lens.
+            bool large = (long)Start.Width * Start.Height > 2_000_000;
             for (int i = 0; !reply.Wait(500); i++)
                 if (Stopped) break;
-                else if (i > 240) throw new IOException("The game engine hasn't answered for two minutes." + LastWords);
+                else if (i > (large ? 600 : 240)) throw new IOException($"The game engine hasn't answered for {(large ? "five" : "two")} minutes." + LastWords);
             if (!reply.IsCompleted || reply.Result == Engine.Closed) throw new IOException("The game engine stopped." + LastWords);
             if (reply.Result.StartsWith("error")) throw new IOException(reply.Result);
             PictureSize.Check(line, Start.Width, Start.Height);
@@ -162,6 +219,7 @@ static class Pictures
     public static int Run(string[] words)
     {
         Console.SetOut(new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true });
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;       // also for comparisons of saved folders
         if (words.Length > 0 && words[0].Equals("--openings-from", StringComparison.OrdinalIgnoreCase))
             return OpeningReport.Replay(words[1..]);
         string root = AppContext.BaseDirectory;
@@ -172,11 +230,25 @@ static class Pictures
             return 0;
         }
         if (words is ["--update", .. var how]) return Update(root, how);
-        // On threads of their own: this one is the window's, never gets to what is sent back to it, and would wait forever.
-        var news = Updates.For(root) is { } updates ? Task.Run(() => updates.News()) : null;       // arrives while the engine works
+        string[] command = words;
+        bool help = words.Any(w => w.ToLowerInvariant() is "--help" or "-h" or "/?");
+        PictureComparison? comparison;
+        bool check, keepGoing;
         try
         {
-            if (!words.Any(w => w.ToLowerInvariant() is "--help" or "-h" or "/?")) return Work(words, root);
+            comparison = help ? null : PictureComparison.Extract(ref words);
+            if (comparison != null && words.Length == 1) return comparison.Compare() ? 0 : 1;
+            check = !help && JobList.Flag(ref words, "--check");
+            keepGoing = !help && JobList.Flag(ref words, "--keep-going");
+            if (comparison != null && words.Length == 1)
+                throw new ArgumentException("--check and --keep-going require a capture when used with --compare-with.");
+        }
+        catch (Exception e) { Console.WriteLine(e.Message); return 1; }
+        // On threads of their own: this one is the window's, never gets to what is sent back to it, and would wait forever.
+        var news = !check && Updates.For(root) is { } updates ? Task.Run(() => updates.News()) : null;       // arrives while the engine works
+        try
+        {
+            if (!help) return Work(words, command, root, comparison, check, keepGoing);
             Console.WriteLine(Help);
             return 0;
         }
@@ -215,73 +287,304 @@ static class Pictures
         public void Report(double done) { while (said < 3 && done * 4 > said + 1) Console.WriteLine($"  {++said * 25} %"); }
     }
 
-    static int Work(string[] words, string root)
+    static string Count(long count, string noun) => $"{count} {noun}{(count == 1 ? "" : "s")}";
+
+    static void ShowPlan(List<List<Plan>> groups, List<string> listings, int good, int skipped, double total, bool check)
     {
-        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;       // 19.93 mm, whatever the language of Windows
-        Wardrobe.Library = Directory.CreateTempSubdirectory("AetherFrame-").FullName;
+        string mistakes = skipped == 0 ? "" : $"{Count(skipped, "mistake")}. ";
+        string duration = groups.Count > 0 ? ", " + PictureTiming.About(total) : "";
+        long pictures = groups.Sum(g => g.Sum(p => p.Pictures));
+        Console.WriteLine($"{mistakes}{Count(good, "line")}, {Count(pictures, "picture")}, {Count(groups.Count, "start")} of the engine{duration}.");
+        foreach (var group in groups)
+        {
+            var start = group[0].Start;
+            string[] names = [.. group.Select(p => p.Job.Name).Distinct()];
+            string runs = group.Count > names.Length ? $" ({group.Count} runs)" : "";
+            if (names[0] != "") Console.WriteLine($"{(group == groups[0] ? "First" : "Then")} {Count(names.Length, "line")}{runs} at {start.Width} x {start.Height}: {string.Join(" ", names)}");
+        }
+        if (!check) return;
+        foreach (string name in listings)
+            if (name != "") Console.WriteLine($"{name}: mesh list, 0 pictures");
+        foreach (var plan in groups.SelectMany(g => g))
+            Console.WriteLine((plan.Name == "" ? "" : plan.Name + ": ") + Count(plan.Pictures, "picture") + ": " + plan.Frames);
+        if (groups.Count > 0)
+            Console.WriteLine("Not checked: " + (groups.Any(g => g.Any(p => p.Posed)) ? "bones of --pose, " : "") +
+                "whether any skin or pieces are missing, what each camera sees and whether the engine finishes.");
+    }
+
+    static int Work(string[] words, string[] command, string root, PictureComparison? comparison, bool check, bool keepGoing)
+    {
+        if (!check) PictureTemp.TidyUp();
+        using var temp = new PictureTemp();
+        Wardrobe.Library = temp.Folder;
         Directory.CreateDirectory(Path.Combine(Wardrobe.Library, "game"));
         Session? session = null;
-        int failed = 0;
+        var notes = new PictureNotes(Console.Out);
+        PictureArchive? archive = null;
+        PictureJobs? jobs = null;
+        string? listFile = null;
+        bool whole = false;
+        List<string> ran = [];
+        HashSet<string> replayed = [];
+        int failed = 0, skipped = 0, unwritten = 0;
         try
         {
             // Every word of every job is checked before the engine starts.
+            string[]? earlier = JobList.Values(ref words, "--go-on");
+            PictureReuse.CheckFolders(earlier ?? []);
+            whole = !words.Contains("--only", StringComparer.OrdinalIgnoreCase);
             List<Plan> plans = [];
-            foreach (var job in JobList.Read(words))
-                try { if (Prepare(job, root) is { } plan) plans.Add(plan); }
-                catch (Exception e) when (job.Name != "") { throw new ArgumentException($"{job.Name}: {e.Message}", e); }
-            if (plans.Count == 0) return 0;
-            Turns.Take();
-            foreach (var plan in plans.GroupBy(p => p.Start).SelectMany(g => g))
+            List<string> listings = [];
+            List<(string Line, Action Write)> outputs = [];
+            var list = JobList.Read(words);
+            listFile = Path.GetFileName(list.Input?.File);
+            if (list.Input != null && Path.GetFullPath(list.Input.File).Equals(Path.GetFullPath(Path.Combine(words[0], PictureJobs.Name)), StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException($"AetherFrame writes a {PictureJobs.Name} of its own into {words[0]}. Give your list another name.");
+            var batch = new Batch(list, Saved.Read(root), check && earlier == null ? null : new PictureMachine(root));
+            int good = 0;
+            foreach (var job in list.Jobs)
             {
-                (Given, RenderScale) = (plan.Given, plan.Scale);
-                var clock = Stopwatch.StartNew();
+                // A late failure in --every-option must drop the whole line, including deferred files.
+                List<Action> writes = [];
                 try
                 {
+                    var runs = Prepare(job, batch, notes, comparison, writes).ToList();
+                    if (runs.Count == 0) listings.Add(job.Name);
+                    plans.AddRange(runs);
+                    outputs.AddRange(writes.Select(w => (job.Name, w)));
+                    good++;
+                }
+                // A full drive is no mistake in the list.
+                catch (Exception e) when (e.GetBaseException() is not IOException { HResult: unchecked((int)0x80070070) or unchecked((int)0x80070027) }) { list.Wrong.Add(new(job.Line, job.Name, e.Message)); }
+            }
+            skipped = list.Wrong.Count;
+            bool refused = good == 0 || skipped > 0 && !keepGoing;
+            int requested = plans.Count;
+            if (!refused) PictureReuse.CheckCommon(earlier ?? [], plans.Select(p => p.Name));
+            var outdated = (refused ? [] : batch.Lines.SelectMany(l => PictureOptions.Outdated(words[0], l, list.Input != null))).GroupBy(l => (l.Line, l.Why))
+                .Select(g => (g.Key.Line, Why: g.Key.Why + Choices([.. g]), Sets: g.ToList())).ToList();
+            static string Choices(List<PictureOptions.Left> sets)
+            {
+                string[] names = [.. sets.Where(l => l.Stays || l.Why is PictureOptions.NoChoice or PictureOptions.Unreadable).Select(l => Path.GetFileName(l.Name).Split(' ', 2)[^1])];
+                return names.Length == 0 ? "" : $": {string.Join(", ", names.Take(6))}{(names.Length > 6 ? $" and {names.Length - 6} more" : "")}";
+            }
+            if (!check && !refused)
+            {
+                // Reserve the destinations before looking at a previous run there.
+                archive = new PictureArchive(words[0]);
+                foreach (var plan in plans) archive.Hold(plan.Given[""][0]);
+                // A plain command has one job there, so that its folder says "waiting" too. A list can also clear up what an earlier one left.
+                if (requested > 0 || list.Input != null && (skipped > 0 || File.Exists(Path.Combine(words[0], PictureJobs.Name))))
+                    jobs = new PictureJobs(command, words[0], list, plans.Select(p => p.Name), listings, batch.Lines.Where(l => l.Folders != null).Select(l => l.Name), whole, text =>
+                    {
+                        ran.Add(PictureJobs.Name);
+                        notes.Report(PictureJobs.Name, text);
+                    });
+            }
+            List<(Plan Plan, PictureReuse Previous)> kept = [];
+            if (!refused && earlier != null)
+            {
+                var ours = plans.Select(p => Path.TrimEndingDirectorySeparator(Path.GetFullPath(p.Given[""][0]))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                foreach (var plan in plans)
+                    if (PictureReuse.Find(plan.Run, plan.Given[""][0], earlier, check, ours) is { } previous)
+                        kept.Add((plan, previous));
+                var saved = kept.Select(k => k.Plan).ToHashSet();
+                plans.RemoveAll(saved.Contains);
+                good = listings.Count + plans.Select(p => p.Job).Distinct().Count();
+            }
+            var groups = JobList.Order(plans, p => p.Start, p => p.Job.First);
+            double total = plans.Sum(p => p.Seconds) + PictureTiming.Start * groups.Count;
+            if (check || refused) foreach (string message in list.Messages()) Console.WriteLine(message);
+            if (!refused || list.Input != null) ShowPlan(groups, listings, good, skipped, total, check);
+            if (refused && list.Input != null)
+                Console.WriteLine(good == 0 ? "Nothing was taken. Correct the list." :
+                    $"Nothing was taken. Correct the list, or add --keep-going to run the {Count(good, "good line")}.");
+            if (check)
+                foreach (var (line, why, sets) in outdated)
+                    Console.WriteLine($"{(line == "" ? "" : line + ": ")}{why}.{(sets[0].Stays ? "" : " The earlier pictures would move aside.")}");
+            if (check || refused) return refused ? 1 : 0;
+            foreach (var (line, write) in outputs)
+                try { Patience.Try(write); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    unwritten++;
+                    ran.Add(line);
+                    notes.Report(line, $"FAILED. {e.Message}");
+                }
+            foreach (var mistake in list.Wrong.OrderBy(m => m.Line))
+            {
+                ran.Add(PictureNotes.Of(listFile!, mistake));
+                notes.Skip(listFile!, mistake);
+            }
+            if (skipped > 0) Console.WriteLine(skipped == 1 ? "1 line was left out." : $"{skipped} lines were left out.");
+            void Failed(Plan plan, Exception e)
+            {
+                failed++;
+                // The message of anything else says too little to find the cause.
+                if (e is not (ArgumentException or IOException or UnauthorizedAccessException or InvalidOperationException)) plan.Run.Trace = e.ToString();
+                plan.Run.Report($"FAILED. {e.Message}");
+                plan.Run.Finish(e.Message);
+                jobs?.Set(plan.Name, "failed", e.Message);
+            }
+            foreach (var (plan, previous) in kept)
+            {
+                ran.AddRange([plan.Name, plan.Job.Name]);
+                string destination = plan.Given[""][0];
+                try
+                {
+                    if (!previous.InPlace)
+                    {
+                        archive!.Begin(destination, plan.Name, previous.Names);
+                        plan.Run.Begin([]);
+                        jobs?.Set(plan.Name, "working");
+                    }
+                    previous.Keep(plan.Run, destination, notes, comparison, plan.Outputs);
+                    replayed.Add(plan.Name);
+                    jobs?.Set(plan.Name, "kept");
+                }
+                catch (Exception e) { Failed(plan, e); }
+            }
+            // Another line can have copied from one of these just now.
+            foreach (var (line, why, sets) in outdated)
+            {
+                ran.Add(line);
+                string? place = null;
+                foreach (var left in sets.Where(l => !l.Stays))
+                {
+                    // Whoever works in that folder says what becomes of it.
+                    try { archive!.Hold(left.Folder); }
+                    catch (InvalidOperationException e)
+                    {
+                        notes.Report(line, $"Warning: {left.Why}, but the pictures in {left.Folder} couldn't be moved aside. {e.Message}");
+                        continue;
+                    }
+                    // A command stopped in between leaves an entry that sends nobody to old pictures.
+                    jobs?.Set(left.Name, "skipped", left.Why + ".");
+                    try
+                    {
+                        if (archive.Retire(left.Folder, left.Name) is { } to) place = sets.Count > 1 ? Path.GetDirectoryName(to) : to;
+                    }
+                    catch (InvalidOperationException e) { notes.Report(line, $"Warning: {left.Why}, but the pictures in {left.Folder} couldn't be moved aside. Don't use them. {e.Message}"); }
+                }
+                if (place != null) notes.Report(line, $"Note: {why}. The earlier pictures moved to {place}");
+                else if (sets[0].Stays) notes.Report(line, $"Note: {why}.");
+            }
+            if (plans.Count > 0) Turns.Take();
+            double elapsed = 0, predicted = 0;
+            int done = 0;
+            foreach (var group in groups)
+            foreach (var plan in group)
+            {
+                predicted += plan.Seconds + (ReferenceEquals(plan, group[0]) ? PictureTiming.Start : 0);
+                done++;
+                (Given, RenderScale) = (plan.Given, plan.Scale);
+                ran.AddRange([plan.Name, plan.Job.Name]);
+                var clock = Stopwatch.StartNew();
+                string result = "done";
+                try
+                {
+                    archive!.Begin(plan.Given[""][0], plan.Name, plan.Given["every-option"].Length > 0 ? ["options.json"] : null);
+                    plan.Run.Spare = files => archive.Spare(plan.Given[""][0], files);
+                    plan.Run.Begin(plan.Outputs);
+                    jobs?.Set(plan.Name, "working");
                     PictureSize.Retry(() =>
                     {
                         if (session == null || session.Stopped || session.Start != plan.Start)
                         {
                             session?.Close();
                             session = null;
+                            if (batch.Machine?.Replaced() is { } program)
+                                throw new InvalidOperationException($"{program} changed after this command began, and the records would name the one before. Start the command again.");
                             session = new Session(root, plan.Start, plan.Given[""][0]);
                         }
-                        plan.Capture(session.Ask);
+                        plan.Run.Listen(() => plan.Capture(session.Ask));
                     }, resized =>
                     {
-                        Console.WriteLine($"{(plan.Name != "" ? plan.Name + ": " : "")}{resized.Message} Taking these pictures again with a new engine.");
                         session?.Close();
                         session = null;
+                        plan.Run.Report($"Warning: {resized.Message} Taking these pictures again with a new engine.");
+                        plan.Run.Retry();
                     });
-                    if (plan.Name != "") Console.WriteLine(FormattableString.Invariant($"{plan.Name}: done in {clock.Elapsed.TotalSeconds:F0} s"));
+                    plan.Run.Finish();
+                    jobs?.Set(plan.Name, "finished");
                 }
-                catch (Exception e) when (plans.Count > 1)
+                catch (Exception e)
                 {
-                    failed++;
-                    Console.WriteLine($"{plan.Name}: FAILED. {e.Message}");
+                    result = "failed";
+                    Failed(plan, e);
                     // The engine may hang or be broken. The next job gets a new one.
                     if (e is IOException) { session?.Close(); session = null; }
                 }
+                double seconds = clock.Elapsed.TotalSeconds;
+                elapsed += seconds;
+                // A new group already has a start in the estimate. Only a restart inside this group is extra.
+                double restart = !ReferenceEquals(plan, group[^1]) && (session == null || session.Stopped) ? PictureTiming.Start : 0;
+                double left = PictureTiming.Remaining(total, predicted, elapsed) + restart;
+                if (plan.Name != "") Console.WriteLine(FormattableString.Invariant($"{plan.Name}: {result} in {seconds:F0} s   ({done} of {plans.Count}, {PictureTiming.About(left)} left)"));
+                total += restart;
+                predicted += restart;
             }
-            if (failed > 0) Console.WriteLine($"{failed} of {plans.Count} jobs failed.");
+            if (failed > 0) Console.WriteLine($"{failed} of {requested} jobs failed.");
+            if (comparison != null && failed < requested)
+            {
+                session?.Close();
+                session = null;
+                if (!comparison.CompareCaptured()) failed++;
+            }
         }
-        catch (Exception e) { Console.WriteLine(e.Message); return 1; }
-        finally { session?.Close(); Held.ForEach(h => h.Dispose()); Directory.Delete(Wardrobe.Library, true); }
-        return failed > 0 ? 1 : 0;
+        catch (Exception e) { Console.WriteLine(e.Message); failed++; }
+        finally
+        {
+            try
+            {
+                jobs?.Close();
+                if (ran.Count > 0)
+                {
+                    notes.Repeat(replayed);
+                    notes.Save(words[0], ran, whole ? listFile : null);
+                }
+            }
+            catch (Exception e) { Console.WriteLine($"Warning: Couldn't save notes.txt. {e.Message}"); }
+            session?.Close();
+            archive?.Dispose();
+        }
+        return failed + unwritten + skipped > 0 ? 1 : 0;
     }
 
-    /// <summary>Checks one run's words, and says what to do once the engine runs. Nothing if the words need no engine.</summary>
-    static Plan? Prepare(JobList.Job job, string root)
+    /// <summary>Checks one line and prepares its runs. Mesh lists only need the deferred output step.</summary>
+    static IEnumerable<Plan> Prepare(JobList.Job job, Batch batch, PictureNotes notes, PictureComparison? comparison, List<Action> outputs)
     {
         string[] words = job.Words;
         Given = Unspoken();
         string option = "";
+        HashSet<string> said = [];
         foreach (string word in words)
         {
-            if (word.ToLowerInvariant() is "--head-only" or "--full-body" or "--hide-tail" or "--list-meshes" or "--keep-fit" or "--landscape" or "--full-wait") Given[option = word[2..].ToLowerInvariant()] = ["yes"];
+            if (word.ToLowerInvariant() is "--head-only" or "--full-body" or "--hide-tail" or "--list-meshes" or "--keep-fit" or "--bones" or "--comparison-masks" or "--landscape" or "--full-wait" or "--showcase" or "--every-option") Given[option = word[2..].ToLowerInvariant()] = ["yes"];
             else if (word.StartsWith("--")) Given[option = Pick(Given.Keys.Where(k => k != ""), word[2..], k => k)] = [];
-            else Given[option] = [.. Given[option], word];
+            else
+            {
+                Given[option] = [.. Given[option], word];
+                continue;
+            }
+            if (!said.Add(option))
+                throw new ArgumentException($"Give --{option} once, with everything for it behind it.{(option is "options" or "before-options" ? $" Several checkboxes go together, as in --{option} \"Extras=Bow\" \"Extras=Belt\"." : "")}");
         }
         if (Given[""].Length == 0) throw new ArgumentException(Help);
+        foreach (string key in new[] { "moments", "views", "materials" })
+            if (Given[key].Length == 0) throw new ArgumentException($"Give --{key} at least one name.");
+        foreach (string key in new[] { "skin", "hair" })
+            if (Given[key].Length != 1) throw new ArgumentException($"Give --{key} one name.");
+        if (comparison != null && Given[""].Length < 2 && Given["design"].Length == 0)
+            throw new ArgumentException("Give a package or --design for each capture with --compare-with, or just the folders to compare existing pictures.");
+        if (Given["comparison-masks"].Length > 1) throw new ArgumentException("--comparison-masks takes no arguments.");
+        if ((comparison != null || said.Contains("comparison-masks")) && said.Overlaps(["before", "regression", "list-meshes"]))
+            throw new ArgumentException("Take one set of pictures with --compare-with or --comparison-masks. Run --before, --regression or --list-meshes separately.");
+        if (Given["every-option"].Length > 1) throw new ArgumentException("--every-option takes no arguments.");
+        if (Given["showcase"].Length > 1) throw new ArgumentException("--showcase takes no arguments.");
+        if (Given["showcase"].Length > 0)
+            foreach (var (name, usual) in Showcase)
+                if (!said.Contains(name) && !(name == "place" && said.Contains("sweep"))) Given[name] = usual;       // a sweep has a place of its own
         RenderScale = Given["render-scale"] switch
         {
             ["1"] => 1,
@@ -291,6 +594,9 @@ static class Pictures
         };
         var lightSteps = LightSteps.Parse(words, Given["light-steps"]);
         if (Given["landscape"].Length > 1) throw new ArgumentException("--landscape takes no arguments.");
+        if (said.Contains("what") && Given["list-meshes"].Length > 0)
+            throw new ArgumentException("--what needs a picture. Run --list-meshes separately.");
+        var pixels = said.Contains("what") ? PixelReport.Parse(Given["what"], Width, Height) : [];
         if (words.Contains("--layers", StringComparer.OrdinalIgnoreCase))
         {
             if (Given["layers"].Length != 2) throw new ArgumentException("Give --layers two island IDs.");
@@ -322,6 +628,9 @@ static class Pictures
                 Given["materials"] = [.. Given["materials"], "Clipping"];
         }
         if (Given["keep-fit"].Length > 1) throw new ArgumentException("--keep-fit takes no arguments.");
+        if (Given["bones"].Length > 1) throw new ArgumentException("--bones takes no arguments.");
+        if (Given["bones"].Length > 0 && Given["list-meshes"].Length > 0)
+            throw new ArgumentException("--bones needs a picture. Run --list-meshes separately.");
         if (words.Contains("--sweep", StringComparer.OrdinalIgnoreCase))
         {
             if (Given["sweep"] is not [var count] || !int.TryParse(count, out int steps) || steps < 2)
@@ -350,6 +659,8 @@ static class Pictures
         if (separateHide && Given["before"].Length == 0) throw new ArgumentException("--before-hide needs --before.");
         if (words.Contains("--hide", StringComparer.OrdinalIgnoreCase) && Given["hide"].Length == 0)
             throw new ArgumentException("Give --hide one or more mesh IDs from --list-meshes.");
+        if (said.Contains("one-cloth") && Given["one-cloth"].Length == 0 && Given["materials"].Contains("Cloth", StringComparer.OrdinalIgnoreCase))
+            throw new ArgumentException("Give --one-cloth one or more groups of materials or meshes, such as top.2+top.3.");
         if (!separateHide) Given["before-hide"] = Given["hide"];
         if (words.Contains("--frames", StringComparer.OrdinalIgnoreCase))
         {
@@ -364,7 +675,7 @@ static class Pictures
             if (Given["before"].Length == 0 || Given[""].Length < 2)
                 throw new ArgumentException("Regression needs a candidate package and --before <package>.");
             foreach (string flag in new[] { "moments", "frames", "views", "camera", "lens", "materials", "pose", "sweep",
-                "source", "keep-fit", "layers", "bend", "openings", "faces", "bodies", "haircut", "list-meshes" })
+                "source", "what", "keep-fit", "layers", "bend", "openings", "faces", "bodies", "haircut", "list-meshes", "one-cloth", "showcase" })
                 if (words.Contains("--" + flag, StringComparer.OrdinalIgnoreCase))
                     throw new ArgumentException($"--regression does not take --{flag}. Each case defines its own clipping views.");
             suite = RegressionSuite.Parse(Given["regression"] switch
@@ -374,53 +685,112 @@ static class Pictures
                 _ => throw new ArgumentException("Give --regression one suite file or omit the filename.")
             });
         }
+        batch.List.CheckCameras(suite?.Cases.SelectMany(c => c.Views) ?? Given["views"], suite?.Cameras);
         if (words.Contains("--repeat", StringComparer.OrdinalIgnoreCase))
         {
             if (suite == null || Given["repeat"] is not [var repeat]) throw new ArgumentException("Use --repeat <count> with --regression.");
             repeats = RegressionSuite.Repeats(repeat);
         }
-        var capture = Take(root, separate ? Given["before-options"] : null, suite, repeats, lightSteps);
-        return capture == null ? null : new(job.Name, Given, RenderScale, new(Width, Height), capture);
+        var start = new Start(Width, Height);
+        var common = Given;
+        List<string> warnings = [];
+        bool every = Given["every-option"].Length > 0, taken = false;
+        List<Outfit> choosing = every ? [.. Given[""][1..].Select(batch.Open)] : [];
+        HashSet<string>? combinations = every ? new(StringComparer.OrdinalIgnoreCase) : null;
+        IEnumerable<(string Folder, string[] Options)> runs = every ? PictureOptions.Every(choosing, Given["options"], warnings.Add) : [("", Given["options"])];
+        foreach (var (folder, options) in runs)
+        {
+            string name = job.Name;
+            if (folder != "")
+            {
+                combinations!.Add(folder);
+                name = Path.Combine(name, folder);
+                Given = new(common) { [""] = [Path.Combine(common[""][0], folder), .. common[""][1..]], ["options"] = options };
+            }
+            var run = new PictureRun(Path.GetFullPath(Given[""][0]), name, notes);
+            // Said once, under the job's own name, and recorded with every combination.
+            foreach (string warning in warnings)
+            {
+                notes.Report(job.Name, warning);
+                run.Notes.Add(new(null, warning, BeforeStart: true));
+            }
+            List<Action> writes = [];
+            Plan? plan;
+            try { plan = Take(job, name, start, batch, separate ? Given["before-options"] : null, suite, repeats, lightSteps, pixels, run, comparison, writes); }
+            catch (Exception e) when (batch.Explain(e) is { } why) { throw new ArgumentException((folder == "" ? "" : folder + ": ") + why, e); }
+            catch (Exception e) when (folder != "") { throw new ArgumentException($"{folder}: {e.Message}", e); }
+            taken |= plan != null;
+            if (plan != null) yield return plan;
+            else outputs.AddRange(writes);
+        }
+        if (taken) batch.Lines.Add(new(job.Name, combinations, choosing));
     }
 
     /// <summary>Refuses a piece that can't be measured before the engine starts.</summary>
-    static void Measurable(string id, MeshVisibility worn, bool incomplete, string where)
+    static void Measurable(string id, MeshVisibility worn, string where)
     {
         var part = worn.Parts.FirstOrDefault(p => p.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
-        if (part == null && incomplete) return;         // the run says what is missing
         string? why = part == null ? "isn't there" : part.Region.Length > 0 ? "is skin" : worn.Hidden.Contains(part.Id) ? "is hidden" :
             worn.Sources?.Knows(part) == false ? "has each triangle twice, as a front and a back in the same place" : null;
         if (why != null) throw new ArgumentException($"{id}{where} {why}, so --openings can't measure it. Choose another piece of cloth from --list-meshes, with the same packages and options.");
     }
 
-    static T Pick<T>(IEnumerable<T> all, string name, Func<T, string> nameOf)
+    internal static T Pick<T>(IEnumerable<T> all, string name, Func<T, string> nameOf)
     {
         foreach (var one in all) if (nameOf(one).Equals(name, StringComparison.OrdinalIgnoreCase)) return one;
         throw new ArgumentException($"\"{name}\" isn't one of: {string.Join(", ", all.Select(nameOf).Distinct())}");
     }
 
-    static string MomentOf(string text, out int motion, out int frame, out bool exact)
+    sealed record PictureView(string Name, string Line, CameraPose? Camera = null, string? Heading = null);
+
+    // The engine's generic face camera follows the hips. Calibrate the rise to the nose
+    // at midpoint height before hashing the view or turning it with a measured heading.
+    static string FaceView(string command, int race, double? lens)
     {
-        int cut = text.LastIndexOf(' ');
-        frame = 0;
-        exact = !Lists.Motions.Any(m => m.Name.Equals(text, StringComparison.OrdinalIgnoreCase)) && cut > 0 && int.TryParse(text[cut..], out frame);
-        if (exact) text = text[..cut];
-        motion = Pick(Lists.Motions, text, m => m.Name).Id;
-        return FormattableString.Invariant($"moment {frame / 30.0} 80");        // hair and skirts need a while to swing
+        double rise = race switch
+        {
+            101 => 1.53, 201 => 1.50, 301 => 1.63, 401 => 1.59,
+            501 => 1.69, 601 => 1.55, 701 => 1.44, 801 => 1.42,
+            1301 => 1.80, 1401 => 1.39, 1701 => 1.57, 1801 => 1.64,
+            _ => throw new ArgumentException("Unsupported head camera.")
+        };
+        string[] fields = command.Split(' ');
+        fields[3] = (.78 * (lens is { } through ? Lens.Further(through) : 1)).ToString("R", CultureInfo.InvariantCulture);
+        fields[5] = rise.ToString(CultureInfo.InvariantCulture);
+        return string.Join(' ', fields);
+    }
+
+    static Dictionary<string, double> MeasureHeadings(Func<string, string> ask, string[] headings, string moment)
+    {
+        Dictionary<string, double> turns = [];
+        foreach (string part in headings)
+        {
+            string reply = ask("heading " + part);
+            if (!double.TryParse(reply, NumberStyles.Float, CultureInfo.InvariantCulture, out double degrees) ||
+                !(Math.Abs(degrees) <= 180))
+                throw new InvalidDataException($"The engine gave no usable angle for the character's {part}. It returned '{reply}'.");
+            turns[part] = degrees;
+            string verb = part == "hips" ? "are" : "is";
+            Console.WriteLine(FormattableString.Invariant($"{moment}: the character's {part} {verb} turned {degrees:F1} degrees"));
+        }
+        return turns;
     }
 
     /// <param name="lens">An angle of view, in place of the shot's own.</param>
-    internal static string ViewOf(string text, int wearer, double? lens = null)
+    /// <param name="usual">One for shots without their own.</param>
+    internal static string ViewOf(string text, int wearer, double? lens = null, double? usual = null)
     {
         string[] words = ViewWords.Split(text);
+        if (words.Length > 2 || text.Any(char.IsControl)) throw new ArgumentException($"Invalid view {text}.");
         var near = words.Length > 1 ? Pick(Lists.Shots, words[1], s => s.Name) : null;
         string shot = near?.Name ?? "";
         string[] view = near == null ? ["", "0.08", "2.8", "0", "0.9", "0"] : near.View.Split(' ');
         double angle = double.TryParse(words[0], CultureInfo.InvariantCulture, out double given) ? given : Pick(Sides, words[0], s => s.Name).Angle;
+        if (!double.IsFinite(angle * Math.PI)) throw new ArgumentException("Use a finite camera angle.");
         string yaw = (angle * Math.PI / 180).ToString("R", CultureInfo.InvariantCulture);
         if (wearer != 0 && shot is ("" or "Full"))
-            return Lens.Through("view " + RacePreview.FullView(yaw, wearer), lens);
-        return Lens.Through($"view {yaw} {string.Join(' ', view[1..])} follow {near?.Along}".TrimEnd(), lens ?? near?.Lens);
+            return Lens.Through("view " + RacePreview.FullView(yaw, wearer), lens ?? usual);
+        return Lens.Through($"view {yaw} {string.Join(' ', view[1..])} follow {near?.Along}".TrimEnd(), lens ?? near?.Lens ?? usual);
     }
 
     /// <summary>The slots of the packages that a run is about, as in sho. A design's own outfits only count without any.</summary>
@@ -431,76 +801,129 @@ static class Pictures
             .Concat(onlySet == null ? (gear ?? []).Where(s => s.Item > 0).Select(s => s.Part) : [])
             .Where(part => !headOnly || part == 0).Distinct().Order().Select(p => GearTables.Parts[p])];
 
-    static List<Outfit> Wear(IEnumerable<string> packages, Saved saved, Design? design, string[] options, bool allowMissing = false)
+    /// <summary>Read the studio settings, characters, clip lengths and packages once for the whole command.</summary>
+    sealed class Batch(JobList list, Saved saved, PictureMachine? machine)
     {
-        List<Outfit> outfits = [.. packages.Select(p => Outfit.Import(p, Wardrobe.Library))];
-        int[] dyes = [.. Given["dyes"].Select(d => Pick(Lists.Dyes, d, x => x.Name).Id), 0, 0];
-        foreach (var outfit in outfits) (outfit.Dyes[0].First, outfit.Dyes[0].Second) = (dyes[0], dyes[1]);
-        SelectOptions(outfits, options, allowMissing);
-        List<Outfit> lost = [];
-        foreach (var kept in design?.Outfits.Where(o => !outfits.Any(x => x.Name == o.Name)).Reverse() ?? [])
-        {
-            Outfit? outfit;
-            bool there = Path.Exists(kept.Source);
-            if (there && Outfit.NameIn(kept.Source) == kept.Name) (outfit = Outfit.Import(kept.Source, Wardrobe.Library)).Follow(kept);
-            else
-            {
-                if (saved.Outfits.Find(o => o.Name == kept.Name) is { } listed) kept.Folder = listed.Folder;       // as in the studio, the current version
-                outfit = kept.Restore(Wardrobe.Library);
-                if (outfit == null) { lost.Add(kept); continue; }
-                Console.WriteLine($"The package of {kept.Name} {(there ? "holds another mod now" : "is gone")}. The studio's copy is used.");
-            }
-            outfits.Insert(0, outfit);
-        }
-        if (lost.Count > 0) Console.WriteLine(Outfit.LeftOut($"the design {design!.Name}", lost));
-        return outfits;
-    }
+        public readonly PictureMachine? Machine = machine;
+        public readonly Lazy<string[]> StartFiles = new(Engine.StartFiles);
+        public readonly Saved Saved = saved;
+        public readonly JobList List = list;
+        public readonly Dictionary<string, CameraPose> Cameras = list.WithSaved(saved.Cameras);
+        public readonly ClipLengths Clips = new(MeshVisibility.Benchmark);
+        readonly Dictionary<string, Outfit> imported = new(StringComparer.OrdinalIgnoreCase);
+        List<Appearance>? looks;
+        /// <summary>The lines that take pictures.</summary>
+        public readonly List<PictureOptions.Line> Lines = [];
+        readonly HashSet<string> said = [];
+        readonly Dictionary<string, HashSet<string>> held = new(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, string> lacking = new(StringComparer.OrdinalIgnoreCase);
 
-    internal static void SelectOptions(List<Outfit> outfits, string[] options, bool allowMissing = false)
-    {
-        foreach (var choice in options.Select(o => o.Split('=', 2)).GroupBy(o => o[0], o => o[^1], StringComparer.OrdinalIgnoreCase))
+        /// <summary>Game files that a package names without holding them. The pictures are taken all the same.</summary>
+        public List<string> Lacks(Outfit outfit)
         {
-            Group group;
-            try { group = Pick(outfits.SelectMany(o => o.Groups), choice.Key, g => g.Name); }
-            catch (ArgumentException) when (allowMissing)
-            {
-                Console.WriteLine($"Before: no group named {choice.Key}.");
-                continue;
-            }
-            List<Option> on = [];
-            foreach (var name in choice)
-            {
-                try { on.Add(Pick(group.Options, name, o => o.Name)); }
-                catch (ArgumentException) when (allowMissing)
+            if (!held.TryGetValue(outfit.Folder, out var files))
+                held[outfit.Folder] = files = [.. Directory.EnumerateFiles(outfit.Folder).Select(f => Path.GetFileName(f)!.ToLowerInvariant())];
+            List<string> gone = [];
+            foreach (var (game, disk) in outfit.Active().Files)
+                if (!files.Contains(Path.GetFileName(disk).ToLowerInvariant()) && !File.Exists(disk))
                 {
-                    // A later version can add a checkbox to an existing group. Keep the matching choices.
-                    Console.WriteLine($"Before: skipping unavailable option {group.Name}={name}.");
+                    gone.Add(game);
+                    lacking[disk] = $"{Named(outfit)} names {game}, but doesn't hold that file. It can't be shown without it. Add the file to the package, or take out the entry.";
                 }
+            gone.Sort(StringComparer.Ordinal);
+            return gone;
+        }
+
+        static string Named(Outfit outfit) => $"{outfit.Name} {outfit.Version}".TrimEnd();
+
+        /// <summary>The console has each missing file once, and the notes of every job have all of its own.</summary>
+        public void Warn(PictureRun run, List<(Outfit Outfit, List<string> Gone)> lacks)
+        {
+            foreach (var (outfit, gone) in lacks)
+            {
+                bool fresh = false;
+                foreach (string game in gone) fresh |= said.Add(outfit.Folder + "|" + game);
+                run.Report(gone.Count == 1 ? $"Warning: {Named(outfit)} names {gone[0]}, but doesn't hold that file." :
+                    $"Warning: {Named(outfit)} names {gone.Count} files that it doesn't hold: {string.Join(", ", gone.Take(6))}{(gone.Count > 6 ? $" and {gone.Count - 6} more" : "")}.", quiet: !fresh);
             }
-            if (on.Count > 0)
-                foreach (var one in group.Options) one.On = on.Contains(one);
+        }
+
+        /// <summary>A model or a material must be read, and the path in the temporary folder says nothing to the user.</summary>
+        public string? Explain(Exception e) => e is FileNotFoundException { FileName: { } file } && lacking.TryGetValue(file, out string? why) ? why : null;
+
+        public List<Appearance> Looks()
+        {
+            if (looks != null) return looks;
+            if (!GameFiles.UseFolder(Saved.Game))
+                throw new InvalidOperationException("Open AetherFrame.exe and select your installed FINAL FANTASY XIV folder before taking pictures.");
+            // As in the studio: the saved characters, the designs' and the one being edited.
+            var all = Lists.Looks();
+            foreach (var kept in Saved.Designs.Select(d => new Appearance(d.Name, Convert.FromHexString(d.Look))))
+                if (!all.Any(l => l.Bytes.SequenceEqual(kept.Bytes))) all.Add(kept);
+            if (Saved.Edited.Length == 52) all.Insert(1, new($"{Saved.EditedName}, edited", Convert.FromHexString(Saved.Edited), Saved.EditedVoice));
+            return looks = all;
+        }
+
+        public Outfit Open(string package)
+        {
+            if (!imported.TryGetValue(package, out var first))
+                return imported[package] = Outfit.Import(package, Wardrobe.Library, measure: true);
+            var outfit = new Outfit();
+            outfit.Take(first);
+            outfit.Load();
+            return outfit;
+        }
+
+        public List<Outfit> Wear(IEnumerable<string> packages, Design? design, string[] options, Action<string> report, bool allowMissing = false)
+        {
+            List<Outfit> outfits = [.. packages.Select(Open)];
+            int[] dyes = [.. Given["dyes"].Select(d => Pick(Lists.Dyes, d, x => x.Name).Id), 0, 0];
+            foreach (var outfit in outfits) (outfit.Dyes[0].First, outfit.Dyes[0].Second) = (dyes[0], dyes[1]);
+            PictureOptions.Select(outfits, options, allowMissing, report);
+            List<Outfit> lost = [];
+            foreach (var kept in design?.Outfits.Where(o => !outfits.Any(x => x.Name == o.Name)).Reverse() ?? [])
+            {
+                Outfit? outfit;
+                bool there = Path.Exists(kept.Source);
+                if (there && Outfit.NameIn(kept.Source) == kept.Name) (outfit = Open(kept.Source)).Follow(kept);
+                else
+                {
+                    if (Saved.Outfits.Find(o => o.Name == kept.Name) is { } listed) kept.Folder = listed.Folder;       // as in the studio, the current version
+                    outfit = kept.Restore(Wardrobe.Library);
+                    if (outfit == null) { lost.Add(kept); continue; }
+                    report($"Warning: The package of {kept.Name} {(there ? "holds another mod now" : "is gone")}. The studio's copy is used.");
+                }
+                outfits.Insert(0, outfit);
+            }
+            if (lost.Count > 0) report("Warning: " + Outfit.LeftOut($"the design {design!.Name}", lost));
+            return outfits;
         }
     }
 
     /// <summary>Checks what one run asks for. The answer takes the pictures, or is nothing if there are none to take.</summary>
-    static Action<Func<string, string>>? Take(string root, string[]? beforeOptions, RegressionSuite? suite, int repeats, double[] lightSteps)
+    static Plan? Take(JobList.Job job, string jobName, Start engine, Batch batch, string[]? beforeOptions, RegressionSuite? suite, int repeats,
+        double[] lightSteps, (int X, int Y)[] pixels, PictureRun run, PictureComparison? comparison, List<Action> outputs)
     {
-        var saved = Saved.Read(root);
-        if (!GameFiles.UseFolder(saved.Game))
-            throw new InvalidOperationException("Open AetherFrame.exe and select your installed FINAL FANTASY XIV folder before taking pictures.");
-        // as the studio lists them: the saved characters, the designs' and the one being edited
-        var looks = Lists.Looks();
-        foreach (var kept in saved.Designs.Select(d => new Appearance(d.Name, Convert.FromHexString(d.Look))))
-            if (!looks.Any(l => l.Bytes.SequenceEqual(kept.Bytes))) looks.Add(kept);
-        if (saved.Edited.Length == 52) looks.Insert(1, new($"{saved.EditedName}, edited", Convert.FromHexString(saved.Edited), saved.EditedVoice));     // as the studio lists her
+        Action<string> report = run.Report;
+        bool scan = Given["frames"].Length != 0;
+        List<(string Name, int Motion, int Frame, bool Exact)> moments = [];
+        List<string> errors = [];
+        foreach (string text in Given["moments"])
+            try { moments.Add(Motion.MomentOf(text, scan)); }
+            catch (ArgumentException e) { errors.Add(e.Message); }
+        if (moments.Count == 0) throw new ArgumentException(string.Join(" ", errors.Distinct()));
+        var saved = batch.Saved;
+        var looks = batch.Looks();
         var design = Given["design"].Length == 0 ? null : Pick(saved.Designs, Given["design"][0], d => d.Name);
-        byte[] look = Given["character"] is [var character, ..] ? LookOf(character, looks)
-            : design != null ? Convert.FromHexString(design.Look) : saved.Shown(looks).Bytes.ToArray();
+        var shown = saved.Shown(looks);
+        string from = design != null ? "design" : "studio";
+        byte[] look = Given["character"] is [var character, ..] ? LookOf(character, looks, out from)
+            : design != null ? Convert.FromHexString(design.Look) : shown.Bytes.ToArray();
         if (Given["faces"].Length > 0 && Given["character"].Length > 0)
             throw new ArgumentException("Choose either --faces or --character.");
         int? onlySet = Given["only-set"] switch
         {
-            [] => null,
+            [] when !job.Words.Contains("--only-set", StringComparer.OrdinalIgnoreCase) => null,
             [var value] when int.TryParse(value, out int id) && id > 0 => id,
             _ => throw new ArgumentException("Give --only-set one positive model set number.")
         };
@@ -513,6 +936,15 @@ static class Pictures
         if (full && wearers.Any(w => !RacePreview.Supports(w.Bytes)))
             throw new ArgumentException("Full outfit previews support female Hyur, Elezen, Miqo'te, Au Ra and Viera.");
         var sessions = wearers.Select(w => (w.Name, Look: w.Bytes, Cuts: HaircutsOf(Given["haircut"], w.Bytes[4], w.Bytes[1]))).ToList();
+        bool HeadOnly(string name, byte[] bytes) => !full && (name != "" || Given["head-only"].Length > 0 || GearTables.RaceCode(bytes) != 801);
+        var tests = suite == null ? null : RegressionRun.Prepare(suite, batch.Cameras, HeadOnly("", look) ? 0 : GearTables.RaceCode(look));
+        var (start, end) = scan ? MotionSample.Range(Given["frames"]) : (0, 0);
+        var ranges = tests != null
+            ? tests.Select(t => (t.Id, $"{t.Case.Motion} {t.Case.First}-{t.Case.Last}", t.Case.First, t.Case.Last))
+            : moments.Select(m => scan ? (m.Motion, $"{m.Name} {start}-{end}", start, end) : (m.Motion, m.Name, m.Frame, m.Frame));
+        string frameList = Given["list-meshes"].Length > 0 ? "" : batch.Clips.Check(ranges,
+            [.. sessions.Select(s => (s.Name, GearTables.RaceCode(s.Look)))], errors, report);
+        if (errors.Count != 0) throw new ArgumentException(string.Join(" ", errors.Distinct()));
         bool hideTail = Given["hide-tail"].Length > 0;
         if (hideTail && (Given["head-only"].Length > 0 || sessions.Any(s => (!bodies && s.Name != "") || GearTables.RaceCode(s.Look) != 801)))
             throw new ArgumentException("--hide-tail requires a full outfit on a female Miqo'te.");
@@ -520,6 +952,8 @@ static class Pictures
         var wet = Given["wet"].Length == 0 ? null : Wetness.Parse(string.Join(' ', Given["wet"]));
         var displays = Given["materials"].Select(m => Enum.Parse<Display>(Pick(Enum.GetNames<Display>(), m, n => n))).ToList();
         bool keepFit = Given["keep-fit"].Length > 0;
+        bool withBones = Given["bones"].Length > 0;
+        bool withMasks = comparison != null || Given["comparison-masks"].Length > 0;
         var opening = Given["openings"].Length == 0 ? null : OpeningReport.Parse(Given["openings"]);
         if (opening != null && !displays.Any(d => d is Display.Clipping or Display.Clearance))
             throw new ArgumentException("Choose --materials Clipping or Clearance for --openings.");
@@ -532,28 +966,17 @@ static class Pictures
             throw new ArgumentException("Use --layers with two island IDs from --list-meshes.");
         if (displays.Contains(Display.Bend) && Given["bend"].Length == 0)
             throw new ArgumentException("Use --bend with strap IDs from --list-meshes.");
-        if ((source || keepFit && !displays.Any(d => d is Display.Layers or Display.Bend or Display.Backs or Display.Cloth)) && !displays.Any(d => d is Display.Clipping or Display.Clearance))
+        if ((source || keepFit && !displays.Any(d => d is Display.Layers or Display.Bend or Display.Backs or Display.Cloth or Display.Gaps)) && !displays.Any(d => d is Display.Clipping or Display.Clearance))
             throw new ArgumentException("Choose --materials Clipping or Clearance for source inspection.");
-        bool scan = Given["frames"].Length != 0;
-        var moments = Given["moments"].Select(m =>
-        {
-            if (scan)
-            {
-                var clip = Pick(Lists.Motions, m, c => c.Name);
-                return (Name: clip.Name, Motion: clip.Id, Line: "", Frame: 0, Exact: true, Once: false);
-            }
-            string line = MomentOf(m, out int id, out int frame, out bool exact);
-            return (Name: m, Motion: id, Line: line, Frame: frame, Exact: exact, Once: Lists.Motions.Any(c => c.Once && c.Name.Equals(m, StringComparison.OrdinalIgnoreCase)));
-        }).ToList();
-        var (start, end) = scan ? MotionSample.Range(Given["frames"]) : (0, 0);
-        IEnumerable<(string Name, string Line, int Motion, int Frame, bool Exact, bool First, bool Once)> Sequence()
+        IEnumerable<(string Name, int Motion, int Frame, bool Exact, bool First)> Sequence()
         {
             foreach (var m in moments)
                 for (int i = start; i <= end; ++i)
-                    yield return (scan ? $"{m.Name} {i:D4}" : m.Name, scan ? MotionSample.Seek(i, i == start) : m.Line,
-                        m.Motion, scan ? i : m.Frame, m.Exact, i == start, m.Once);
+                    yield return (scan ? $"{m.Name} {i:D4}" : m.Name, m.Motion, scan ? i : m.Frame, m.Exact, i == start);
         }
         int steps = lightSteps.Length > 0 ? lightSteps.Length : Given["sweep"].Length == 0 ? 1 : int.Parse(Given["sweep"][0]);
+        if (Given["light"] is not [var angle] || !double.TryParse(angle, NumberStyles.Float, CultureInfo.InvariantCulture, out double degrees) || !double.IsFinite(degrees))
+            throw new ArgumentException("Give --light one finite angle in degrees.");
         IEnumerable<(double Degrees, string Label)> Angles()
         {
             if (lightSteps.Length > 0)
@@ -561,141 +984,307 @@ static class Pictures
                 for (int i = 0; i < steps; i++) yield return (lightSteps[i], LightSteps.Label(i, lightSteps[i]));
                 yield break;
             }
-            double start = double.Parse(Given["light"][0], CultureInfo.InvariantCulture);
-            if (!double.IsFinite(start)) throw new ArgumentException("Use a finite light angle.");
             for (int i = 0; i < steps; i++)
             {
-                double d = ((start % 360 + 360) % 360 + i * 360.0 / steps) % 360;
+                double d = ((degrees % 360 + 360) % 360 + i * 360.0 / steps) % 360;
                 yield return (d, steps > 1 ? FormattableString.Invariant($", stripe {i + 1:D3} ({d:0.##} deg)") : "");
             }
         }
-        double? lens = Lens.Parse(Given["lens"]);
-        IEnumerable<(string Name, string Line, CameraPose? Camera)> Views(int code)
+        double? lens = Lens.Parse(Given["lens"]), usualLens = Given["showcase"].Length > 0 ? ShowcaseLens : null;
+        IEnumerable<PictureView> Views(int code, bool headOnly)
         {
             if (Given["camera"].Length > 0)
             {
                 var pose = CameraPose.Parse(Given["camera"]).Through(lens);
-                yield return ("Custom camera", pose.Command(), pose);
+                yield return new("Custom camera", pose.Command(), pose);
                 yield break;
             }
             foreach (string view in Given["views"])
             {
-                if (!view.StartsWith('@')) { yield return (view, ViewOf(view, full ? code : 0, lens), null); continue; }
-                CameraPose.ValidateName(view[1..]);
-                var (name, saw) = Pick(saved.Cameras, view[1..], p => p.Key);
-                var pose = saw.Through(lens);
-                yield return ("Camera " + name, pose.Command(), pose);
+                if (!view.StartsWith('@'))
+                {
+                    var (shot, heading) = ViewWords.SeparateHeading(view);
+                    string line = ViewOf(shot, full ? code : 0, lens, usualLens);
+                    if ((headOnly || full) && shot.EndsWith(" Face", StringComparison.OrdinalIgnoreCase))
+                        line = FaceView(line, code, lens ?? usualLens);
+                    yield return new(view, line, Heading: heading);
+                    continue;
+                }
+                var (name, saw) = ViewWords.SavedCamera(view, batch.Cameras);
+                var pose = batch.List.Through(name, saw, lens, usualLens);
+                yield return new("Camera " + name, pose.Command(), pose);
             }
         }
-        var views = sessions.Select(s => GearTables.RaceCode(s.Look)).Distinct().ToDictionary(code => code, code => Views(code).ToList());
+        var views = sessions.DistinctBy(s => GearTables.RaceCode(s.Look)).ToDictionary(s => GearTables.RaceCode(s.Look),
+            s => Views(GearTables.RaceCode(s.Look), HeadOnly(s.Name, s.Look)).ToList());
+        string[] headings = [.. views.Values.SelectMany(list => list).Select(v => v.Heading).OfType<string>().Distinct()];
+        if (headings.Length > 0 && sessions.Any(s => HeadOnly(s.Name, s.Look)))
+            throw new ArgumentException("\"with chest\" and \"with hips\" need a full body. Leave out --head-only or --faces, or use --full-body for a supported character.");
         int skin = (int)Enum.Parse<Skin>(Pick(Enum.GetNames<Skin>(), Given["skin"][0], n => n)), hair = (int)Enum.Parse<Hair>(Pick(Enum.GetNames<Hair>(), Given["hair"][0], n => n));
-        string place = (Given["place"].Length == 0 ? Scenes.Default : Pick(Scenes.Places, Given["place"][0], s => s.Name)).Place;
-        double light = (lightSteps.Length > 0 ? lightSteps[0] % 360 : double.Parse(Given["light"][0], CultureInfo.InvariantCulture)) * Math.PI / 180;
-        List<(string Name, List<Outfit> Outfits)> versions = [("", Wear(Given[""][1..], saved, design, Given["options"]))];
-        if (Given["before"].Length > 0) versions = [(", before", Wear(Given["before"], saved, design, beforeOptions ?? Given["options"], allowMissing: beforeOptions == null && suite == null)), (", after", versions[0].Outfits)];
+        var place = Given["place"].Length == 0 ? Scenes.Default : Pick(Scenes.Places, Given["place"][0], s => s.Name);
+        double light = (lightSteps.Length > 0 ? lightSteps[0] % 360 : degrees) * Math.PI / 180;
+        // A place made for pictures has one best side and one light. The character turns and the camera stays.
+        string? Turn(PictureView view, double angleDegrees)
+        {
+            if (steps == 1 && place.Set == null) return null;
+            double facing = place.Set?.Facing(double.Parse(view.Line.Split(' ')[1], CultureInfo.InvariantCulture) * 180 / Math.PI) ?? 0;
+            return FormattableString.Invariant($"turn {(angleDegrees + facing) % 360 * Math.PI / 180:R}");
+        }
+        List<(string Name, List<Outfit> Outfits)> versions = [("", batch.Wear(Given[""][1..], design, Given["options"], report))];
+        if (Given["before"].Length > 0) versions = [(", before", batch.Wear(Given["before"], design, beforeOptions ?? Given["options"], report, allowMissing: beforeOptions == null && suite == null)), (", after", versions[0].Outfits)];
 
         bool listMeshes = Given["list-meshes"].Length > 0;
-        bool HeadOnly(string name, byte[] bytes) => !full && (name != "" || Given["head-only"].Length > 0 || GearTables.RaceCode(bytes) != 801);
+        bool everyOption = Given["every-option"].Length > 0;
+        // Said only when all models and materials are read. Without one of those there are no pictures, and the mistake names it.
+        List<(Outfit Outfit, List<string> Gone)> missingFiles = [.. versions.SelectMany(v => v.Outfits).Distinct().Select(o => (o, batch.Lacks(o))).Where(l => l.Item2.Count > 0)];
+        if (hideTail && versions.Any(v => !Wardrobe.HasBody(v.Outfits, design?.Gear ?? [], onlySet)))
+        {
+            if (!everyOption) throw new ArgumentException("--hide-tail needs an active Body item.");
+            hideTail = false;
+            report("Note: This combination has no active Body item on at least one side. The tail stays visible.");
+        }
+        if (onlySet is { } setId)
+        {
+            bool head = sessions.Any(s => HeadOnly(s.Name, s.Look));
+            if (versions.Any(v => !v.Outfits.SelectMany(o => GearTables.Replaced(o.Active().Files.Keys)).Any(p => p.Set == setId && (!head || p.Part == 0)) &&
+                design?.Gear.Any(p => p.Item > 0 && p.Gear.Set == setId && (!head || p.Part == 0)) != true))
+                throw new ArgumentException($"No active item uses set {setId} for --only-set.");
+        }
+        if (place.Set != null && !listMeshes && (long)Width * Height > PhotoSet.MostDots)
+            report(FormattableString.Invariant($"Note: Pictures of {Width} × {Height} in the {place.Name} need about {PhotoSet.Needs((long)Width * Height) / 1024:0.#} GB of graphics memory, which may be more than this card has free. If the engine stops, use a lower --render-scale."));
         if (Given["faces"].Length + Given["head-only"].Length == 0 && HeadOnly("", look))
-            Console.WriteLine($"Only head gear is shown, as on everyone but a female Miqo'te. {(RacePreview.Supports(look) ? "Add --full-body for the whole outfit." : "Whole outfits need a female Hyur, Elezen, Miqo'te, Au Ra or Viera.")}");
+            report($"Note: Only head gear is shown, as on everyone but a female Miqo'te. {(RacePreview.Supports(look) ? "Add --full-body for the whole outfit." : "Whole outfits need a female Hyur, Elezen, Miqo'te, Au Ra or Viera.")}");
         string[] Checked((string Name, List<Outfit> Outfits) version, bool headOnly)
         {
             int given = version.Name == ", before" ? Given["before"].Length : Given[""].Length - 1;
             return Pieces(version.Outfits, given, onlySet, headOnly, given == 0 ? design?.Gear : null);
         }
         // Clothes that nobody puts on have no faults either
-        if (!listMeshes && (suite != null || displays.Any(d => d is Display.Clipping or Display.Clearance or Display.Backs or Display.Cloth)) && sessions.Any(s => HeadOnly(s.Name, s.Look)) &&
+        if (!listMeshes && (suite != null || displays.Any(d => d is Display.Clipping or Display.Clearance or Display.Backs or Display.Cloth or Display.Gaps)) && sessions.Any(s => HeadOnly(s.Name, s.Look)) &&
             versions.All(v => Checked(v, true).Length == 0 && Checked(v, false).Length > 0))
             throw new ArgumentException("Only head gear is worn here, and there is none, so nothing can be measured. " +
                 (Given["faces"].Length > 0 ? "Use --bodies for whole outfits." : Given["head-only"].Length > 0 ? "Leave --head-only out." :
                 RacePreview.Supports(look) ? "Add --full-body." : "Whole outfits need a female Hyur, Elezen, Miqo'te, Au Ra or Viera."));
-        if (opening != null)
-            foreach (var version in versions)
-                foreach (var session in sessions)
-                {
-                    var worn = new MeshVisibility(Given[version.Name == ", before" ? "before-hide" : "hide"]) { TraceSources = true };
-                    List<Need> needs = [];
-                    Wardrobe.Commands(version.Outfits, design?.Gear ?? [], session.Look, Display.Real, HeadOnly(session.Name, session.Look), onlySet, hideTail, worn, needs: needs);
-                    Measurable(opening.Part, worn, needs.Count > 0, (version.Name == ", before" ? " in the earlier version" : "") + (session.Name == "" ? "" : " on " + session.Name));
-                }
-        string folder = Directory.CreateDirectory(Given[""][0]).FullName;
-        if (!listMeshes) Held.Add(Turns.Hold(folder));
+        string folder = Path.GetFullPath(Given[""][0]);
+        List<(string Character, string Version, List<Need> Needs)> lacks = [];
+        List<(string Character, string Version, List<Need> Needs)> unmeasurable = [];
         var selections = new Dictionary<(string Version, string Wearer), MeshVisibility>();
-        foreach (var version in versions)
+        var groups = displays.Contains(Display.Cloth) && Given["one-cloth"].Length > 0 ? new ClothGroups(Given["one-cloth"]) : null;
+        List<MeshParts.Part[]> available = [];
+        bool needModels = listMeshes || suite != null || opening != null || groups != null ||
+            Given["hide"].Length + Given["before-hide"].Length + Given["layers"].Length + Given["bend"].Length > 0;
+        if (needModels) foreach (var version in versions)
             foreach (var session in sessions)
             {
-                string[] hidden = Given[version.Name == ", before" ? "before-hide" : "hide"];
-                if (suite != null || !listMeshes && hidden.Length == 0) continue;
-                var selection = new MeshVisibility(hidden);
+                bool before = version.Name == ", before";
+                string[] hidden = Given[before ? "before-hide" : "hide"];
+                string[] islands = Given[before ? "before-layers" : "layers"];
+                // Only decode meshes when a check needs the actual pieces.
+                bool select = listMeshes || hidden.Length > 0;
+                bool traceSources = opening != null || islands.Length > 0 || Given["bend"].Length > 0;
+                var selection = select || traceSources || groups != null
+                    ? new MeshVisibility(hidden) { TraceSources = traceSources || !select } : null;
+                List<Need> needs = [];
                 Wardrobe.Commands(version.Outfits, design?.Gear ?? [], session.Look, Display.Real,
-                    HeadOnly(session.Name, session.Look), onlySet, hideTail, selection);
-                selections.Add((version.Name, session.Name), selection);
-                string suffix = session.Name.Length == 0 ? "" : ", " + session.Name;
-                selection.Write(Path.Combine(folder, $"meshes{suffix}{version.Name}.json"));
+                    HeadOnly(session.Name, session.Look), onlySet, hideTail, selection, needs: needs);
+                string side = version.Name.TrimStart(',', ' ');
+                lacks.Add((session.Name, side, needs));
+                if (selection == null) continue;
+                if (groups != null) available.Add([.. selection.Parts]);
+                // Only a missing piece used by this measurement prevents checking its island IDs.
+                var slots = islands.Concat(Given["bend"]).Select(id => id.Split('.')[0]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                if (opening != null) slots.Add(opening.Part.Split('.')[0]);
+                bool Needed(string piece) => slots.Contains(GearTables.Parts[Array.IndexOf(GearTables.Names, piece)]);
+                var missingPieces = needs.Where(n => n.Pieces.Any(Needed)).ToList();
+                unmeasurable.Add((session.Name, side, missingPieces));
+                if (missingPieces.Count != 0) continue;
+                if (islands.Length != 0) LayerCheck.Select(selection.Parts, islands);
+                if (Given["bend"].Length != 0) BendCheck.Select(selection.Parts, Given["bend"]);
+                if (opening != null)
+                    Measurable(opening.Part, selection, (before ? " in the earlier version" : "") + (session.Name == "" ? "" : " on " + session.Name));
+                if (suite == null && select) selections.Add((version.Name, session.Name), selection);
             }
-        if (listMeshes) return null;
+        if (suite != null && Need.Tell(lacks, ", so the two versions can't be compared") is { Count: > 0 } missing)
+            throw new ArgumentException(string.Join(" ", missing));
+        if (Need.Tell(unmeasurable, ", so these pieces can't be measured") is { Count: > 0 } why) throw new ArgumentException(string.Join(" ", why));
+        // A check reads no models, but it mustn't approve what the pictures then refuse.
+        if (missingFiles.Any(l => l.Gone.Any(g => !g.EndsWith(".tex"))) && !needModels && batch.Machine == null)
+            foreach (var version in versions)
+                foreach (var session in sessions)
+                    Wardrobe.Commands(version.Outfits, design?.Gear ?? [], session.Look, Display.Real, HeadOnly(session.Name, session.Look), onlySet, hideTail, needs: []);
+        groups?.Validate(available, report, allowMissing: everyOption);
+        if (listMeshes || everyOption || selections.Count > 0) outputs.Add(() =>
+        {
+            if (listMeshes) Directory.CreateDirectory(folder);
+            // A mesh list leaves pictures alone, and their record knows this file.
+            if (everyOption && suite == null && !(listMeshes && File.Exists(Path.Combine(folder, "run.json")))) PictureOptions.Save(folder, versions);
+            foreach (var ((version, wearer), selection) in selections)
+            {
+                string suffix = wearer.Length == 0 ? "" : ", " + wearer;
+                selection.Write(Path.Combine(folder, $"meshes{suffix}{version}.json"));
+            }
+        });
+        if (listMeshes)
+        {
+            batch.Warn(run, missingFiles);
+            return null;
+        }
+        if (hideTail && displays.Contains(Display.Clipping)) report("Note: The tail is hidden, so nothing was checked against it.");
 
-        return Ask =>
+        long changes = tests != null ? (long)tests.Length * repeats * 2 :
+            checked(sessions.Sum(s => (long)s.Cuts.Count) * versions.Count * poses.Count * moments.Count);
+        int frameCount = end - start + 1;
+        long perMaterial = tests != null ? RegressionRun.PictureCount(tests, repeats) :
+            checked(changes * views.First().Value.Count * frameCount * steps);
+        long pictures = checked(perMaterial * displays.Count);
+        double seconds = PictureTiming.Estimate(place == Scenes.Default, changes, perMaterial, frameCount,
+            tests == null ? displays : [Display.Clipping], withBones);
+        bool posed = Given["pose"].Length > 0 || tests?.Any(t => t.Case.Pose != null) == true;
+        bool hat = versions.SelectMany(v => v.Outfits).Where(o => design?.Outfits.Any(d => d.Name == o.Name) != true).SelectMany(o => o.Dyes).Any(d => d.Piece is "Head" or "Earrings" or "Necklace");
+        string[] floor = place.Set is { } set ? [set.Ground] : [];
+        string[] setup = ["eyes still", "rays 0", "photo off", .. floor, "time 12", $"skin {skin}", $"hair {hair}", "scene " + place.Place,
+            FormattableString.Invariant($"turn {light}"), wet?.Command ?? "wet off", Given["full-wait"].Length > 0 ? "wait full" : "wait ready"];
+
+        static byte[] WithHair(byte[] person, int haircut)
+        {
+            byte[] copy = person.ToArray();
+            if (haircut > 0) copy[6] = (byte)haircut;
+            return copy;
+        }
+
+        List<string> Dress((string Name, List<Outfit> Outfits) version, Display display, byte[] person,
+            bool headOnly, MeshVisibility? selection, List<Need> needs)
+        {
+            // Parts uses the original light and dark. Skip the studio's repeating submesh palette.
+            var lines = Wardrobe.Commands(version.Outfits, design?.Gear ?? [], person, display == Display.Parts ? Display.Real : display,
+                headOnly, onlySet, hideTail, selection,
+                needs);
+            var finish = display == Display.Real ? place.Set : null;
+            lines.Add(finish == null ? "rays 0" : "rays 3");
+            lines.Add(finish?.Photo ?? "photo off");
+            return lines;
+        }
+
+        if (batch.Machine is { } machine)
+        {
+            string who = Given["character"].FirstOrDefault() ?? design?.Name ?? shown.Name;
+            run.Describe(machine, job.Words, versions[^1].Outfits, versions.Count > 1 ? versions[0].Outfits : [],
+                [.. sessions.Select(s => new PictureRun.Person(s.Name == "" ? who : s.Name, s.Name == "" ? from : "sample", Convert.ToHexString(s.Look)))],
+                place.Name, Width, Height, RenderScale);
+            if (suite == null)
+            {
+                var inputs = new PictureInputs(machine, Width, Height, Given, withMasks);
+                inputs.Start(batch.StartFiles.Value);
+                foreach (string line in setup) inputs.Add(line);
+                if (versions.Count > 1) inputs.Add($"compare head {hat}");
+                foreach (var version in versions)
+                    foreach (var display in displays)
+                    foreach (var session in sessions)
+                    foreach (var haircut in session.Cuts)
+                    {
+                        byte[] person = WithHair(session.Look, haircut.Value);
+                        bool head = HeadOnly(session.Name, person);
+                        // Only hidden parts change the file mappings. Inspection-only catalogues
+                        // can wait for capture, especially when every line will be kept.
+                        var selection = selections.GetValueOrDefault((version.Name, session.Name));
+                        inputs.Add($"side{version.Name} {display} {string.Join(' ', Checked(version, head))}");
+                        inputs.Wear(person, Dress(version, display, person, head, selection, []));
+                    }
+                foreach (var pose in poses) inputs.Add(Pose.Command(pose.Turns));
+                foreach (var moment in Sequence())
+                {
+                    if (moment.First) inputs.Add(Lists.Play(moment.Motion));
+                    inputs.Add(MotionSample.Seek(moment.Frame, moment.First));
+                }
+                foreach (var view in views.Values.SelectMany(v => v))
+                {
+                    // Its pictures are called after it.
+                    inputs.Add($"view name {view.Name}");
+                    inputs.Add(view.Heading == null ? view.Line : $"{view.Line} with {view.Heading}");
+                    foreach (var step in Angles())
+                        if (Turn(view, step.Degrees) is { } turn) inputs.Add(turn);
+                }
+                run.Identify(inputs);
+            }
+        }
+        batch.Warn(run, missingFiles);
+        return new Plan(job, jobName, Given, RenderScale, engine, pictures, seconds, posed, frameList, run, outputs, Ask =>
         {
             // An earlier job may have left another place, light, weather or pose.
-            foreach (string line in new[] { "time 12", $"skin {skin}", $"hair {hair}", "scene " + place, FormattableString.Invariant($"turn {light}"),
-                wet?.Command ?? "wet off", Given["full-wait"].Length > 0 ? "wait full" : "wait ready" }) Ask(line);
+            foreach (string line in setup) Ask(line);
 
             if (suite != null)
             {
-                var report = RegressionRun.Run(suite, repeats, folder,
+                var reportPath = RegressionRun.Run(suite, repeats, folder,
                     new(versions[0].Outfits, Given["before-hide"], Given["before"].Length), new(versions[1].Outfits, Given["hide"], Given[""].Length - 1),
-                    look, design?.Gear ?? [], HeadOnly("", look), onlySet, hideTail, saved.Cameras,
-                    line => Task.FromResult(Ask(line)), Console.WriteLine).GetAwaiter().GetResult();
-                Console.WriteLine(report);
+                    look, design?.Gear ?? [], HeadOnly("", look), onlySet, hideTail, batch.Cameras,
+                    line => Task.FromResult(Ask(line)), Console.WriteLine, withBones: withBones, prepared: tests).GetAwaiter().GetResult();
+                run.Regression(reportPath);
+                Console.WriteLine(reportPath);
                 return;
             }
 
-            List<(string Character, string Version, List<Need> Needs)> lacks = [];
-            foreach (var version in versions)
-                foreach (var session in sessions)
-                {
-                    lacks.Add((session.Name, version.Name.TrimStart(',', ' '), []));
-                    Wardrobe.Commands(version.Outfits, design?.Gear ?? [], session.Look, Display.Real, HeadOnly(session.Name, session.Look), onlySet, hideTail, needs: lacks[^1].Needs);
-                }
-            // A gap or a bend is only measured on pieces that are there.
-            string[] slots = [.. new[] { "layers", "before-layers", "bend" }.SelectMany(option => Given[option]).Select(id => id.Split('.')[0])];
-            if (opening != null) slots = [.. slots, opening.Part.Split('.')[0]];
-            var gone = lacks.Select(l => l with { Needs = [.. l.Needs.Where(n => n.Pieces.Any(p => slots.Contains(GearTables.Parts[Array.IndexOf(GearTables.Names, p)], StringComparer.OrdinalIgnoreCase)))] }).ToList();
-            if (Need.Tell(gone, ", so these pieces can't be measured") is { Count: > 0 } why) throw new ArgumentException(string.Join(" ", why));
-            foreach (string warning in Need.Tell(lacks, ", so the pictures and checks are incomplete")) Console.WriteLine("Warning: " + warning);
+            // Ordinary pictures only warn about missing pieces. Don't load their models during a check.
+            if (!needModels)
+            {
+                lacks.Clear();
+                foreach (var version in versions)
+                    foreach (var session in sessions)
+                    {
+                        lacks.Add((session.Name, version.Name.TrimStart(',', ' '), []));
+                        Wardrobe.Commands(version.Outfits, design?.Gear ?? [], session.Look, Display.Real,
+                            HeadOnly(session.Name, session.Look), onlySet, hideTail, needs: lacks[^1].Needs);
+                    }
+            }
+            foreach (string warning in Need.Tell(lacks, ", so the pictures and checks are incomplete")) report("Warning: " + warning);
 
             // These begin empty each time, because a job may be done again.
             var timeline = new List<object>();
             var layerShots = new List<LayerShot>();
             var bendShots = new List<BendShot>();
+            var gapShots = new List<GapReport.Shot>();
+            var clothShots = new List<ClothReport.Shot>();
             var sweeps = new Dictionary<string, List<(double Degrees, string File)>>();
+            PartColours.Begin(versions.SelectMany(v => v.Outfits).Select(o => o.Source == "" ? o.Folder : o.Source));
             List<string> names = [];
             HashSet<string> inspections = [], rendered = [], unmasked = [];     // unmasked: what matters is close to the head
             Dictionary<string, double[]> heads = [];
             Dictionary<string, string> frames = [];         // which frame of the animation each picture shows
-            HashSet<string> remarks = [];
-            bool hat = versions.SelectMany(v => v.Outfits).Where(o => design?.Outfits.Any(d => d.Name == o.Name) != true).SelectMany(o => o.Dyes).Any(d => d.Piece is "Head" or "Earrings" or "Necklace");
+            // Keep the first package's angles for the same frame in all materials and both halves of --before.
+            var measured = new Dictionary<(string Character, int Haircut, string Pose, int Motion, int Frame), Dictionary<string, double>>();
             foreach (var version in versions)
                 foreach (var display in displays)
                     foreach (var session in sessions)
                     foreach (var haircut in session.Cuts)
                     {
-                        look = session.Look;
-                        if (haircut.Value > 0) look[6] = (byte)haircut.Value;
+                        look = WithHair(session.Look, haircut.Value);
                         bool headOnly = HeadOnly(session.Name, look);
                         var selection = selections.GetValueOrDefault((version.Name, session.Name));
                         bool layers = display == Display.Layers, bend = display == Display.Bend, fit = display is Display.Clipping or Display.Clearance;
-                        bool surfaces = display is Display.Backs or Display.Cloth;
-                        bool inspect = layers || bend || fit || surfaces || display == Display.Sections;
+                        bool surfaces = display is Display.Backs or Display.Cloth or Display.Gaps;
+                        bool parts = display == Display.Parts;
+                        bool inspect = layers || bend || fit || surfaces || display == Display.Sections || parts;
                         bool trace = layers || bend || fit || surfaces, kept = layers || bend || surfaces && keepFit || fit && (source || keepFit || opening != null);
+                        bool every = display == Display.Clipping || parts || pixels.Length > 0 || trace && keepFit;
                         string[] pieces = Checked(version, headOnly);
-                        if (inspect) selection ??= new MeshVisibility();
-                        if (selection != null) selection.TraceSources = trace;
+                        if (inspect || every) selection ??= new MeshVisibility();
+                        if (selection != null)
+                        {
+                            selection.TraceSources = trace;
+                            selection.TraceNames = every;
+                        }
                         List<Need> needs = [];
-                        foreach (string line in Wardrobe.Commands(version.Outfits, design?.Gear ?? [], look, display, headOnly,
-                            onlySet, hideTail, selection, needs)) Ask(line);
+                        foreach (string line in Dress(version, display, look, headOnly, selection, needs)) Ask(line);
                         string[] leftOut = [.. needs.SelectMany(n => n.Pieces).Distinct()];
+                        string[] hidden = [], choices = [];
+                        if (pixels.Length > 0)
+                        {
+                            hidden = [.. selection!.Hidden.Order(), .. leftOut, .. hideTail ? new[] { "tail" } : [],
+                                .. headOnly ? new[] { "outfit below the head" } : [],
+                                .. onlySet.HasValue ? new[] { $"sets other than {onlySet}" } : []];
+                            choices = [.. version.Outfits.SelectMany(o => o.Groups).Select(g =>
+                                g.Name + "=" + string.Join(" + ", g.Options.Where(o => o.On).Select(o => o.Name).DefaultIfEmpty("off")))];
+                        }
                         Poses.Check(poses.SelectMany(p => p.Turns), string.Join(", ", new[] { session.Name, haircut.Name, version.Name.TrimStart(',', ' ') }.Where(n => n != "")), line => Task.FromResult(Ask(line))).GetAwaiter().GetResult();
                         var pair = layers ? LayerCheck.Select(selection!.Parts,
                             Given[version.Name == ", before" ? "before-layers" : "layers"]) : null;
@@ -712,109 +1301,165 @@ static class Pictures
                             foreach (var moment in Sequence())
                             {
                                 if (moment.First) Ask(Lists.Play(moment.Motion));
-                                Ask(moment.Line);
-                                foreach (var view in views[GearTables.RaceCode(look)])
+                                Ask(MotionSample.Seek(moment.Frame, moment.First));
+                                IEnumerable<PictureView> shots = views[GearTables.RaceCode(look)];
+                                if (headings.Length > 0)
+                                {
+                                    Ask("settle");    // Seek pauses playback before the skeleton catches up.
+                                    var key = (session.Name, haircut.Value, pose.Name, moment.Motion, moment.Frame);
+                                    if (!measured.TryGetValue(key, out var turns))
+                                    {
+                                        string label = string.Join(", ", new[] { session.Name, session.Cuts.Count > 1 ? haircut.Name : "", pose.Name, moment.Name }.Where(n => n != ""));
+                                        measured[key] = turns = MeasureHeadings(Ask, headings, label);
+                                    }
+                                    shots = shots.Select(v => v.Heading is { } part ? v with { Line = ViewWords.Turn(v.Line, turns[part]) } : v);
+                                }
+                                var gaps = display == Display.Gaps ? new GapOverlay(
+                                    string.Join(", ", new[] { session.Name, haircut.Name }.Where(n => n != "")),
+                                    pose.Name == "" ? moment.Name : $"{moment.Name}, {pose.Name}", version.Name.TrimStart(',', ' '), pieces, leftOut) : null;
+                                foreach (var view in shots)
                                 foreach (var angle in Angles())
                                 {
-                                    if (steps > 1) Ask(FormattableString.Invariant($"turn {angle.Degrees % 360 * Math.PI / 180:R}"));
+                                    if (Turn(view, angle.Degrees) is { } turn) Ask(turn);
                                     string series = string.Join(", ", new[] { session.Name, haircut.Name, moment.Name, pose.Name, view.Name, hideTail ? "tail hidden" : "", selections.Count > 0 ? "mesh test" : "", display == Display.Real ? "" : display.ToString() }.Where(n => n != ""));
                                     string name = series + angle.Label;
                                     if (version == versions[0]) names.Add(name);
                                     if (view.Line.Contains(" neck")) unmasked.Add(name);
                                     string command = view.Line;
-                                    if (view.Camera == null && (headOnly || full) && view.Name.EndsWith(" Face", StringComparison.OrdinalIgnoreCase))
-                                    {
-                                        // The engine's generic face camera follows the hips. Calibrate
-                                        // the rise to the nose for each build at midpoint height.
-                                        double rise = GearTables.RaceCode(look) switch
-                                        {
-                                            101 => 1.53, 201 => 1.50, 301 => 1.63, 401 => 1.59,
-                                            501 => 1.69, 601 => 1.55, 701 => 1.44, 801 => 1.42,
-                                            1301 => 1.80, 1401 => 1.39, 1701 => 1.57, 1801 => 1.64,
-                                            _ => throw new ArgumentException("Unsupported head camera.")
-                                        };
-                                        string[] fields = command.Split(' ');
-                                        fields[3] = (.78 * (lens == null ? 1 : Lens.Further(lens.Value))).ToString("R", CultureInfo.InvariantCulture);
-                                        fields[5] = rise.ToString(CultureInfo.InvariantCulture);
-                                        command = string.Join(' ', fields);
-                                    }
                                     Ask(command);
+                                    CameraPose? actual = null;
                                     if (view.Camera is { } camera)
                                     {
-                                        var actual = CameraPose.Read(Ask("camera"));
+                                        actual = CameraPose.Read(Ask("camera"));
                                         camera.Verify(actual);
+                                        run.Claim(view.Name + ".json");
                                         File.WriteAllText(Path.Combine(folder, view.Name + ".json"),
                                             System.Text.Json.JsonSerializer.Serialize(actual, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
                                     }
                                     string shot = name + version.Name;
+                                    run.Select(shot);
                                     if (steps > 1)
                                     {
                                         string key = series + (lightSteps.Length > 0 && display == Display.Real ? ", Real" : "") + version.Name;
                                         if (!sweeps.TryGetValue(key, out var cycle)) sweeps[key] = cycle = [];
                                         cycle.Add((angle.Degrees, shot + ".png"));
                                     }
-                                    string verb = surfaces ? "surfaces" : trace ? "trace" : inspect ? "sections" : "picture";
-                                    heads[name] = [.. Ask($"{verb} {Shot(shot)}").Split(' ').Select(n => double.Parse(n, CultureInfo.InvariantCulture))];
+                                    string verb = every ? "every" : surfaces ? "surfaces" : trace ? "trace" : inspect ? "sections" : withMasks ? "inspect" : "picture";
+                                    bool empty = false;
+                                    Task<string> TakePicture(string line)
+                                    {
+                                        try { return Task.FromResult(Ask(line)); }
+                                        catch (IOException e) when (!layers && !bend && (inspect || withMasks || pixels.Length > 0) && e.Message == "error No character surfaces in this frame.")
+                                        {
+                                            // With the whole character out of frame the engine saves neither file.
+                                            // Retake the picture alone. An empty set of draws makes an all-background mask.
+                                            empty = true;
+                                            if (keepFit) report($"Note: {shot} has no character surfaces, so no .fit file was recorded.");
+                                            if (withMasks) report($"Note: {shot} has no character surfaces. Its mask is all background.");
+                                            if (parts || pixels.Length > 0) report($"Note: {shot} has no character surfaces. It shows only the background.");
+                                            return Task.FromResult(Ask((withBones ? "with-bones " : "") + $"picture {Shot(shot)}"));
+                                        }
+                                    }
+                                    var (head, sample, bones) = Capture(TakePicture, $"{verb} {Shot(shot)}", withBones).GetAwaiter().GetResult();
+                                    run.Captured(shot, version.Name, session.Name, haircut.Name, pose.Name, moment.Name, sample,
+                                        view.Name, command, angle.Degrees, display, actual);
+                                    heads[name] = [.. head.Split(' ').Select(n => double.Parse(n, CultureInfo.InvariantCulture))];
                                     string taken = "";
-                                    var sample = MotionSample.Parse(Ask("moment"));
                                     frames[shot] = sample.Caption;
                                     if (scan || kept && !surfaces)
                                     {
                                         taken = sample.Verify(moment.Motion, moment.Frame, moment.Exact);
                                         if (end >= sample.Count) throw new ArgumentException($"Last frame for animation {sample.Motion} is {sample.Count - 1}.");
                                     }
-                                    if (!scan && sample.Remark(moment.Name, moment.Motion, moment.Frame, moment.Once) is { } remark && remarks.Add(remark))
-                                        Console.WriteLine("Note: " + remark);
+                                    if (!scan && sample.Remark(moment.Name, moment.Motion, moment.Frame) is { } remark)
+                                        report("Note: " + remark);
                                     FitOverlay? overlay = null;
                                     LayerShot? layer = null;
                                     BendShot? bent = null;
                                     SurfaceOverlay? surface = null;
+                                    string recording = Shot(shot) + ".fit", destination = Path.Combine(folder, shot);
+                                    // Plain --before pairs aren't published until we know they changed.
+                                    if (inspect || versions.Count == 1) ClearSidecars(destination);
+                                    bool original = inspect && !parts && (scan || kept);
+                                    if (inspect && !parts)
+                                    {
+                                        ClearSidecars(destination + ", original");
+                                        if (!original) Clear(destination + ", original.png");
+                                    }
+                                    bool saveTrace = trace && keepFit && !empty;
+                                    if (saveTrace) FitMap.KeepTrace(recording, destination + ".fit", sides: surfaces);
+                                    // An empty view has a picture but no recording. Its queries and mask see only background.
+                                    FitMap.Piece[]? captured = empty ? [] : every || gaps != null ? FitMap.Read(recording) : null;
+                                    DrawNames? draws = null;
+                                    if (every && captured != null)
+                                    {
+                                        draws = selection!.Names!.Identify(captured);
+                                        foreach (var note in draws.Notes) report("Note: " + note);
+                                        if (saveTrace) PixelReport.SaveDraws(destination + ".parts.json", captured, draws);
+                                        if (pixels.Length > 0)
+                                            PixelReport.Save(destination + ".what.json", shot, Width, Height, captured, draws, pixels, hidden, choices, Console.Out);
+                                    }
                                     if (inspect)
                                     {
-                                        inspections.Add(name);
-                                        rendered.Add(shot);
-                                        if (trace && keepFit)       // first, so that a measurement that fails can be looked into
-                                            File.Copy(Shot(shot) + ".fit", Path.Combine(folder, shot + ".fit"), true);
-                                        if (layers)
+                                        void Measurement(string summary, bool incomplete)
                                         {
-                                            layer = LayerShot.Capture(Shot(shot), selection!, pair!, folder, shot, moment.Name, sample);
+                                            if (incomplete) report($"Warning: {shot}   {summary}");
+                                            else Console.WriteLine($"{shot}   {summary}");
+                                        }
+                                        if (!parts) inspections.Add(name);
+                                        rendered.Add(shot);
+                                        if (parts)
+                                        {
+                                            Save(PartsOverlay.Paint(Load(shot), captured!, draws!, destination + ".json", versions.Count > 1 ? pixels => Recolour(shot, pixels) : null), destination + ".png");
+                                            Console.WriteLine(shot);
+                                        }
+                                        else if (layers)
+                                        {
+                                            layer = LayerShot.Capture(Shot(shot), selection!, pair!, folder, shot, moment.Name, sample, captured);
                                             layerShots.Add(layer);
-                                            Console.WriteLine($"{shot}   {layer.Gap.Summary}");
+                                            Measurement(layer.Gap.Summary, !layer.Gap.Complete);
                                         }
                                         else if (bend)
                                         {
-                                            bent = BendShot.Capture(Shot(shot), selection!, straps!, folder, shot, moment.Name, sample);
+                                            bent = BendShot.Capture(Shot(shot), selection!, straps!, folder, shot, moment.Name, sample, captured);
                                             bendShots.Add(bent);
-                                            Console.WriteLine($"{shot}   {bent.Summary}");
+                                            Measurement(bent.Summary, bent.Straps.Any(s => !s.Complete));
                                         }
+                                        else if (gaps != null)
+                                            gaps.Capture(Shot(shot), shot, view.Name, CameraPose.Read(Ask("camera now")), sample, selection!, captured!);
                                         else if (surfaces)
                                         {
-                                            surface = new SurfaceOverlay(Shot(shot), display, selection!, pieces, leftOut);
+                                            surface = new SurfaceOverlay(Shot(shot), display, selection!, pieces, leftOut, captured, groups);
                                             surface.Save(Path.Combine(folder, shot + ".png"));
-                                            Console.WriteLine($"{shot}   {surface.Summary}");
-                                            foreach (string line in surface.Where.Take(8)) Console.WriteLine("      " + line);
-                                            if (surface.Where.Length > 8) Console.WriteLine($"      and {surface.Where.Length - 8} more, in the JSON file");
+                                            if (versions.Count > 1 && surface.Cloth != null)
+                                                clothShots.Add(surface.ForComparison(name, version.Name == ", before"));
+                                            Measurement(surface.Summary, surface.Unmeasured || leftOut.Length > 0);
+                                            foreach (string line in surface.ConsoleLines()) Console.WriteLine("      " + line);
                                             foreach (string line in surface.Not) Console.WriteLine("      " + line);
                                         }
                                         else
                                         {
                                             overlay = new FitOverlay(Shot(shot), display == Display.Clearance, display == Display.Sections ? selection!.Sections : null,
-                                                fit ? (selection!.Sections, selection.Sources) : null, pieces: pieces, leftOut: leftOut);
+                                                fit ? (selection!.Sections, selection.Sources) : null, pieces: pieces, leftOut: leftOut, captured: captured, draws: draws);
                                             overlay.Save(Path.Combine(folder, shot + ".png"));
-                                            Console.WriteLine($"{shot}   {overlay.Summary}");
+                                            Measurement(overlay.Summary, overlay.Unmeasured || leftOut.Length > 0);
                                             if (overlay.Where != "") Console.WriteLine("      " + overlay.Where);
+                                            if (overlay.Map.Contacts is { } contacts)
+                                                foreach (var (_, text) in contacts.Lines) Console.WriteLine("      " + text);
                                             if (taken != "") Console.WriteLine("      " + taken);
                                             if (fit && allSpots)
                                                 overlay.SaveSpots(Path.Combine(folder, shot + ".contact.json"), selection!.Sources);
                                             else if (fit && source)
                                                 ContactSource.Save(Path.Combine(folder, shot + ".contact.json"), overlay.Map, selection!.Sources, sourcePixel);
-                                            if (fit && opening != null)
-                                                opening.Capture(Path.Combine(folder, shot + ".openings.json"), overlay.Map.Pieces, selection!.Sources, leftOut, overlay.Unseen);
+                                            if (fit && opening != null && empty)
+                                                report($"Warning: {shot}   Opening not measured: no character in this picture");
+                                            else if (fit && opening != null)
+                                                opening.Capture(destination + ".openings.json", overlay.Map.Pieces, selection!.Sources, leftOut, overlay.Unseen,
+                                                    message => report($"Warning: {shot}   {message}"));
                                         }
-                                        if (kept && (fit || surfaces) && !scan) Save(Load(shot), Path.Combine(folder, shot + ", original.png"));
-                                        File.Delete(Shot(shot) + ".fit");
+                                        if (original && !layers && !bend) Save(Load(shot), destination + ", original.png");
                                     }
-                                    if (scan)
+                                    if (scan && gaps == null)
                                     {
                                         timeline.Add(new
                                         {
@@ -822,27 +1467,49 @@ static class Pictures
                                             View = view.Name, Display = display.ToString(), Version = version.Name.TrimStart(',', ' '), LeftOut = leftOut,
                                             Pixels = surface != null ? surface.Unmeasured ? null : surface.Pixels : overlay?.Unmeasured == true ? null : display == Display.Sections ? overlay!.Map.RegionPixels.Values.Sum() :
                                                 overlay?.Map.Clearance?.Pixels ?? overlay?.Map.Spots.Sum(s => s.Pixels),
+                                            OtherClothPixels = surface?.OtherCloth?.Pixels, OneClothPixels = surface?.OneCloth?.Pixels,
                                             DistanceMm = layer?.Gap.DistanceMm, ContactPairs = layer?.Gap.ContactPairs,
                                             // Without the clothes in the picture, no pixels and 0 mm aren't a clean frame.
                                             Unseen = surface?.Unseen ?? overlay?.Unseen,
                                             BendDegrees = bent?.Straps.Max(b => b.Worst.ChangeDegrees),
+                                            Tail = overlay?.Map.Contacts?.Tail.Pixels, Hair = overlay?.Map.Contacts?.Hair.Pixels,
                                             PeakMm = surface != null ? surface.Unmeasured ? null : surface.PeakMm : overlay == null || overlay.Unmeasured || display == Display.Sections ? (float?)null : overlay.Map.Clearance?.MaximumMm ?? overlay.Map.Spots.FirstOrDefault()?.Millimetres ?? 0
                                         });
-                                        if (inspect && !layers && !bend) Save(Load(shot), Path.Combine(folder, shot + ", original.png"));
                                     }
-                                    if (inspect) continue;
-                                    if (versions.Count == 1)
+                                    if (!inspect && versions.Count == 1)
                                     {
                                         Save(Load(name), Path.Combine(folder, name + ".png"));
                                         if (session.Name != "") Console.WriteLine(name);
                                     }
+                                    if (withMasks)
+                                    {
+                                        string picture = Path.Combine(folder, shot + ".png");
+                                        ComparisonMask.Save(picture, recording, Width, Height, captured, surfaces);
+                                        comparison?.Taken(picture);
+                                        if (original) comparison?.Taken(destination + ", original.png");
+                                    }
+                                    if (inspect || every || withMasks) File.Delete(recording);
+                                    if (bones != null)
+                                    {
+                                        // A plain --before pair stays with the temporary bitmaps until we know it changed.
+                                        string boneFolder = !inspect && versions.Count > 1 ? Wardrobe.Library : folder;
+                                        File.WriteAllBytes(Path.Combine(boneFolder, shot + ".bones.json"), bones);
+                                        if (original) File.WriteAllBytes(destination + ", original.bones.json", bones);
+                                    }
+                                    if (gaps == null && (inspect || versions.Count == 1)) run.Complete(shot);
+                                    else run.Select(null);
                                 }
+                                gaps?.Save(folder, gapShots, scan ? timeline : null, report, run.Select, run.Complete);
                             }
                         }
                     }
 
+            run.Claim([.. new[] { ("layers.json", layerShots.Count > 0), ("bend.json", bendShots.Count > 0), ("gaps.json", gapShots.Count > 0), ("cloth.json", clothShots.Count > 0),
+                ("timeline.json", scan), (lightSteps.Length > 0 ? "light-steps.html" : "stripes.html", sweeps.Count > 0) }.Where(f => f.Item2).Select(f => f.Item1)]);
             if (layerShots.Count > 0) LayerShot.Report(folder, layerShots);
             if (bendShots.Count > 0) BendShot.Report(folder, bendShots);
+            if (gapShots.Count > 0) GapReport.Write(folder, gapShots, report);
+            if (clothShots.Count > 0) ClothReport.Write(folder, clothShots, scan, Console.WriteLine);
             if (scan)
             {
                 string log = Path.Combine(folder, "timeline.json");
@@ -853,35 +1520,54 @@ static class Pictures
             List<(string Name, Int32Rect Part)> shown = [];
             foreach (string name in names)
             {
-                bool whole = steps > 1 || scan || versions.Count == 1 || inspections.Contains(name);
+                bool whole = steps > 1 || scan || pixels.Length > 0 || versions.Count == 1 || inspections.Contains(name);
                 var part = whole
                     ? new Int32Rect(0, 0, Width, Height)
                     : Difference(name + versions[0].Name, name + versions[1].Name, hat || unmasked.Contains(name) ? [0, 0, 0] : heads[name]);
                 if (part.HasArea) shown.AddRange(versions.Select(v => (name + v.Name, part)));
+                // Parts is painted while the recording is there. Equal pairs don't stay, like plain ones.
+                else foreach (string shot in versions.Select(v => name + v.Name).Where(rendered.Contains))
+                {
+                    string stem = Path.Combine(folder, shot);
+                    run.Select(shot);           // no longer in run.json
+                    ClearSidecars(stem);
+                    Clear(stem + ".json");
+                    Clear(stem + ".png");
+                    run.Select(null);
+                }
             }
             int compared = names.Count - inspections.Count;
-            bool counted = versions.Count > 1 && compared > 0 && steps == 1;
+            bool counted = versions.Count > 1 && compared > 0 && steps == 1 && !scan && pixels.Length == 0;
             if (counted) Console.WriteLine($"{names.Count - shown.Count / 2} of {compared} pictures look the same in both versions{(hat || unmasked.Count == compared ? "" : ". The hair moves, so changes close to the head don't count")}.");
             int sheets = 0;
             foreach (var shots in shown.Chunk(12))
             {
                 if (versions.Count > 1)
-                    foreach (var shot in shots.Where(s => !rendered.Contains(s.Name))) Save(Load(shot.Name), Path.Combine(folder, shot.Name + ".png"));
+                    foreach (var shot in shots.Where(s => !rendered.Contains(s.Name)))
+                    {
+                        run.Select(shot.Name);
+                        ClearSidecars(Path.Combine(folder, shot.Name), reports: pixels.Length == 0);     // --what has just written its own
+                        Save(Load(shot.Name), Path.Combine(folder, shot.Name + ".png"));
+                        if (withBones) File.Copy(Path.Combine(Wardrobe.Library, shot.Name + ".bones.json"), Path.Combine(folder, shot.Name + ".bones.json"), true);
+                        run.Complete(shot.Name);
+                    }
                 string sheet = Path.Combine(folder, $"sheet {++sheets}.png");
+                run.Claim(Path.GetFileName(sheet));
                 Save(BitmapFrame.Create(Sheet(shots, folder, frames)), sheet);
                 Console.WriteLine(sheet);
             }
             if (sweeps.Count != 0) Console.WriteLine(StripePlayer.Write(folder, sweeps, lightSteps.Length > 0));
-        };
+        });
     }
 
     /// <summary>A character from the studio's list, or a saved character file, by its path or its name as in FFXIV_CHARA_07.</summary>
-    static byte[] LookOf(string name, List<Appearance> looks)
+    static byte[] LookOf(string name, List<Appearance> looks, out string from)
     {
         // by its name, the game's folder first: the editor saves there, and the benchmark keeps its own as FFXIV_CHARA_BENCH01 and the like
         string? path = File.Exists(name) ? name
             : Lists.Saves().Select(s => s.Path).Where(p => Path.GetFileNameWithoutExtension(p).Equals(Path.GetFileNameWithoutExtension(name), StringComparison.OrdinalIgnoreCase))
                 .OrderBy(p => Path.GetDirectoryName(p)!.Equals(CharacterFile.GameFolder, StringComparison.OrdinalIgnoreCase) ? 0 : 1).FirstOrDefault();
+        from = path == null ? "list" : "file";
         if (path != null)
             return CharacterFile.Read(path) is { } file && Clans.ContainsKey(file.Bytes[4]) && file.Bytes[1] < 2 && file.Bytes[0] == (file.Bytes[4] + 1) / 2
                 ? file.Bytes : throw new ArgumentException($"{name} isn't a supported saved character. See --faces for the clans.");
@@ -941,7 +1627,7 @@ static class Pictures
     static int Height => (Landscape ? 720 : 1280) * RenderScale;
     const int Cell = 16;
 
-    /// <summary>The part that differs. Stray dots don't count, nor the head: she blinks, and hair never hangs twice the same.</summary>
+    /// <summary>Ignore stray dots. Hair moves, so the head counts only when the outfit includes head gear.</summary>
     static Int32Rect Difference(string before, string after, double[] head)
     {
         byte[] a = File.ReadAllBytes(Shot(before)), b = File.ReadAllBytes(Shot(after));
@@ -960,7 +1646,39 @@ static class Pictures
         return new((int)Math.Clamp(area.X + area.Width / 2 - width / 2, 0, Width - width), (int)Math.Clamp(area.Y + area.Height / 2 - height / 2, 0, Height - height), width, height);
     }
 
+    /// <summary>With --bones the engine returns the clock and skeleton in the same reply as the picture.</summary>
+    internal static async Task<(string Head, MotionSample Time, byte[]? Bones)> Capture(Func<string, Task<string>> ask, string command, bool withBones)
+    {
+        if (!withBones) return (await ask(command), MotionSample.Parse(await ask("moment")), null);
+        string reply = await ask("with-bones " + command);
+        int cut = reply.IndexOf('|');
+        if (cut < 0) throw new InvalidDataException("The engine returned no bones for this picture.");
+        var snapshot = BoneSnapshot.Parse(reply[(cut + 1)..]);
+        string? clip = Lists.Motions.FirstOrDefault(m => m.Id == snapshot.Time.Motion)?.Name;
+        return (reply[..cut], snapshot.Time, snapshot.Json(clip));
+    }
+
     static string Shot(string name) => Path.Combine(Wardrobe.Library, name + ".bmp");
+
+    // Black cloth that moves over black cloth hardly changes the photograph. A pair of Parts is told apart by its colours.
+    static void Recolour(string shot, uint[] pixels)
+    {
+        byte[] file = File.ReadAllBytes(Shot(shot));
+        Buffer.BlockCopy(pixels, 0, file, 54, 4 * pixels.Length);
+        File.WriteAllBytes(Shot(shot), file);
+    }
+
+    // Both .mask.png and .fit can be used as evidence in a later comparison.
+    // Invalidate them before publishing a replacement, even if a later export fails.
+    // The others would answer for a picture that is gone.
+    static void ClearSidecars(string stem, bool reports = true)
+    {
+        foreach (string end in new[] { ".mask.png", ".fit", ".bones.json" }) Clear(stem + end);
+        if (!reports) return;
+        foreach (string end in new[] { ".what.json", ".parts.json", ".contact.json", ".openings.json", ".plain.png" }) Clear(stem + end);
+    }
+
+    static void Clear(string file) => Patience.Try(() => File.Delete(file));
 
     static BitmapFrame Load(string shot)
     {
@@ -999,7 +1717,9 @@ static class Pictures
             for (int i = 0; i < shots.Length; i++)
             {
                 var at = new Point(i % 4 * width, i / 4 * height);
-                draw.DrawImage(new CroppedBitmap(BitmapFrame.Create(new Uri(Path.Combine(folder, shots[i].Name + ".png")),
+                // Open the literal path. An option called "%20" isn't a URL-encoded space.
+                using var picture = File.OpenRead(Path.Combine(folder, shots[i].Name + ".png"));
+                draw.DrawImage(new CroppedBitmap(BitmapFrame.Create(picture,
                     BitmapCreateOptions.IgnoreImageCache, BitmapCacheOption.OnLoad), shots[i].Part), new Rect(at, new Size(width, height)));
                 if (compact) draw.DrawRectangle(background, null, new Rect(at, new Size(width, captions[i].Height + 10)));
                 draw.DrawText(captions[i], at + new Vector(8, 5));

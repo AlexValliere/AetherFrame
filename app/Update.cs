@@ -1,3 +1,4 @@
+using Microsoft.Win32.SafeHandles;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -5,6 +6,7 @@ using System.IO.Compression;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -98,7 +100,7 @@ public partial class Updates(string root, string address, string key, Version cu
     static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
 
     /// <summary>What the packager wrote into this version. Empty in a build of one's own, which then has no updates and no check of its engine.</summary>
-    static string Fact(string name) =>
+    internal static string Fact(string name) =>
         typeof(Updates).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == name)?.Value ?? "";
 
     /// <summary>Null for a build of one's own, and in a folder that Setup.cmd didn't make.</summary>
@@ -514,11 +516,11 @@ public partial class Updates(string root, string address, string key, Version cu
     }
 
     /// <summary>One update at a time.</summary>
-    static FileStream Alone(string root)
+    static FileStream Alone(string root, TimeSpan? patience = null)
     {
         for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(100))
             try { return new(Path.Combine(root, ".updating"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose); }
-            catch (Exception e) when (clock.Elapsed < Patience && e is IOException or UnauthorizedAccessException) { }
+            catch (Exception e) when (clock.Elapsed < (patience ?? Patience) && e is IOException or UnauthorizedAccessException) { }
     }
 
     // ---- at every start ---------------------------------------------------------------
@@ -546,6 +548,49 @@ public partial class Updates(string root, string address, string key, Version cu
             throw new IOException($"The engine file {name} can't be updated. Wait for picture runs to finish, then start again.\n\n{e.Message}", e);
         }
     }
+
+    internal static string BenchmarkProgram(string root) => Path.Combine(root, "benchmark", "game", "ffxiv_dx11.exe");
+
+    /// <summary>A name of its own in Task Manager. Replacing the benchmark can leave the old program under that name.</summary>
+    public static string EnginePath(string root)
+    {
+        string original = BenchmarkProgram(root), folder = Path.GetDirectoryName(original)!;
+        string engine = Path.Combine(folder, "aetherframe_engine.exe");
+        try
+        {
+            if (SameEngine(original, engine)) return engine;
+            using var alone = Alone(root, TimeSpan.FromSeconds(2));      // every start would wait where this folder can only be read
+            if (SameEngine(original, engine)) return engine;      // another start made it
+            File.Delete(engine);
+            if (!CreateHardLinkW(engine, original, 0) && Marshal.GetLastPInvokeError() is 1 or 50)     // invalid function or not supported, as on FAT
+            {
+                string copy = Path.Combine(folder, Path.GetRandomFileName());
+                try { File.Copy(original, copy); File.Move(copy, engine); }
+                finally { Remove(copy); }
+            }
+            if (SameEngine(original, engine)) return engine;      // even "already exists" doesn't say what is there
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }      // e.g. an earlier engine is still running
+        return original;
+    }
+
+    static bool SameEngine(string original, string engine)
+    {
+        if (!File.Exists(engine) || File.GetAttributes(engine).HasFlag(FileAttributes.ReparsePoint)) return false;
+        using var a = File.OpenRead(original);
+        using var b = File.OpenRead(engine);
+        const int FileIdInfo = 18;
+        int size = Marshal.SizeOf<FileId>();
+        if (GetFileInformationByHandleEx(a.SafeFileHandle, FileIdInfo, out var first, size) &&
+            GetFileInformationByHandleEx(b.SafeFileHandle, FileIdInfo, out var second, size) &&
+            first.Volume == second.Volume && first.Number == second.Number && first.Number != Guid.Empty) return true;
+        // A copy has its own file number. Even the same length and date can belong to another program.
+        return a.Length == b.Length && SHA256.HashData(a).SequenceEqual(SHA256.HashData(b));
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct FileId { public ulong Volume; public Guid Number; }
+    [DllImport("kernel32")] static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int property, out FileId id, int size);
+    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CreateHardLinkW(string name, string existing, IntPtr security);
 
     /// <summary>Deletes what updates left behind. The program of the last one may still be closing.</summary>
     /// <param name="worked">This version has shown her for a while. Until then the files of the earlier one stay, for going back to it.</param>

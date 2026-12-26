@@ -16,6 +16,8 @@ updates leave alone.
 - **Never close the game, the studio or another picture run.** AetherFrame doesn't take
   one of the two places that FFXIV has on a PC, so none of them keeps another from
   starting. When the user is playing, start one run at a time: the game needs memory too.
+  Task Manager may show “FINAL FANTASY XIV” for both, but the **Process name** column and
+  the **Details** page normally show `aetherframe_engine.exe` for AetherFrame's engine.
 - **Two runs at a time, each with a folder of its own.** More wait for their turn, and
   say so. Put several checks in one run with `--jobs`: they share one start of the
   engine, and another run can work beside them. Each engine takes about 5 GB of memory,
@@ -61,8 +63,13 @@ moment and the view, such as `Sprint 14, front hips.png`.
 |---|---|
 | Does it look right? | none, or `--moments` and `--views` |
 | Which piece is this? | `--materials Real Parts` |
+| What's under this pixel, including behind the front piece? | `--what 490 490 480 545` |
+| Does the tail cut through the back? | `--views "back hips" --materials Real Clipping` with the tail shown |
+| Where is each bone and how far has it turned? | `--bones` |
 | What did my change do? | `--before old.pmp` |
+| Can I reuse earlier pictures? | `--compare-with out\earlier` |
 | Does skin come through the cloth? | `--materials Real Clipping` |
+| Does skin show between two sewn edges? | `--materials Real Gaps` |
 | Does one layer of the clothes come through another? | `--materials Real Cloth` |
 | Is a piece inside out, or is there a hole? | `--materials Real Backs` |
 | Which triangles meet there? | `--materials Clipping --source peak` |
@@ -77,28 +84,55 @@ moment and the view, such as `Sprint 14, front hips.png`.
 | How do the dyes look? | `--dyes "Jet Black" "Snow White"` |
 | Does it fit other bodies or faces? | `--bodies all`, or `--faces all` for head gear |
 | What does the package contain? | `--list-meshes` |
+| It is finished: how do I show it? | `--showcase` |
 
 ## Choosing what to see
 
 **Options of the package.** `--options "Fit=Tight" "Sleeves=Long"`, written `Group=Option`.
-Repeat a group to turn on several of its options. What you don't name keeps the package's
-default. A wrong name lists the right ones.
+Give `--options` once, with all choices after it. To tick several checkboxes, name their group for each:
+`--options "Extras=Bow" "Extras=Belt"`. `"Extras="` turns off all checkboxes in Extras. Single-choice groups take exactly one option. Groups you leave out keep the package's defaults.
+A wrong name lists the right ones.
+
+**Every choice.** `--every-option` repeats the run for each combination in the packages you
+name. It tries each single choice and every subset of checkboxes, including none. Each run
+gets a folder named for its choices, with a stable ID and the full selection in `options.json`.
+The command warns when it skips an unsupported group such as Imc. With `--jobs`, use the flag on one line or
+before `--jobs` for all lines. Groups given in `--options` stay fixed. For example,
+`--every-option --options "Sleeves=Long"` tries all the other choices with long sleeves.
+The packages on a line need distinct group names for this. Hold more groups fixed if
+there would be over 1,024 runs per line.
 
 **Dyes.** `--dyes "Wine Red" "Pure White"` sets the first and second dye.
 
 **Moments.** `--moments Idle "On a chair" "On the ground" "Run 5" "Sprint 4" "Sprint 14"`.
 A moment is an animation and a frame, 30 a second, counted from 0. Others include Walk, Jump,
 "In the air", Kneel, Bow, Stretch, "Pose 1" to "Pose 6" and the dances, and "Walk left", "Walk right", "Walk back",
-"Run left" and "Run right", which bend the waist and the neck as nothing else does.
-A name alone is frame 0. For `Jump`, `Kneel` or `Bow` that is before anything has moved, so give a number, such as `"Kneel 40"`.
+"Run left" and "Run right", which bend the waist and the neck as nothing else does. "Turn left" and "Turn right" loop.
+The recorded names `standing idle`, `jump start`, `jump in the air` and `jump landing` also work in moments and regression suites.
+Filenames use `Idle`, `Jump`, `In the air` and `Landing` respectively.
+Animations that play once need a frame number. These are `Jump`, `In the air`, `Landing`, `Kneel`, `Bow`, `Clap`,
+`Chuckle`, `Stretch`, `Dance`, `Run start` and `Pose 1 start` through `Pose 6 start`. Use `--moments "Pose 1 start 28"` for
+the way into Pose 1, `--moments "Stretch 60"` or `--moments Stretch --frames 55 65`.
+Without a number the line fails validation. Use `"Stretch 0"` for the starting pose. Loops such as
+`Run` still start at frame 0 when given by name alone. Frames must fit the clip for **each** wearer,
+even on loops. `--check` shows the ranges. A length marked “not checked” couldn't be read from
+the benchmark and is left to the engine.
 The sheet says at the top of each picture which frame it shows. Where that isn't the one you asked for, the run prints a `Note:`.
-With `--source`, `--openings`, `--layers`, `--bend`, or Clipping and Clearance pictures kept with `--keep-fit`, a frame past the end
-stops the run instead.
+Read the notes and warnings again at the end or in `<folder>\notes.txt`. With `--jobs`, this file lists them by job in the common folder, for the jobs whose folders exist.
+It includes failed jobs and incomplete measurements. Retrying one job preserves the other jobs' notes.
+Mesh listings leave the file alone. If an editor prevents saving, read the console summary.
+If the length couldn't be checked beforehand, a frame past the end still stops the capture with
+`--source`, `--openings`, `--layers`, `--bend`, or Clipping and Clearance pictures kept with `--keep-fit`.
 `--moments Sprint --frames 10 15` takes every frame from 10 to 15 and writes their exact
 times in `timeline.json`.
 
 **Views.** `front`, `left`, `back`, `right` or an angle such as `45` or `320`. Add `Face`,
 `Shoulders`, `Chest`, `Hips` or `Feet` to come closer, as in `--views "front hips" "320 hips"`.
+In dances, in "Run left" and "Run right", or when judging a strap or neckline, add `with chest` or `with hips`
+to turn with the character, as in `--views "front Shoulders with chest" "back hips with hips"`.
+The camera stays upright. `front` is 15° off the front of the chosen part, and `"90 with chest"` sees its left side.
+The log gives the turn for each moment. Both sides of `--before` use the same angles.
+Use these words on full-body pictures only, outside regression suites and without saved cameras or single-foot views.
 Skirts and trousers need `hips`; the whole figure is too small to judge a hem.
 For shoes, `left foot` and `right foot`, after an angle as in `45 left foot`, go along with that foot, so
 the shoe is in the picture in every pose. The cuff of a tall boot can be outside it. `feet` stays under
@@ -114,12 +148,24 @@ proportions with a product photograph: up close, the near end of a boot is drawn
 degrees: `--pose "j_asi_a_l -70 0 0, j_asi_b_l 20 0 0"`. Bones that the clothes bring work
 too, such as `j_ex_top_a_l` for some sleeves. If the character lacks a bone, the run lists the ones there are.
 
+**Bones.** Add `--bones` to save a `.bones.json` beside each full-size PNG, including inspection
+originals. For example, `--moments "Kneel 40" --views front --bones` gives `Kneel 40, front.bones.json`.
+Read the actual `Clip`, `Motion` ID, `Frame` (from zero at 30 fps), `Count` and `Seconds`.
+In `Bones`, each `Name` has a `Position` in metres, a `Rotation` quaternion (x, y, z, w) and a
+`Scale`, after physics and poses. These are from the character's root, X left, Y up, Z forward.
+The resting pose is absent. Use the mesh's bind transforms when posing it, then multiply each
+finished vertex component by component by `CharacterScale` for height. Scaling only the bone
+positions leaves the offsets wrong. Use `Partial` and `Index` to distinguish repeated
+names. `Parent` and `ParentIndex` are local to the partial (null at its root). The body is partial 0.
+No `--keep-fit` is needed.
+
 **Character.** Pictures show the character that the studio shows, at first a female Miqo'te.
 `--character` takes a name from the studio's Character list, or a file saved by the game's
 character creator, such as `FFXIV_CHARA_07`. Anyone but a female Miqo'te wears only the head
 gear, unless you add `--full-body`, which works for female Hyur, Elezen, Miqo'te, Au Ra and
 Viera. `--haircut 1` gives short hair that leaves straps and collars free. `--hide-tail` clears the
-view of the back. `--wet Rain`, `Waist-deep` or `Soaked` makes the character wet.
+view of the back while a Body item is worn. With `--every-option`, a combination without a
+Body item on either side keeps the tail visible and gets a note. `--wet Rain`, `Waist-deep` or `Soaked` makes the character wet.
 
 **Design.** `--design "Evening"` shows a look that the user saved in the window: its character, gear,
 outfits, options and dyes. It reads each package again from where it was, so name no package if
@@ -131,10 +177,21 @@ never the design's own outfits.
 compare in. Outdoors, `Savanna`, `Meadow`, `Forest` and `"New Gridania"` show an outfit as
 players see it. `Lake` and `Salon` are for beautiful pictures. `Stripes` shows the shape of
 shiny surfaces. `--light 90` turns the light. For pictures to show, `--render-scale 2` or `3`
-takes them larger and `--landscape` takes 16:9.
+takes them larger and `--landscape` takes 16:9. In the Winter Garden, `--showcase` needs about 5 GB of
+graphics memory, and about 10 GB with `--render-scale 3`.
 
-**Materials.** `Real` is the outfit as it is. `Parts` gives each piece its own colour. `Grey`
-shows the shape alone, `Mirror` shows dents. `Clipping`, `Cloth`, `Backs`, `Clearance` and `Sections` measure.
+**To show a finished outfit.** `--showcase` takes pictures for its release: in the
+`"Winter Garden"`, a glass house at dusk, through a camera's lens that leaves the background soft,
+2048 × 2560 pixels large, from the front, half from each side, from the back, and closer. The
+character turns there and the camera stays, so the best side of the place is always behind the
+outfit. It is only the usual choice of `--place`, `--moments`, `--views`, `--lens` and
+`--render-scale`: give one of them to change it, as in
+`--showcase --moments Idle "Pose 1" --views front "40 chest"`. `--views left right` shows the
+profiles, and `--landscape` makes a banner. Light and lens are made to please, so check the fit in
+the Studio first. The character's shadow on the garden's floor needs a graphics card with ray tracing (DXR 1.1).
+
+**Materials.** `Real` is the outfit as it is. `Parts` gives each outfit mesh its own colour. `Grey`
+shows the shape alone, `Mirror` shows dents. `Clipping`, `Gaps`, `Cloth`, `Backs`, `Clearance` and `Sections` measure.
 Several can follow each other: `--materials Real Parts Mirror`. The skin has the studio's
 Smooth look. `--skin Game` shows it as the game does, to compare with a screenshot or to judge a
 seam between skin and cloth.
@@ -154,8 +211,55 @@ The new package comes first. The sheets show both versions, cut to what changed.
 look the same are left out and counted. Changes close to the head don't count, because hair
 moves, except in the `Shoulders` view or for head gear.
 
-Both sides get the same `--options`. If the old one needs others, give `--before-options`.
+The earlier package takes each choice it recognises, including combinations from `--every-option`. A group that takes one choice
+there keeps its default when none or several fit.
+If it recognises none of the requested checkboxes in a group, all its boxes stay off. Use
+`--before-options "Fit="` to clear Fit on the earlier package, or `--before-options` alone
+to keep its defaults.
 Give the same package twice, with different options on each side, to compare two options.
+
+### Compare saved pictures
+
+```powershell
+& $af "out\current" --compare-with "out\previous" "out\released"
+& $af "out\next" "new.pmp" --compare-with "out\current" --jobs checks.txt
+```
+
+The first command compares folders on disk without starting the engine. The second photographs
+only the new build. With capture options, give each job a package or share one across the list.
+Put `--compare-with` on the command line for the whole list. Match job folders,
+filenames and cameras. Check the skipped pictures in the printed `comparison.html`.
+
+It has two lists. **Photographs** are the plain pictures and the originals of the checks, the most
+changed first. Expand a row for paired crops, earlier on the left. `comparison.json` gives the
+counts and coordinates from the upper left. A pixel has changed when it moved by more than 24 out
+of 255 in any RGB channel. Without any, **Slightly different** means that more than 0.25% moved by more
+than 8 levels (`TonePercent`): look for another dye or light. **Equal** has less than that. Look at
+the whole picture when `UncroppedPixels` is positive.
+
+**Findings** compares the numbers that Clipping, Clearance, Cloth, Backs, Gaps, Sections, Layers and
+Bend saved beside their pictures, such as `skin 0 -> 312 px`. It also adds up the places of one fault,
+such as the skin of the left leg through the dress, and says which faults are **New** or **Gone** and
+which **Grew** or **Shrank**, even when the total stayed, and which skin comes through **Deeper**. A fault of the same size that moved on the same
+part of the body isn't noticed: look at the photographs. Two runs of the same files differ a little too:
+such differences read **Nearly the same**, and the limits stand under the list. **Partly compared** is not a pass. One side couldn't check what the line names,
+such as shoes that are see-through or a cuff that became open work.
+Take new pictures of the old build before you compare with a folder from AetherFrame 1.6 or earlier: Cloth finds more since 1.7,
+and eyes no longer blink. A fault in a mesh that the
+current picture lacks reads **Not compared** too: see in the photograph whether it is gone. "Only the current check looked at
+the tail" means that an earlier version didn't look, so take the old build again before judging. Parts
+is left out: compare the photographs of the same views.
+
+A new group in the package gives the folders of `--every-option` other names. They are then paired by
+the options that both sides know, and the command says so.
+
+Add `--comparison-masks` to the first capture. New captures with `--compare-with` save masks
+automatically. Both masks together exclude hair, tail and shared background such as leaves.
+The comparison also reads saved `.fit` files. One mask excludes hair and tail on that side and
+counts changes on the character and in the background apart: those on the character rank first, and
+lamps or leaves count in the second number. Without masks the whole picture counts.
+Check for movement on each unmasked side, and inspect cutouts in the originals. Replacing a
+picture clears its old mask, `.fit` and `.bones.json` files.
 
 ### Clipping: skin through the cloth
 
@@ -172,6 +276,19 @@ hands, or `nothing but hands`.
 The `.json` beside each Clipping picture lists every spot under `Spots`, and the deepest pixel of
 each body part under `Regions`, with depth and piece. Their `X` and `Y` are what `--source` takes.
 
+Read the separate tail line even when skin has no overlap. Cyan shows where the visible tail passes
+through worn clothing within 20 mm. A few pixels can be fur touching the edge of an opening.
+Green means hair lies in or on clothing and can be quite right. Both skip stock underwear.
+`Tail` and `Hair` in the JSON have their own `Seen`, `Pixels` and deepest pixel per piece.
+`Seen` of zero means nothing was checked there. `tail not measured: parts are missing`, or
+`some clothing has no name`, means that nothing is known about it, and `Pixels` is `null`.
+`tail not fully measured` stands beside a count that can be too low. The picture names the two
+largest meshes, the console and the JSON all. Neither changes the skin numbers.
+A `tail ornament` such as a bow is neither tail nor clothing. An Au Ra's tail counts as skin and
+as tail, with the same pixels. `Underwear`
+breaks out contacts already included in the skin total. With `--hide-tail`, check the reminder
+in `notes.txt` and take another view with the tail before judging the back.
+
 `Not measured: shoes (sho) not in this picture` means that nothing was checked: choose another view.
 `hidden in this picture` says that something is in front, and `with only 1% of the shoes (sho) in it` that
 next to nothing was checked. In the JSON files `Pixels` is `null` when nothing was measured. In
@@ -182,13 +299,56 @@ Cloth and Backs differ in both: see below.
 No colour in one view means only that. Check the poses that stretch the piece: sitting for
 skirts and hips, `Sprint 4` and `Sprint 14` for legs, `Arms up` for tops.
 
+### Gaps between pieces
+
+Use `--materials Real Gaps` for skin showing between edges such as a cuff and sleeve.
+Check the pink patches inside white rings in Real. Orange is the part where one looks inside,
+because the skin turns its hidden back to the camera there. A picture without the clothes says
+`Not measured` and has `Pixels` set to `null`. The same recording can still show the seam
+from another side.
+
+- Each moment also gets 36 views around the body, level and 20° above. Read `AllRound` in the
+  picture's JSON for the largest projected area, its direction in degrees as in `--views`,
+  and how many sides showed it. One requested view per moment is enough for that scan.
+  To inspect a place in Real, replace `--views` with its `CameraArguments` from
+  `AllRound.Places`. Keep the same outfit and moment.
+- `gaps.json` groups places within 30 mm on the resting skin and names the moment with the largest opening.
+  Add `--before previous.pmp` to see which are new, gone or in both, by moment and overall.
+  An opening beside one that both builds have gets a line of its own. `Not compared` gives its
+  reason. A `Glimpse` showed from one side only and can depend on a degree. The `--camera` line
+  under a place gives a close-up of it.
+- A patch must be at least 1 mm², with cloth all round it. Worn cloth must have covered
+  more than half of it within 15 mm at rest. Inspect `BareAtRest` for other openings.
+  `Also open at rest` under `From all round` names the largest of each part of the body, bare
+  hands included. `Open at rest too, only in the new build` can be a sleeve that became too short.
+- `OpenWork` lists meshes bordering more than ten openings in one view. Check nets, lacing
+  and the seams against them by eye. The list at the end skips those edges in every moment,
+  a picture only in its own. `Not compared: edges at …` names nets that both builds have.
+  Read each `Warning:`. A mesh that is open work in one build only can have a damaged seam.
+  Gaps also misses texture cutouts, see-through cloth and holes over missing skin. Try Backs
+  for exposed linings.
+
 ### Cloth: one layer through another
 
 `--materials Cloth` colours each pixel where a piece is seen that another one should cover, such as a bra strap in front of the
 neckband. The resting model says which one belongs on top, so you name nothing and check the whole outfit at once.
 
 - Each line is one mesh through another, with its pixels, the depth in mm, and the two pieces at the deepest pixel.
-  `through itself` comes last: the cords of a net do that where the net folds, and it is often right.
+  Crossings through other cloth come first, with white rings. Pale marks show crossings within one cloth.
+- Cloth and Backs give up to three body locations per line. The JSON lists all of them under `Where`. In Cloth these
+  refer to the visible piece. See `OuterWhere` for the one it comes through. In Backs a hole is located on the omitted surface.
+- Pieces of one mesh count as one cloth. To group several meshes, use `--one-cloth cotton+lace+trim top.5+top.6`.
+  Each word groups the short material names or mesh IDs in it, separately in each equipment slot. Take the names from
+  `--list-meshes`. A large number within one cloth can still be a fault.
+- Prefer material names with `--before` and `--every-option` because mesh numbers can shift. A match in either version is enough.
+  Each combination that lacks a name gets a note. If a list includes `--regression`, put `--one-cloth` on individual
+  Cloth lines. Regression rejects the option even when it comes before `--jobs`.
+- With `--before`, Cloth compares by material and body location. `band (top) isn't there or can't be checked after` means that this
+  mesh is see-through, hidden or gone in the new version, so nobody knows whether the crossing is repaired. The console shows changes above 20 pixels and above
+  a quarter of the larger number. Across a frame range it shows up to eight changes through other cloth and three
+  within one cloth. See `cloth.json` for all rows and `NotCompared` for any reason a comparison was skipped.
+- A fold and a crossing through other cloth can share a pixel. Both totals include it and `Pixels` counts it once.
+  If the engine leaves parts out, `OtherCloth` is `null` even when folds are visible.
 - `loose pixels not counted` are dots and lines one pixel thin along seams. Come closer to check stitches and thin cords.
 - `top.2, doubled piece 1` is cloth of the mesh `top.2` that has each triangle twice, as a front and a back in the same place. It
   has no ID of its own: `--hide top.2` hides the whole mesh, and `--layers` can't measure it.
@@ -220,6 +380,33 @@ and from the back.
 
 `has a front and a back in the same place and shows both, so it may flicker`: let that material hide backs.
 The `.json` of the picture has each marked piece under `Backs`, in `Pieces`, with its share and one of its pixels.
+
+### Identify any pixel
+
+```powershell
+& $af "out\detail" "my-outfit.pmp" --moments "On a chair" --views "back hips" --materials Real Parts --what 490 490 480 545
+```
+
+Give `--what` one or more X Y pairs from the full-size picture. Start at 0, 0 in the upper left.
+Each picture gets a `.what.json` for the same frame, with any material. Read `Surfaces` front to
+back. `DistanceMm` is depth along the camera axis and `BehindMm` is how far behind the first surface.
+`Culled` marks sides the renderer skips, such as the back of a leg. The first side with
+`Culled: false` is the closest one drawn. Sometimes all sides are hidden.
+Check the name as well as the shader kind. The game's own shorts can be a Garment. Irises have depth
+but no posed position. An empty list means background. Check hidden pieces and option choices.
+The recording misses transparent passes, including some hair, and sees through scenery. A material
+marked `AlphaTest` in the JSON can have a hole at the pixel. Verify in Real.
+
+Parts assigns one colour per outfit mesh and distinguishes skin, face, hair, tail, ears, shorts
+and other underwear. It paints the full cards for hair, tail and lashes, including texture holes.
+The picture names the visible character groups and largest meshes by ID and material. The JSON
+`Legend` lists them all with pixel counts and base colours before shading.
+A mesh keeps its colour for the whole run, with other options and with `--before`. Between runs a
+few colours can change, so go by the key and not by the colour.
+If the key covers a part of the character, look at `X, Parts.plain.png` beside `X, Parts.png`: the same picture without
+the key. `Key` in the JSON has `CoveredPixels` and the parts it hides by more than half, `MostlyHidden`.
+Each saved `.fit` has a `.parts.json` identifying its draws in order. With Clipping and Clearance
+the geometry is still AFI3. Use the names in the sidecar even when two draws have the same size.
 
 ### Source: from a pixel to the mesh
 
@@ -349,6 +536,8 @@ line, a folder name first, and start them together:
 
 ```
 # checks.txt
+--camera "left cuff" 20 4 560 60 700 0 --lens 14
+details   --moments Idle --views "@left cuff" front --first
 standing  --moments Idle --views front 45 left back
 moving    --moments "On a chair" "On the ground" "Run 5" "Sprint 14" --views "front hips" "320 hips" "back hips" --materials Real Clipping
 straps    --haircut 1 --moments Idle "Sprint 4" --views "front Shoulders" "45 Shoulders" "back Shoulders"
@@ -361,7 +550,88 @@ dyed      --dyes "Snow White" --moments Idle --views front back
 ```
 
 What stands before `--jobs` applies to every line, unless the line gives it again. All lines are
-checked before the engine starts. If one fails later, the others still run and the exit code is 1.
+checked before the engine starts. Mistakes are reported together and stop the list. If one job
+fails during capture, the others still run and the exit code is 1.
+
+A line beginning with `--camera` defines a view for the whole file, even for earlier lines.
+Use a unique, nonnumeric name and the usual camera values. The only option on that line is
+`--lens`. If present it wins over the job's lens. `--views "@left cuff"` gives
+`Idle, Camera left cuff.png` and `Camera left cuff.json`. Names ignore case. A regression
+suite looks in its own cameras first, then the job file, then the studio.
+
+Add `--check` to the command to count pictures and starts and find bad lines without taking a turn
+or writing any files. It also checks a single run. Only the engine can tell whether a pose bone
+exists and what the camera sees.
+
+Add `--keep-going` to run the good lines. A bad moment or option combination skips the whole line.
+Read `notes.txt` for each one skipped. The exit code is 1 if any were skipped. With both
+`--check --keep-going` the exit code is 0 if any good line remains. Both flags go on the command
+line, outside the file.
+
+Read the plan for the order, picture sizes and estimated time. Mark the lines you need soonest
+with `--first` in the file. This includes all their `--every-option` runs. The marked lines share
+starts by size, then the others begin with the size already in use. A single mark costs no extra
+start. Each job reports how many are done and about how much capture time is left, excluding
+the wait for a turn.
+
+## Reading the results of a run
+
+Open `jobs.json` in the folder of your command first. Look up the relative folder under `Jobs`,
+with backslashes and ignoring case. A command without `--jobs` or `--every-option` has the
+entry `.` there, and a line with `--list-meshes` has none. Check the command, list
+checksum and start time. Other commands can have entries here too. New job folders appear only
+as their jobs begin.
+
+Use a set only if its entry says `finished` or `kept`, `State` in its `run.json` is `finished`,
+`Started` there is later than the start of your command, and `Packages` there has the `SHA256` of
+the package you gave. For a package that is a folder `SHA256` is `null`, so compare `Path` and
+`Name` there. A command that writes straight into the folder of one job keeps its own
+`jobs.json` there and doesn't touch the common one, so only `Packages` shows that the pictures
+are now those of another build.
+
+| State | What to use |
+|---|---|
+| `waiting` | Leave this folder alone. It can hold the previous set. |
+| `skipped` | Read the error. This command took no pictures for the line, or the packages no longer have this combination. |
+| `working` | A locked `.in-use` means the run is active. Without it, the run stopped. Use only complete entries in this run's `Pictures`. |
+| `finished` | Read the complete set from the job's `run.json`. |
+| `kept` | A verified finished set. `Taken` in `run.json` says when and where the pictures were taken and with which packages. If copied from another folder, `KeptFrom` names it. |
+| `failed` | Read `Error`. Check the start time before trusting any partial results. A failed move leaves the old record intact. |
+
+Waiting and working count only while `Process.Id` is alive with the same `Process.Started`.
+Retry a read if Windows briefly refuses it during replacement. A folder without `run.json`
+has no current inventory. A mesh listing never creates one.
+
+Use each `Pictures` entry's `File`, `Also`, actual motion and frame, and camera `Line`.
+Read `Files` for sheets and reports and `Said` and `Notes` for measurements and warnings.
+If a warning says that a package names a texture it doesn't hold, correct the package. The
+pictures are taken without that texture and can still look almost right. A missing model or
+material stops the line.
+A stopped run can leave a partial PNG outside the record. Don't infer results from filenames.
+The next run into a folder moves the set that is there under a common `earlier YYYYMMDD-HHMMSS` folder,
+preserving job paths. Skip these folders when walking results. Pass one directly to `--compare-with` to
+compare against that set. An old comparison page can link to newer files. The earlier sets stay until
+somebody deletes them, so ask the user when they take much space. Files that aren't from a run stay
+where they are. After a run that was stopped, PNG and `.fit` files
+newer than its start count as part of it. In a folder from AetherFrame 1.6 or earlier, all of them do.
+
+`run.json`, `jobs.json`, `notes.txt`, `engine.log`, `comparison.json` and the HTML pages name folders of this PC, which can
+have the user's name in them, the graphics card and the character. To show results to others, pass on the PNG files alone.
+
+To continue after a stop, repeat the whole command with `--go-on`, also what stood before `--jobs`, such as
+`--options`. Another choice makes other pictures, and none would be kept. For a new build, give it one or
+more earlier roots. Put the packages before `--go-on`. With `--jobs`, give the common folder. Use `--only` with the names of the job lines you need. Preview first if useful.
+
+```powershell
+& $af "out\build-4" "my-outfit.pmp" --options "Fit=Tight" --jobs "checks.txt" --only details moving --go-on "out\build-3" --check
+```
+
+Remove `--check` to take the remaining pictures. The command checks here first, then each
+earlier folder. It compares the effective `Inputs` by fingerprint and checks the length and
+SHA-256 of every output, including masks and sheets. Unused changes in a package can leave
+the pictures reusable. A damaged file means the whole job runs again. Regression always runs.
+Kept jobs repeat their measurements and notes and count in `--compare-with`. Taking pictures
+with that option requires masks, so an earlier unmasked set will be taken again.
 
 ## A way of working
 
@@ -374,9 +644,8 @@ checked before the engine starts. If one fails later, the others still run and t
    another.
 5. Show the user the pictures, with what is still open.
 
-What looks like a fault may not be one: the character blinks, hair and skirts move with the game's physics,
-and leaves move in the wind. Compare versions in the Studio, and repeat before you believe a small
-difference.
+The game's physics move hair and skirts, and the wind moves leaves. Compare versions in the
+Studio, and repeat before you believe a small difference.
 
 Outfits have authors. Keep pictures and `--keep-fit` files of somebody's mod private unless the
 user says otherwise. The pictures also show Square Enix's work, without the benchmark's logo and
@@ -386,9 +655,10 @@ copyright line, so whoever shares them should credit Square Enix.
 
 | Message | What to do |
 |---|---|
-| The game engine stopped | The PC may have too little memory: each engine takes about 5 GB. If another run is working, wait until it ends, then try once more. If it stops again, tell the user what you ran, with the log that the message names. |
+| The game engine stopped | The PC may have too little memory: each engine takes about 5 GB. In the Winter Garden, a lower `--render-scale` needs less graphics memory. If another run is working, wait until it ends, then try once more. If it stops again, tell the user what you ran, with the log that the message names. |
 | Another picture run is working in ... | Give this run another folder. |
-| The game engine hasn't answered for two minutes | The PC may be busy with the game, the studio or another run. Try again when less is open. |
+| There is not enough space on the disk | Packages are unpacked in the TEMP folder of Windows, usually on `C:`, until the command ends. A long list of large packages can need 20 GB there. Make room on that drive, or split the list with `--only`. |
+| The game engine hasn't answered for two minutes, or five | The PC may be busy with the game, the studio or another run. Try again when less is open. |
 | Open AetherFrame.exe and select your installed ... folder | If `Setup.cmd` never ran, the user runs it. If the game was moved since, the user opens `AetherFrame.exe`, which asks for the folder. |
 | Only head gear is shown | Add `--full-body`. See **Character** above. |
 | Warning: ... can't be shown without Bibo+ | The outfit was made for the Bibo+ body, which this copy doesn't have, so its clothes are missing in the pictures. Tell the user, and don't judge the fit from them. The user closes AetherFrame, runs `Setup.cmd` again and chooses their Bibo+ package. |
@@ -400,7 +670,7 @@ copyright line, so whoever shares them should credit Square Enix.
 | "Not measured: ... not in this picture" or "Not measured: ... hidden in this picture" | Nothing was checked, so this says nothing about the fit. The camera doesn't see those clothes: choose another view. |
 | "not in this picture" or "hidden in this picture" beside a measurement | Those clothes weren't checked in this picture: choose another view for them. The others were, and overlap that is listed is real. A piece that is all under the skin is hidden too. |
 | "..." isn't one of: ... | Take a name from that list. |
-| A place such as Lake or Salon isn't in the list | Its files are missing. `pictures.cmd --version` says how to bring them back. |
+| A place such as Winter Garden, Lake or Salon isn't in the list | Its files are missing. `pictures.cmd --version` says how to bring them back. |
 | 2 other picture runs are working | Wait. This run starts when it is its turn. Others may be waiting too. |
 
 When the user reports a problem, include the exact command and what the engine said last. That
@@ -411,7 +681,7 @@ engine), and in `benchmark\aetherframe.log` for the studio.
 
 `pictures.cmd --version` prints this version and whether there is a newer one. After the user
 agreed, and with the studio closed, `pictures.cmd --update` installs it. Outfits, saved looks and
-settings stay. An update that brings a new Lake downloads about 120 MB, so allow it several
+settings stay. An update that brings a new place downloads about 100 MB, so allow it several
 minutes. If the user doesn't want it, `pictures.cmd --update skip` keeps later runs from asking
 until the version after.
 
@@ -428,8 +698,10 @@ Tell them about these when it helps. Some have no counterpart in `pictures.cmd`.
 - **Scene** has the place, the weather, the time of day and the light. The bar below the picture plays
   animations, also in slow motion or frame by frame. The keyboard moves the character.
 - **Check fit** looks for skin that shows through in five poses from four sides, and brings the
-  user to the worst spots. **Look closer** has the measurements above except `--bend`, to point at with
-  the mouse, and compares two packages. **Around an opening** marks each collar, armhole or hem on the picture. **This
+  user to the worst spots. **Look closer** has most measurements above, to point at with
+  the mouse, and compares two packages: **This picture only** is Clipping with tail and hair, **Gap between two pieces** is
+  `--layers`, and **Gaps between pieces** is Gaps. Only `pictures.cmd` has `--bend`, `--bones`, `--what`, `--one-cloth`, Parts with its
+  key, the comparison of saved pictures and lists of jobs. **Around an opening** marks each collar, armhole or hem on the picture. **This
   picture only** has **Save every spot…**, which is `--source all-spots`.
 - **My views** has **Left foot** and **Right foot**, which stay on that foot in every pose, and **Long lens**, which
   shows as much from further away. **Keep this view** saves a view by name, with its foot and its lens. Use it
@@ -437,6 +709,7 @@ Tell them about these when it helps. Some have no counterpart in `pictures.cmd`.
 - **Check fit, Hide parts** hides parts of the clothes and of the skin. **Hide left side** and **Hide right side** leave
   one shoe of a pair.
 - **Save picture** saves what the picture shows, up to three times larger, in the user's Pictures folder.
+  In the Winter Garden the largest size depends on the memory of the graphics card.
 - **Ctrl+Z** undoes what the user changed in the window, up to 100 steps back, and **Ctrl+Y** redoes it.
 
 ## In a project of your own

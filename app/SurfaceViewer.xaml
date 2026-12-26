@@ -11,7 +11,7 @@
                   Margin="10,0,20,0" Click="OnOriginal"/>
         <StackPanel>
           <TextBlock x:Name="Heading" FontSize="18" FontWeight="SemiBold" Foreground="White"/>
-          <TextBlock x:Name="Summary" Foreground="#C0CFDC" FontSize="13" TextTrimming="CharacterEllipsis"/>
+          <TextBlock x:Name="Summary" Foreground="#C0CFDC" FontSize="13" TextWrapping="Wrap"/>
         </StackPanel>
       </DockPanel>
     </Border>

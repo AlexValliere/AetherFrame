@@ -75,6 +75,13 @@ HANDLE shared(ID3D11Resource *resource) {
     return handle;
 }
 
+// The handle keeps the picture in memory for as long as it is open, also when nobody uses the picture any more.
+HRESULT opened(ID3D11Texture2D *picture, ComPtr<ID3D12Resource> &to) {
+    if (!picture) return E_OUTOFMEMORY;
+    HANDLE handle = shared(picture); HRESULT result = g_12->OpenSharedHandle(handle, IID_PPV_ARGS(&to)); CloseHandle(handle);
+    return result;
+}
+
 ComPtr<ID3D11Texture2D> sharedPicture(u32 width, u32 height, DXGI_FORMAT format) {
     D3D11_TEXTURE2D_DESC d{width, height, 1, 1, format, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_RENDER_TARGET, 0,
                            D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE};
@@ -202,7 +209,7 @@ static bool resize(View &v, u32 width, u32 height) {
     view.ptr += (&v - g_seen) * SHOWN * step;
     for (int i : {0, 1, 2}) {
         v.all[i] = sharedPicture(width, height, i ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R32_FLOAT);
-        TRY(g_12->OpenSharedHandle(shared(v.all[i].Get()), IID_PPV_ARGS(&v.all12[i])));
+        TRY(opened(v.all[i].Get(), v.all12[i]));
         if (i < 2) TRY(g_11->CreateUnorderedAccessView(v.all[i].Get(), nullptr, &v.write[i]));
     }
     TRY(g_11->CreateShaderResourceView(v.all[2].Get(), nullptr, &v.found));
@@ -220,6 +227,8 @@ bool ready(ID3D11Device *device) {
     if (!g_11 && !g_broken) { g_11 = device; start(); }
     return !g_broken;
 }
+
+bool drawn() { return !g_first.empty(); }
 
 // Keeps the posed triangles of each piece, and now and then its colours, drawn flat in its own tile.
 bool piece(ID3D11Device *device, ID3D11DeviceContext *c, ID3D11VertexShader *vertex, u32 count, bool garment, bool clear, const std::function<void()> &draw) {

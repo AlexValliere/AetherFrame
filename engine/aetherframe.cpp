@@ -28,6 +28,8 @@
 #include <utility>
 #include <vector>
 #include "salon.h"
+#include "ground.h"
+#include "photo.h"
 #include "pose.h"
 #include "inspection.h"
 #include "normal_targets.h"
@@ -42,8 +44,10 @@ template <class T> T &field(void *p, size_t offset) { return *reinterpret_cast<T
 static void log(const char *format, ...) {
     static std::mutex m; std::lock_guard l(m);
     static FILE *f = [] {       // engines that run at the same time each have their own: the program that starts one says which
-        wchar_t name[MAX_PATH] = L"aetherframe.log"; GetEnvironmentVariableW(L"AETHERFRAME_LOG", name, MAX_PATH);
-        return _wfsopen(name, L"w", _SH_DENYWR);
+        std::wstring name(32768, 0); name.resize(GetEnvironmentVariableW(L"AETHERFRAME_LOG", name.data(), 32768));
+        if (name.empty()) name = L"aetherframe.log";
+        else if (name.size() >= MAX_PATH && !name.starts_with(L"\\\\")) name.insert(0, L"\\\\?\\");      // the only way to a file that deep
+        return _wfsopen(name.c_str(), L"w", _SH_DENYWR);
     }();
     if (!f) return;
     va_list a; va_start(a, format); vfprintf(f, format, a); va_end(a);
@@ -334,6 +338,13 @@ static u64 cameraUpdate(u8 *lobby, u64 a, u64 b, u64 c) {
     field<Vec>(camera, 0x50) = target + back * g_shown.distance;
     field<Vec>(camera, 0x80) = target;
     field<Vec>(camera, 0x90) = {0, 1, 0};
+    ground::standing(g_spot.x, 0, g_spot.z);            // the floor stays down in a jump
+    // The photo finish is sharp where the camera looks at the character, or else at the hips.
+    Vec beside = aim() - Vec{0, g_lift, 0}, middle = hips() - aim();
+    float sharp = beside.x * beside.x + beside.z * beside.z < .36f ? g_shown.distance : std::max(.2f, g_shown.distance - dot(middle, back)), deep = 0;
+    for (int one : {HEAD, HIPS, pose::find("j_asi_d_l"), pose::find("j_asi_d_r")}) if (one >= 0) if (Vec p = bone(one); p.y != 0)       // seen from above, the feet are further away than the head
+        deep = std::max(deep, fabsf(g_shown.distance - dot(p + Vec{0, g_lift, 0} - aim(), back) - sharp));
+    photo::focus(sharp, g_shown.lens, deep + .3f);
     field<u64>(camera, 0x38) |= 2;
     camera[0xEC] |= 1;
     if (u8 *render = field<u8 *>(camera, 0xE0)) {
@@ -691,11 +702,24 @@ static void animate(u8 *timelines) {
 
 // ---- pictures -------------------------------------------------------------------------
 
-struct Picture { UINT width, height; std::vector<u32> pixels; };
+// In state 0 the game is waiting to start a random blink. Let a blink already
+// in progress finish. The animation itself can still close her eyes.
+using Blink = void (*)(u8 *, void *, void *, float);
+static Blink g_blink;
+static std::atomic<bool> g_eyesStill;
+static void blink(u8 *state, void *owner, void *model, float frames) {
+    if (g_eyesStill && state[9] == 0) {
+        state[0x0B] = 0;
+        return;
+    }
+    g_blink(state, owner, model, frames);
+}
+
+struct Picture { UINT width, height; std::vector<u32> pixels; std::string bones; };
 static std::mutex g_pictureLock;
 static std::condition_variable g_pictureDone;
 static Picture g_picture;
-static bool g_inspect;
+static bool g_inspect, g_withBones;
 static inspection::Bind g_bind;
 static std::string g_inspectError;
 static int g_wait;                      // frames left to wait at most
@@ -712,10 +736,15 @@ static Picture frameOf(IDXGISwapChain *chain) {
     frame->GetDevice(&device); device->GetImmediateContext(&context);
     D3D11_TEXTURE2D_DESC d; frame->GetDesc(&d);
     d.Usage = D3D11_USAGE_STAGING; d.BindFlags = d.MiscFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    device->CreateTexture2D(&d, nullptr, &copy);
+    // Without a picture there is no way on. The last line of the log then says why, where a crash would say nothing.
+    auto stop = [&](HRESULT why) {
+        log("The picture of %u x %u couldn't be read back (%08lx, %08lx). It may be too large for the memory of this PC, or the graphics driver started again.", d.Width, d.Height, why, device->GetDeviceRemovedReason());
+        TerminateProcess(GetCurrentProcess(), 1);
+    };
+    if (HRESULT made = device->CreateTexture2D(&d, nullptr, &copy); FAILED(made)) stop(made);
     context->CopyResource(copy, frame);
     Picture p{d.Width, d.Height, std::vector<u32>(d.Width * d.Height)};
-    D3D11_MAPPED_SUBRESOURCE m; context->Map(copy, 0, D3D11_MAP_READ, 0, &m);
+    D3D11_MAPPED_SUBRESOURCE m; if (HRESULT read = context->Map(copy, 0, D3D11_MAP_READ, 0, &m); FAILED(read)) stop(read);
     for (UINT y = 0; y < d.Height; y++) memcpy(&p.pixels[y * d.Width], static_cast<u8 *>(m.pData) + y * m.RowPitch, d.Width * 4);
     context->Unmap(copy, 0);
     copy->Release(); context->Release(); device->Release(); frame->Release();
@@ -783,10 +812,16 @@ static void present(u8 *output) {
             if (!g_wait && g_inspect) { inspection::begin(g_bind); g_wait = 1; }
         }
         if (!g_wait) {
+            // Still in the main tick, after physics. Inspections finish one frame after settling.
+            if (g_withBones) {
+                auto playing = animations();
+                if (!playing.empty()) g_picture.bones = pose::snapshot(timeOf(shown(playing)), lengthOf(playing.back()), field<u16>(g_actor, 0xAA0));
+            }
             log("capture width=%u height=%u frames=%d settled=%d", g_picture.width, g_picture.height, g_age, int(g_settled));
             g_pictureDone.notify_all();
         }
     }
+    photo::careful = ground::careful = g_wait != 0;
     g_present(output);
     if (g_loading) rays::arriving();
     mirrorFrame();
@@ -861,7 +896,7 @@ static std::string command(const std::string &line) {
     if (!g_ready) return "error not ready";
     if (verb == "settle") {    // waits until everything is loaded and played up to the moment
         std::unique_lock l(g_pictureLock);
-        g_inspect = false; g_wait = 1; g_age = 0;
+        g_inspect = g_withBones = false; g_wait = 1; g_age = 0;
         g_pictureDone.wait(l, [] { return !g_wait; });
         return "ok";
     }
@@ -876,7 +911,15 @@ static std::string command(const std::string &line) {
         return std::to_string(field<int>(device, 0x8C)) + " " + std::to_string(field<int>(device, 0x90));
     }
     if (verb == "frames") { std::lock_guard l(g_pictureLock); return std::to_string(g_age) + (g_settled ? " settled" : " moving"); }     // of the last picture
+    if (verb == "eyes") {
+        std::string how; in >> how;
+        if (how != "still" && how != "blink") return "error expected still or blink";
+        g_eyesStill = how == "still";
+        return "ok";
+    }
     if (verb == "rays") { in >> g_rays; return "ok"; }
+    if (verb == "ground") return ground::command(in);    // see ground.cpp
+    if (verb == "photo") return photo::command(in);      // see photo.cpp
     if (verb == "scenery") return rays::held();        // how much of the place the rays hold
     if (verb == "skin") { int number = 0; in >> number; chooseSkin(number); return "ok"; }
     if (verb == "hair") { in >> g_hair; return "ok"; }
@@ -987,14 +1030,23 @@ static std::string command(const std::string &line) {
     }
     if (verb == "lift") { in >> g_lift; return onMainThread([] { place(); return std::string("ok"); }); }
     if (verb == "turn") { float angle; in >> angle; return onMainThread([&] { turn(angle - std::exchange(g_turn, angle)); return std::string("ok"); }); }
-    if (verb == "picture" || verb == "inspect" || verb == "sections" || verb == "trace" || verb == "surfaces") {
+    if (verb == "heading") {   // heading hips | chest     degrees about the vertical, relative to the character
+        std::string part, extra;
+        if (!(in >> part) || in >> extra) return "error Choose hips or chest for the heading.";
+        return onMainThread([&] { return pose::heading(part); });
+    }
+    bool withBones = verb == "with-bones";
+    if (withBones) in >> verb;
+    if (verb == "picture" || verb == "inspect" || verb == "sections" || verb == "trace" || verb == "surfaces" || verb == "every") {
         std::string path; std::getline(in >> std::ws, path);
         std::unique_lock l(g_pictureLock);
-        g_bind = verb == "surfaces" ? inspection::Bind::Sides : verb == "trace" ? inspection::Bind::All :
-                 verb == "sections" ? inspection::Bind::Body : inspection::Bind::None;
+        g_bind = verb == "every" ? inspection::Bind::Every : verb == "surfaces" ? inspection::Bind::Sides :
+                 verb == "trace" ? inspection::Bind::All : verb == "sections" ? inspection::Bind::Body : inspection::Bind::None;
         g_inspect = verb != "picture";
+        g_withBones = withBones;
         g_wait = g_noWait ? 1 : 300; g_age = 0; g_shown = g_view;
         g_pictureDone.wait(l, [] { return !g_wait; });
+        if (withBones && g_picture.bones.empty()) return "error no active animation or complete skeleton for this picture";
         if (g_inspect) {
             if (!g_inspectError.empty()) return "error " + g_inspectError;
             if (!inspection::save(path + ".fit")) return "error cannot write inspection";
@@ -1004,7 +1056,10 @@ static std::string command(const std::string &line) {
         BITMAPINFOHEADER info{40, static_cast<LONG>(g_picture.width), -static_cast<LONG>(g_picture.height), 1, 32};
         std::ofstream out(path, std::ios::binary);
         out.write(reinterpret_cast<char *>(&file), 14).write(reinterpret_cast<char *>(&info), 40).write(reinterpret_cast<char *>(g_picture.pixels.data()), g_picture.pixels.size() * 4);
-        return out ? headSpot(g_picture.width, g_picture.height) : "error can't write " + path;
+        if (!out) return "error can't write " + path;
+        std::string reply = headSpot(g_picture.width, g_picture.height);
+        if (withBones) reply += "|" + g_picture.bones;
+        return reply;
     }
     if (verb == "pose") {      // pose clear | pose <bone> <x> <y> <z>...   see pose.cpp
         std::string reply = pose::posing(in);
@@ -1120,6 +1175,7 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, void *) {
     hook(0x1403f9b00, present, &g_present);
     hook(0x140404fb0, waitForCard, &g_waitForCard);
     hook(0x141615360, animate, &g_animate);
+    hook(0x1405d3a10, blink, &g_blink);
     // The benchmark allows one copy of itself, and it takes one of the two places the game has on a PC, the real one included.
     // With names of its own for both, any number of engines run, and all of the game's places stay free for the game.
     char *lock = at<char *>(0x141e696b8), *place = at<char *>(0x141e694c0); DWORD before;

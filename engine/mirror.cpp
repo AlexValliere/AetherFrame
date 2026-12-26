@@ -24,6 +24,8 @@
 #include "rays.h"
 #include "inspection.h"
 #include "salon.h"
+#include "photo.h"
+#include "ground.h"
 #pragma comment(lib, "d3dcompiler")
 
 using Microsoft::WRL::ComPtr;
@@ -32,6 +34,7 @@ using u8 = uint8_t; using u32 = uint32_t;
 static ID3D11Device *g_device;
 static ID3D11DeviceContext *g_context;
 static int g_water;                             // frames left to run since the water was last seen
+static int g_polished;                          // and since a place with a polished floor was. The character's shadow on that is always traced: it has no other
 int g_rays;                                     // what to trace on the character
 enum { REFLECTIONS = 1, LIGHTING = 2, PLACE = 4, EVERYWHERE = 8, SHARP = 16 };      // PLACE: rays also meet the place around the character. EVERYWHERE: they find the place's shadows on the place too, not only on her. SHARP: the place's shadows are as from a narrow sun
 static bool g_lit;                              // the lights have been added, so what comes next is see-through
@@ -40,18 +43,18 @@ static float g_lamp;                            // how bright the game's lamp ov
 
 // ---- what a shader uses ------------------------------------------------------------
 
-enum Use { CAMERA, JOINTS, LIGHT, SHADOW, CLOUDS, SPARKLES, OCCLUSION, MIRROR, AMBIENT, NORMAL, SURFACE, SKIN, SHADE, SURROUNDINGS, LAMP, TABLE, TYPES, LIT, LAMP_SHADE, CUSTOMIZE, DIFFUSE, DECAL, BUMPS, MASK, SPHERE, TILE_ORB, LAMP_PLACE, ONE, MANY, COLOUR, MATERIAL, WAVING, USES };
+enum Use { CAMERA, JOINTS, LIGHT, SHADOW, CLOUDS, SPARKLES, OCCLUSION, MIRROR, AMBIENT, NORMAL, SURFACE, SKIN, SHADE, SURROUNDINGS, LAMP, TABLE, TYPES, LIT, LAMP_SHADE, CUSTOMIZE, DIFFUSE, DECAL, BUMPS, MASK, SPHERE, TILE_ORB, LAMP_PLACE, ONE, MANY, COLOUR, MATERIAL, WAVING, GLOSSY, GROUND, FLOOR, WIDE, COMMON, USES };
 static constexpr std::string_view NAMES[USES] = {"g_CameraParameter", "g_JointMatrixArray", "g_LightParam", "g_DirectionalShadowParameter",
                                                  "g_CloudShadowMatrix", "g_FakeSpecularParam", "g_SamplerOcclusion", "Mirror",
                                                  "g_AmbientParam", "g_SamplerGBuffer.T", "g_SamplerGBuffer1", "g_SamplerSubsurfaceKernel", "g_SamplerShadow.", "g_SamplerReflectionArray", "g_SamplerAttenuation", "g_SamplerTable", "g_ShaderTypeParameter", "g_SamplerLightDiffuse", "g_SamplerOmniShadowDynamic",
                                                  "g_CustomizeParameter", "g_SamplerDiffuse", "g_SamplerDecal", "g_SamplerNormal", "g_SamplerMask", "g_SamplerSphereMap", "g_SamplerTileOrb",
-                                                 "g_SamplerOmniShadowStatic", "g_InstanceData", "g_InstancingData", "g_SamplerColorMap0", "g_MaterialParameter", "g_WavingParam"};      // the last five: a model of the place, standing once or many times, its colours, what its surface is like, and how the wind bends it
+                                                 "g_SamplerOmniShadowStatic", "g_InstanceData", "g_InstancingData", "g_SamplerColorMap0", "g_MaterialParameter", "g_WavingParam", "Glossy", "Ground", "Floor", "Wide", "g_CommonParameter"};      // from g_InstanceData: a model of the place, standing once or many times, its colours, what its surface is like, and how the wind bends it. The next three: a polished floor, see ground.cpp. Wide: scenery with light of its own, brighter than white
 static constexpr GUID SLOTS{0xae7e4f4a, 1, 1, {}}, TWIN{0xae7e4f4a, 2, 1, {}};
-struct Slots { u8 of[USES]; u8 placed, skin; }; // placed: a vertex shader that puts scenery or characters in front of the camera. skin: as in skin.cpp
+struct Slots { u8 of[USES]; u8 placed, skin, last; }; // placed: a vertex shader that puts scenery or characters in front of the camera. skin: as in skin.cpp. last: 3 for the shader that maps all light to the screen's range
 static constexpr u8 NONE = 255;
 
 static Slots read(const u8 *code) {
-    Slots slots; memset(&slots, NONE, sizeof slots); slots.placed = 0;
+    Slots slots; memset(&slots, NONE, sizeof slots); slots.placed = slots.last = 0;
     auto number = [](const u8 *p, int i) { return reinterpret_cast<const u32 *>(p)[i]; };
     for (u32 k = 0; k < number(code, 7); k++) {
         const u8 *part = code + number(code, 8 + k);
@@ -62,6 +65,7 @@ static Slots read(const u8 *code) {
             std::string_view name(reinterpret_cast<const char *>(part + number(entry, 0)));
             if (number(entry, 1) == D3D_SIT_SAMPLER) continue;
             if (name == "g_CameraParameter" || name == "Camera") slots.placed = 1;
+            slots.last |= name == "sInput.T" ? 1 : name == "sToneMap.T" ? 2 : 0;
             for (int use = 0; use < USES; use++) if (name.starts_with(NAMES[use]) && !name.ends_with("Prev") && (use != MATERIAL || name == NAMES[use])) slots.of[use] = static_cast<u8>(number(entry, 5));
         }
     }
@@ -69,7 +73,7 @@ static Slots read(const u8 *code) {
 }
 
 static Slots slotsOf(ID3D11DeviceChild *shader) {
-    Slots slots; memset(&slots, NONE, sizeof slots); slots.placed = 0;
+    Slots slots; memset(&slots, NONE, sizeof slots); slots.placed = slots.last = 0;
     UINT size = sizeof slots;
     if (shader) shader->GetPrivateData(SLOTS, &size, &slots);
     return slots;
@@ -364,7 +368,7 @@ static void keepModel(ID3D11DeviceContext *context, const Slots &vertex, const S
 // ---- drawing ---------------------------------------------------------------------------------
 
 static constexpr int TARGETS = 8, PICTURES = 16, BUFFERS = 14;
-static bool g_begun, g_coloured, g_done;        // this frame
+static bool g_begun, g_coloured, g_done, g_looked;        // this frame
 static ComPtr<ID3D11Resource> g_depth;
 
 struct State {                                  // what the game has set
@@ -420,8 +424,9 @@ static bool begin(const State &game, const Slots &vertex) {
     return g_begun = true;
 }
 
-static void colour(ID3D11RenderTargetView *target) {
+static void colour(ID3D11RenderTargetView *target, ID3D11Buffer *common = nullptr) {
     ComPtr<ID3D11Resource> picture; target->GetResource(&picture);
+    if (common) ground::spread(g_device, g_context, target, common);
     copyScenery(static_cast<ID3D11Texture2D *>(picture.Get()));
     g_coloured = true;
 }
@@ -441,7 +446,7 @@ template <class Draw> static void repeat(UINT count, const Slots &vertex, const 
     if (character && (!game.targets[0] || !game.depth)) return;
     if (character && !g_begun && !begin(game, vertex)) return;
     if (game.depth ? !full(game.depth) : !game.targets[0] || !full(game.targets[0])) return;
-    if (character && !game.targets[1] && !g_coloured) colour(game.targets[0]);
+    if (character && !game.targets[1] && !g_coloured) colour(game.targets[0], pixel.of[COMMON] == NONE ? nullptr : game.buffers[1][pixel.of[COMMON]]);
 
     State own;
     for (auto &target : own.targets) if (target) State::swap(target, twinView(target, &ID3D11Device::CreateRenderTargetView));
@@ -507,7 +512,7 @@ template <class Draw> static bool reflect(UINT count, ID3D11VertexShader *shader
         if (auto light = sent(game.buffers[1][pixel.of[LIGHT]])) g_lamp = reinterpret_cast<const float *>(light->data())[16];
         return false;
     }
-    if ((!g_rays && !inspection::recording()) || vertex.of[JOINTS] == NONE) return false;
+    if ((!g_rays && !g_polished && !inspection::recording()) || vertex.of[JOINTS] == NONE) return false;
     State game;
     if (!game.targets[0] || !game.depth) return false;
     if (game.targets[1]) {
@@ -521,7 +526,7 @@ template <class Draw> static bool reflect(UINT count, ID3D11VertexShader *shader
                       : pixel.of[TABLE] != NONE ? inspection::Garment : inspection::Other;
             inspection::keep(g_context, shader, count, kind, draw);
         }
-        if (g_rays) rays::piece(g_device, g_context, shader, count, pixel.of[TABLE] != NONE, !g_layers.empty() && layer.normal != g_layers[0].normal, draw);
+        if (g_rays || g_polished) rays::piece(g_device, g_context, shader, count, pixel.of[TABLE] != NONE, !g_layers.empty() && layer.normal != g_layers[0].normal, draw);
         for (auto &known : g_layers) if (known.normal == layer.normal) return false;
         g_layers.push_back(layer);
         return false;
@@ -530,6 +535,17 @@ template <class Draw> static bool reflect(UINT count, ID3D11VertexShader *shader
     if (!g_traced && pixel.of[AMBIENT] != NONE && pixel.of[CAMERA] != NONE) trace(game, pixel);
     if (g_traced) show(game.pictures[pixel.of[NORMAL]]);
     return g_traced;
+}
+
+// Scenery whose picture is named "Wide" has all its light in it. The game's own picture for that ends at white: this lends it a better one.
+template <class Draw> static bool drawWide(const Slots &pixel, Draw draw) {
+    if (pixel.of[WIDE] == NONE) return false;
+    State game; if (!game.targets[4]) return false;
+    auto d = describe(game.targets[4]); auto *wide = ground::wide(g_device, g_context, d.Width, d.Height); if (!wide) return false;
+    State own; State::swap(own.targets[4], ComPtr<ID3D11RenderTargetView>(wide));
+    own.set(); draw(); game.set();
+    g_water = g_polished = 60;                  // its light is put back before the character is coloured, also when the floor is out of the picture
+    return true;
 }
 
 // The sun's shadow on the character, without the character's own: rays add that one.
@@ -675,13 +691,35 @@ template <class Draw> static void onDraw(ID3D11DeviceContext *context, UINT coun
     ComPtr<ID3D11VertexShader> v; ComPtr<ID3D11PixelShader> p;
     context->VSGetShader(&v, nullptr, nullptr); context->PSGetShader(&p, nullptr, nullptr);
     Slots vertex = slotsOf(v.Get()), pixel = slotsOf(p.Get());
+    if (photo::active) {
+        if (pixel.last == 3 && photo::finish(g_device, context)) return;
+        if (!g_looked && vertex.of[JOINTS] != NONE && pixel.of[LIT] != NONE && pixel.of[CAMERA] != NONE && pixel.of[COMMON] != NONE) {
+            ComPtr<ID3D11Buffer> camera, common; ComPtr<ID3D11DepthStencilView> depth;
+            context->PSGetConstantBuffers(pixel.of[CAMERA], 1, &camera);
+            context->PSGetConstantBuffers(pixel.of[COMMON], 1, &common);
+            context->OMGetRenderTargets(0, nullptr, &depth);
+            photo::looking(context, camera.Get(), common.Get(), depth.Get());
+            g_looked = true;
+        }
+    }
     if ((g_rays & PLACE) && indexed) keepModel(context, vertex, pixel, *indexed);
+    if (drawWide(pixel, draw)) return;
     if (UINT slot = pixel.of[MIRROR]; slot != NONE) {
-        State game;
-        if (!g_coloured) colour(game.targets[0]);
+        State game; ID3D11Buffer *common = pixel.of[COMMON] == NONE ? nullptr : game.buffers[1][pixel.of[COMMON]];
+        // While clothes load nobody is there, and the place alone is in the floor.
+        if (!g_begun && pixel.of[GLOSSY] != NONE && vertex.of[CAMERA] != NONE && game.depth) begin(game, vertex);
+        if (!g_coloured) colour(game.targets[0], common);
         ComPtr<ID3D11Resource> picture; game.targets[0]->GetResource(&picture);
         ComPtr<ID3D11ShaderResourceView> mirror; g_device->CreateShaderResourceView(twinPicture(picture.Get()).Get(), nullptr, &mirror);
         context->PSSetShaderResources(slot, 1, mirror.GetAddressOf());
+        // A polished floor: its reflection is as blurred as the floor is rough, and the character keeps light from it.
+        if (pixel.of[GLOSSY] != NONE && pixel.of[FLOOR] != NONE && pixel.of[CAMERA] != NONE && g_begun) if (auto camera = sent(game.buffers[1][pixel.of[CAMERA]])) {
+            ground::Under under{mirror.Get(), twinPicture(g_depth.Get()).Get(), game.buffers[1][pixel.of[CAMERA]], game.pictures[pixel.of[FLOOR]], ground::lit(), common};
+            g_polished = 60;
+            auto found = ground::find(g_device, context, under, reinterpret_cast<const float *>(camera->data()));
+            context->PSSetShaderResources(pixel.of[GLOSSY], 1, found.mirror ? &found.mirror : mirror.GetAddressOf());
+            if (pixel.of[GROUND] != NONE) context->PSSetShaderResources(pixel.of[GROUND], 1, &found.light);
+        }
         draw();
         game.set();
         g_done = true; g_water = 60;
@@ -698,7 +736,7 @@ template <class Draw> static void onDraw(ID3D11DeviceContext *context, UINT coun
             context->PSGetShaderResources(pixel.of[OCCLUSION], 1, &occlusion); context->PSSetShaderResources(pixel.of[OCCLUSION], 1, &open);
         }
     }
-    bool shows = (g_rays || g_hair || inspection::recording()) && reflect(count, v.Get(), vertex, pixel, draw);
+    bool shows = (g_rays || g_polished || g_hair || inspection::recording()) && reflect(count, v.Get(), vertex, pixel, draw);
     auto whole = [&] { draw(); detailSkin(context, pixel.skin, pixel.of[BUMPS], draw); };
     if (g_water && !g_done) repeat(count, vertex, pixel, whole);
     if (!g_hair || !drawHair(count, indexed ? indexed->start : 0, indexed ? indexed->base : 0, v.Get(), vertex, pixel)) {
@@ -736,6 +774,10 @@ static void STDMETHODCALLTYPE drawMany(ID3D11DeviceContext *context, UINT count,
         ComPtr<ID3D11VertexShader> v; ComPtr<ID3D11PixelShader> p; context->VSGetShader(&v, nullptr, nullptr); context->PSGetShader(&p, nullptr, nullptr);
         keepModel(context, slotsOf(v.Get()), slotsOf(p.Get()), {count, start, base, copies, first});
     }
+    if (context == g_context) {
+        ComPtr<ID3D11PixelShader> p; context->PSGetShader(&p, nullptr, nullptr);
+        if (drawWide(slotsOf(p.Get()), [&] { g_drawMany(context, count, copies, start, base, first); })) return;
+    }
     g_drawMany(context, count, copies, start, base, first);
 }
 
@@ -767,11 +809,12 @@ static void STDMETHODCALLTYPE copyPart(ID3D11DeviceContext *context, ID3D11Resou
 // ---- start -------------------------------------------------------------------------------------
 
 void mirrorFrame() {           // after each frame
-    g_begun = g_coloured = g_done = false;
+    g_begun = g_coloured = g_done = g_looked = false; ground::frame(); photo::frame();
     rays::frame((g_rays & PLACE) && (g_rays & (LIGHTING | REFLECTIONS))); hair::frame(); g_layers.clear(); g_traced = g_lit = false;
     g_lights.clear();
     for (auto &map : g_scenery) map.kept = false;
     if (g_water) g_water--;
+    if (g_polished && !--g_polished) { ground::left(); rays::leftGround(); }      // their pictures are large
 }
 
 template <class T> static void hookMethod(void *object, int number, T replacement, T *original) {

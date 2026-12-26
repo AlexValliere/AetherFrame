@@ -12,11 +12,12 @@ internal sealed record BendShot(string Picture, string Original, string Motion, 
 {
     public string Summary => string.Join(Environment.NewLine + "      ", Straps.Select(s => s.Summary));
 
-    public static BendShot Capture(string bmp, MeshVisibility mesh, MeshParts.Part[] parts, string folder, string name, string motion, MotionSample time)
+    public static BendShot Capture(string bmp, MeshVisibility mesh, MeshParts.Part[] parts, string folder, string name, string motion, MotionSample time,
+        FitMap.Piece[]? captured = null)
     {
         var image = BitmapFrame.Create(new Uri(bmp), BitmapCreateOptions.IgnoreImageCache, BitmapCacheOption.OnLoad);
         int width = image.PixelWidth, height = image.PixelHeight;
-        var pieces = FitMap.Read(bmp + ".fit");
+        var pieces = captured ?? FitMap.Read(bmp + ".fit");
         var shot = new BendShot(name + ".png", name + ", original.png", motion, time,
             [.. parts.Select(p => BendCheck.Measure(pieces, mesh.Sources!, p, width, height))]);
         void Save(string file, BitmapSource source)

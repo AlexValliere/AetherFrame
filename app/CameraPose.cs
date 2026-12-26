@@ -35,6 +35,55 @@ internal static class Lens
 /// <summary>The words of a view: an angle or a side, then what to come closer to. The left and the right foot are two words.</summary>
 internal static class ViewWords
 {
+    /// <summary>A saved name may itself end in "with chest" or "with hips". Try the whole name first.</summary>
+    public static (string Name, CameraPose Camera) SavedCamera(string view, IReadOnlyDictionary<string, CameraPose> cameras)
+    {
+        string name = view[1..];
+        var saved = cameras.FirstOrDefault(c => c.Key.Equals(name, StringComparison.OrdinalIgnoreCase));
+        CameraPose.ValidateName(name);
+        if (saved.Value == null)
+        {
+            string hint = name.EndsWith(" with chest", StringComparison.OrdinalIgnoreCase) || name.EndsWith(" with hips", StringComparison.OrdinalIgnoreCase)
+                ? " A saved @camera already has its own angle. Use with chest or with hips on a side or an angle." : "";
+            throw new ArgumentException($"Missing camera {view}.{hint} Saved cameras: {string.Join(", ", cameras.Keys)}");
+        }
+        return (saved.Key, saved.Value);
+    }
+
+    /// <summary>Separate the angle's reference from the shot. Leave ordinary view names exactly as given.</summary>
+    public static (string View, string? Heading) SeparateHeading(string text)
+    {
+        const string separator = " with ";
+        int at = text.IndexOf(separator, StringComparison.OrdinalIgnoreCase);
+        if (at < 0 && !text.EndsWith(" with", StringComparison.OrdinalIgnoreCase)) return (text, null);
+        string part = at < 0 ? "" : text[(at + separator.Length)..].ToLowerInvariant();
+        if (part is not ("hips" or "chest"))
+            throw new ArgumentException($"Only \"with chest\" and \"with hips\" can turn a view with the character. Check \"{text}\".");
+        string view = text[..at];
+        if (view.EndsWith("left foot", StringComparison.OrdinalIgnoreCase) || view.EndsWith("right foot", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Left foot and right foot already follow their own bone. Leave out with chest or with hips.");
+        if (view.Split(' ').Length > 2)
+            throw new ArgumentException($"Give one side or angle and at most one close view before \"with {part}\".");
+        return (view, part);
+    }
+
+    /// <summary>Turn the angle and the target of an ordinary view by the chosen bone's heading.</summary>
+    public static string Turn(string line, double? degrees)
+    {
+        if (degrees == null) return line;
+        double radians = degrees.Value * Math.PI / 180;
+        string[] fields = line.Split(' ');
+        fields[1] = (double.Parse(fields[1], CultureInfo.InvariantCulture) + radians).ToString("R", CultureInfo.InvariantCulture);
+        if (line.Contains(" neck"))
+        {
+            // Shoulders aims 25 mm forward of NECK. The engine subtracts NECK at z = -0.025 m.
+            var (sin, cos) = Math.SinCos(radians);
+            fields[4] = (.025 * sin).ToString("R", CultureInfo.InvariantCulture);
+            fields[6] = (.025 * (cos - 1)).ToString("R", CultureInfo.InvariantCulture);
+        }
+        return string.Join(' ', fields);
+    }
+
     public static string[] Split(string view)
     {
         if (view.Trim().ToLowerInvariant() is "left foot" or "right foot")
@@ -114,7 +163,8 @@ internal sealed record CameraPose(double Yaw, double Pitch, double Distance, dou
         string along = string.Join(' ', values.Skip(6)).ToLowerInvariant();
         if (values.Length < 6 || along is not ("" or "follow" or "follow left foot" or "follow right foot"))
             throw new ArgumentException("Use --camera yaw pitch distance x y z [follow [left foot | right foot]] in degrees and millimetres.");
-        double N(int i) => double.Parse(values[i], NumberStyles.Float, CultureInfo.InvariantCulture);
+        double N(int i) => double.TryParse(values[i], NumberStyles.Float, CultureInfo.InvariantCulture, out double n) ? n :
+            throw new ArgumentException($"Give --camera a number in place of \"{values[i]}\".");
         var pose = new CameraPose(N(0), N(1), N(2), N(3), N(4), N(5), along != "", Foot: along.Contains("left") ? "left" : along.Contains("right") ? "right" : null);
         pose.Validate();
         return pose;

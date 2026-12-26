@@ -22,7 +22,8 @@ internal static class PictureSize
     /// <summary>Checks what the engine saved for a command that takes a picture. Other commands save none.</summary>
     public static void Check(string line, int width, int height)
     {
-        if (line.Split(' ', 2) is not ["picture" or "trace" or "sections" or "inspect" or "surfaces", var file]) return;
+        if (line.StartsWith("with-bones ", StringComparison.Ordinal)) line = line["with-bones ".Length..];
+        if (line.Split(' ', 2) is not ["picture" or "trace" or "sections" or "inspect" or "surfaces" or "every", var file]) return;
         var size = Of(file);
         if (size != (width, height))
             throw new ResizedException($"Requested {width} × {height}, but the engine returned {size.Width} × {size.Height}.");

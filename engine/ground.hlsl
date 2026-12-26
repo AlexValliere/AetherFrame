@@ -1,0 +1,122 @@
+// What a polished floor needs from the engine, for a place whose floor asks for it. See ground.cpp.
+//   floor     where each point of the picture meets the floor, which way the floor faces there, and how rough it is
+//   mirror    what the floor reflects, from the picture with everything upside down under it
+//   joined    the same without noise. darker: the same for the character's shadow, from light.hlsl
+cbuffer Numbers : register(b0) { float2 Size; float Height, Half; float4 Middle; float Taps, Lit; float2 Unused; }      // Taps: how many directions a point looks in. Lit: whether the scenery has light of its own. Height: the floor's. Half: of the width of the floor's picture. Middle: where the character stands, and how far around the shadow is looked for
+cbuffer Camera : register(b1) { row_major float3x4 View, InvView; row_major float4x4 ViewProj, InvViewProj, InvProj, Proj; }
+Texture2D<float4> A : register(t0), B : register(t1), C : register(t2), Place : register(t5);         // Place: the light of the scenery alone, where it has its own. Not flipped
+Texture2D<float> Depth : register(t3); Texture2D<uint2> Marks : register(t4);           // of the picture with the character upside down. It is flipped left to right
+SamplerState Smooth : register(s0), Again : register(s1);
+RWTexture2D<float4> Out : register(u0), Out2 : register(u1);
+
+cbuffer Common : register(b2) { float4 Target, Viewport, Misc, Misc2; }                 // the game stores the square root of light, times the last one's first number
+
+static const float PI = 3.14159265;
+static const uint STEPS = 18;
+
+float3 up() { return mul((float3x3)View, float3(0, 1, 0)); }
+float level() { return Height - InvView[1].w; }                                         // the floor's height over the camera
+float3 through(float2 uv) { float4 v = mul(InvProj, float4(uv * float2(2, -2) + float2(-1, 1), .5, 1)); return v.xyz / v.w; }
+float far(float2 uv) { float4 v = mul(InvProj, float4(uv * float2(2, -2) + float2(-1, 1), max(Depth[int2((1 - uv.x) * Size.x, uv.y * Size.y)], 1e-6), 1)); return -v.z / v.w; }
+float2 seen(float3 p) { float4 c = mul(Proj, float4(p, 1)); return c.w > .01 ? c.xy / c.w * float2(.5, -.5) + .5 : -1; }
+
+[numthreads(8, 8, 1)] void floor_(uint2 p : SV_DispatchThreadID) {
+    float3 v = through((p + .5) / Size); float drop = dot(v, up()), t = level() / drop;
+    Out[p] = float4(0, 0, 0, -1); Out2[p] = float4(up(), 1);
+    if (!(t > 0) || t * length(v) > 80) return;
+    float3 at = v * t, w = mul(InvView, float4(at, 1)), next = through((p + float2(1.5, .5)) / Size);
+    float wide = length(at) * length(next / length(next) - v / length(v)) / max(.15, abs(drop) / length(v));                 // of the picture's point on the floor
+    uint tw, th, levels; C.GetDimensions(0, tw, th, levels);
+    float2 on = w.xz; if (any(abs(on) > Half)) on.x += Half * 7 / 9;                        // as in tools/showcase/floor.hlsl
+    float4 s = C.SampleLevel(Again, on / (2 * Half) + .5, max(0, log2(wide * tw / (2 * Half))));
+    float2 lean = (s.xy * 2 - 1) / 16;                                                      // a floor leans so little that the picture's steps would be too coarse
+    Out[p] = float4(at, distance(w.xz, Middle.xz) < Middle.w ? 1 : .5);
+    Out2[p] = float4(mul((float3x3)View, normalize(float3(lean.x, 1, lean.y))), s.z);
+}
+
+float4 whole(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? -3 : 1, 0, 1); }
+
+// The light of scenery that has its own, as the game stores it.
+float4 stored(float4 p : SV_Position) : SV_Target {
+    float4 c = A[p.xy]; if (c.a == 0) discard;
+    return float4(sqrt(max(c.rgb, 0)) * Misc2.x, .02);
+}
+
+// The k-th of a point's places on a disc. Blocks of 4 x 4 points share theirs.
+float2 disc(uint2 p, uint k, uint count) {
+    uint i = ((p.x & 3) * 5 + (p.y & 3) * 4 & 15) + 16 * k;
+    float turn = 2 * PI * frac(i * .61803399);
+    return sqrt((i + .5) / (16 * count)) * float2(cos(turn), sin(turn));
+}
+
+float3 under_(float2 uv) { float3 c = A.SampleLevel(Smooth, float2(1 - uv.x, uv.y), 0).rgb; return min(c * c, 400); }
+// The scenery there, stored in the same way. The last number: how much of it is known. Where the character stands before it, it was never drawn.
+// wide: how many points of the picture to take together.
+float4 behind(float2 uv, float wide = 1) {
+    if (!Lit) return float4(under_(uv), 1);
+    float4 c = Place.SampleLevel(Smooth, uv, clamp(log2(max(wide, 1)), 0, 7));
+    return float4(min(c.rgb / max(c.a, .05), 200) * Misc2.x * Misc2.x, c.a > .05 ? saturate(c.a) : 0);
+}
+bool body_(float2 uv) { return Marks[int2((1 - uv.x) * Size.x, uv.y * Size.y)].g & 8; }
+
+[numthreads(8, 8, 1)] void mirror(uint2 p : SV_DispatchThreadID) {
+    float4 at = B[p], n = C[p]; Out[p] = 0;
+    if (at.w < 0) return;
+    float3 u = up(), view = normalize(at.xyz), t0 = normalize(cross(u, abs(u.z) < .9 ? float3(0, 0, 1) : float3(1, 0, 0))), t1 = cross(u, t0);
+    float a = max(n.w * n.w, .0004), under = dot(at.xyz, u), dither = frac(52.9829189 * frac(dot(p, float2(.06711056, .00583715))));
+    float own = max(length(at.xyz), .01), focal = Proj[1][1] * Size.y * .5; float3 sum = 0; float count = 0, spread = 0;
+    uint taps = Taps;
+    for (uint k = 0; k < taps; k++) {
+        float2 d = disc(p, k, taps); float r2 = min(dot(d, d), .985);
+        float3 h = normalize(n.xyz + a * (d.x * t0 + d.y * t1) / sqrt(1 - r2)), r = reflect(view, h);
+        float rise = dot(r, u), share = saturate(dot(r, n.xyz)); if (rise < .004 || share <= 0) continue;       // into the floor: a rough surface hides that from the eye
+        float3 m = r - 2 * rise * u;                // as it goes on under the floor
+        // Along the way under the floor, until the character is there or nothing is.
+        float reach = 0; bool body = false; float2 uv = 0;
+        for (uint j = 0; j < STEPS; j++) {
+            float s = (j + dither) / STEPS, t = 3.2 * s * s + .004; float3 q = at.xyz + m * t; uv = seen(q);
+            if (any(uv < 0) || any(uv >= 1)) break;
+            if (!body_(uv)) continue;
+            float in_ = -q.z - far(uv);
+            if (in_ > -.01 && in_ < .06 + 7 * s / STEPS) { reach = t; body = true; break; }
+        }
+        if (!body) {
+            float t = 30;
+            for (uint i = 0; i < 2; i++) {          // how far the place is there
+                float2 there = clamp(seen(at.xyz + m * t), .5 / Size, 1 - .5 / Size); if (body_(there)) break;
+                float z = far(there);
+                t = clamp((z + at.z) / max(-m.z, .05), .02, 60);
+            }
+            uv = seen(at.xyz + m * t); reach = t;
+            uv = clamp(1 - abs(1 - abs(uv)), .5 / Size, 1 - .5 / Size);         // past the picture's border it goes on backwards: only what is right at the border would become stripes
+            float3 v = through(uv); float level_ = under / min(dot(v, u), -1e-4) * -v.z;                    // what stands on the floor there hides what is under it
+            if (!body_(uv) && far(uv) < level_ - .02) continue;
+        }
+        // Each direction stands for all up to the next one. Without that, a small lamp is hit from one point of the floor and missed from the next, which looks like golden dust.
+        float apart = 2 * a * sqrt(PI / taps * abs(dot(view, n.xyz))) / (1 - r2) * reach / (own + reach) * focal;
+        float4 found = body ? float4(under_(uv), 1) : behind(uv, apart);
+        share *= found.w; sum += found.rgb * share; count += share; spread += share * a * reach / (own + reach);
+    }
+    Out[p] = count ? float4(sum / count, spread / count * focal) : float4(behind((p + .5) / Size).rgb, 0);
+}
+
+// A blurred reflection takes those of its neighbours too. A sharp one stays as it is.
+[numthreads(8, 8, 1)] void joined(uint2 p : SV_DispatchThreadID) {
+    float4 own = A[p]; float3 sum = own.rgb; float all = 1, take = saturate(own.a / 5 - .15);
+    if (take > 0) for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+        int2 q = p + int2(x, y); if (!(x | y) || any(q < 0) || any(q >= int2(Size)) || B[q].w < 0) continue;
+        float w = (abs(x) == 2 ? .5 : 1) * (abs(y) == 2 ? .5 : 1) * take;
+        sum += A[q].rgb * w; all += w;
+    }
+    Out[p] = float4(sum / all, 1);
+}
+
+[numthreads(8, 8, 1)] void darker(uint2 p : SV_DispatchThreadID) {
+    Out[p] = 1; if (B[p].w < 0) return;
+    float3 sum = 0; float all = 0; float3 u = up(), at = B[p].xyz;
+    for (int y = -3; y <= 4; y++) for (int x = -3; x <= 4; x++) {                       // 8 x 8 points: each ray of a block of 4 x 4 counts the same
+        int2 q = p + int2(x, y); if (any(q < 0) || any(q >= int2(Size)) || B[q].w < 0) continue;
+        float w = 1 / (1 + 400 * dot(B[q].xyz - at, B[q].xyz - at)); sum += A[q].rgb * w; all += w;
+    }
+    Out[p] = float4(sum / max(all, 1e-4), 1);
+}

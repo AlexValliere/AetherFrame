@@ -144,7 +144,7 @@ internal sealed class MeshParts
 
     // Skin in a top can include both arms, torso and neck. A UV seam often cuts one region in two.
     // Classify skin by summed weight on the three corners, never by material order or a coordinate box.
-    static string RegionOf(string bone)
+    internal static string RegionOf(string bone)
     {
         string side = bone.EndsWith("_l", StringComparison.Ordinal) ? "left-" :
                       bone.EndsWith("_r", StringComparison.Ordinal) ? "right-" : "";

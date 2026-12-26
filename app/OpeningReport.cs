@@ -123,10 +123,10 @@ internal sealed record OpeningReport(string Part, int? Loop)
         return draw ?? throw new InvalidDataException($"{Part} can't be measured in this picture: the engine doesn't draw it, or each of its triangles is there twice.");
     }
 
-    public void Capture(string path, FitMap.Piece[] pieces, SourceLookup? sources, string[] leftOut, bool unseen)
+    public void Capture(string path, FitMap.Piece[] pieces, SourceLookup? sources, string[] leftOut, bool unseen, Action<string> warn)
     {
         var check = OpeningCheck.Measure(pieces, DrawOf(pieces, sources), Loop);
-        Write(path, check, Part, leftOut, sources?.MissingSlots, unseen);
+        Write(path, check, Part, leftOut, sources?.MissingSlots, unseen, warn);
     }
 
     /// <summary>For the window. Its picture may show the clothes or not: whoever saves this has seen it.</summary>
@@ -134,7 +134,7 @@ internal sealed record OpeningReport(string Part, int? Loop)
         Write(path, check, part, [], sources.MissingSlots);
 
     static void Write(string path, OpeningCheck check, string? part = null, string[]? leftOut = null,
-        string[]? missingSlots = null, bool? unseen = null)
+        string[]? missingSlots = null, bool? unseen = null, Action<string>? warn = null)
     {
         // A saved .fit has no package, view or equipment manifest. Leave those fields unknown.
         using var output = new FileStream(path, part == null ? FileMode.CreateNew : FileMode.Create, FileAccess.Write);
@@ -143,8 +143,13 @@ internal sealed record OpeningReport(string Part, int? Loop)
             Part = part, check.Draw, check.BodyTriangles, check.FaceTriangles, LeftOut = leftOut,
             MissingSlots = missingSlots, Unseen = unseen, check.Method, check.LimitMm, check.Problems, check.Summary, check.Loops
         }, Json);
-        Console.WriteLine($"      {check.Summary}");
-        foreach (var loop in check.Loops) Console.WriteLine($"      {loop.Summary}");
+        void Print(string summary, bool unmeasured)
+        {
+            if (unmeasured && warn != null) warn(summary);
+            else Console.WriteLine($"      {summary}");
+        }
+        Print(check.Summary, !check.Loops.Any(l => l.Measured > 0));
+        foreach (var loop in check.Loops) Print(loop.Summary, loop.Measured == 0);
         Console.WriteLine(path);
     }
 

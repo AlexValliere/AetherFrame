@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace AetherFrame;
 
-public enum Display { Real, Parts, Grey, Mirror, Clipping, Clearance, Sections, Layers, Bend, Backs, Cloth }
+public enum Display { Real, Parts, Grey, Mirror, Clipping, Clearance, Sections, Layers, Bend, Backs, Cloth, Gaps }
 public enum Hair { Game, Natural, Glossy, Washed, WashedShiny, WashedMatte }
 
 /// <summary>How the character's skin looks. The numbers behind each, but for the game's own, are in engine/skin.cpp.</summary>

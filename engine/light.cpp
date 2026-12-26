@@ -8,6 +8,7 @@
 #include <cstring>
 #include "../build/engine/light.hlsl.h"
 #include "../build/engine/sun.hlsl.h"
+#include "../build/engine/floor.hlsl.h"
 
 namespace rays {
 
@@ -110,9 +111,9 @@ struct Layer {                                  // as big as the game's picture
     ComPtr<ID3D11UnorderedAccessView> write[7]; ComPtr<ID3D11ShaderResourceView> read[7];
     ComPtr<ID3D11Texture2D> before[2]; ComPtr<ID3D11UnorderedAccessView> beforeWrite[2]; ComPtr<ID3D11ShaderResourceView> beforeRead[2]; u32 turn = 0;      // what earlier frames found of the place's shadows on the place: one is read while the other is written
 };
-static Layer g_layers[2]; static constexpr u32 SHOWN = 6;
+static Layer g_layers[3]; static constexpr u32 SHOWN = 6, FLOOR = 2;      // solid pieces, see-through ones, and a polished floor
 static ComPtr<ID3D12CommandAllocator> g_allocators[TURNS]; static ComPtr<ID3D12GraphicsCommandList4> g_list; static ComPtr<ID3D12Resource> g_numbers[TURNS]; static u64 g_done[TURNS]; static u32 g_slot;
-static ComPtr<ID3D12RootSignature> g_layout; static ComPtr<ID3D12PipelineState> g_program, g_sunProgram; static ComPtr<ID3D12DescriptorHeap> g_views;
+static ComPtr<ID3D12RootSignature> g_layout; static ComPtr<ID3D12PipelineState> g_program, g_sunProgram, g_floorProgram; static ComPtr<ID3D12DescriptorHeap> g_views;
 static ComPtr<ID3D11DeviceContext> g_apart;     // keeps the game's own settings apart
 static ComPtr<ID3D11ComputeShader> g_gather, g_gatherPlace, g_join, g_joinPlace, g_joinAll; static ComPtr<ID3D11VertexShader> g_corner; static ComPtr<ID3D11PixelShader> g_soft, g_shine, g_sunlit;
 static ComPtr<ID3D11BlendState> g_softBlend, g_shineBlend; static ComPtr<ID3D11DepthStencilState> g_character;
@@ -132,6 +133,7 @@ static bool start() {
     TRY(g_12->CreateRootSignature(0, layout->GetBufferPointer(), layout->GetBufferSize(), IID_PPV_ARGS(&g_layout)));
     D3D12_COMPUTE_PIPELINE_STATE_DESC c{g_layout.Get(), {g_light, sizeof g_light}}; TRY(g_12->CreateComputePipelineState(&c, IID_PPV_ARGS(&g_program)));
     c.CS = {g_sun, sizeof g_sun}; TRY(g_12->CreateComputePipelineState(&c, IID_PPV_ARGS(&g_sunProgram)));
+    c.CS = {g_floor, sizeof g_floor}; TRY(g_12->CreateComputePipelineState(&c, IID_PPV_ARGS(&g_floorProgram)));
     D3D12_DESCRIPTOR_HEAP_DESC h{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, SHOWN * static_cast<UINT>(std::size(g_layers)), D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE}; TRY(g_12->CreateDescriptorHeap(&h, IID_PPV_ARGS(&g_views)));
 
     TRY(g_11->CreateDeferredContext(0, &g_apart));
@@ -164,9 +166,9 @@ static bool resize(Layer &l, u32 width, u32 height, bool before) {
     if (l.width == width && l.height == height) return true;
     for (u64 done : g_done) g_fence12->SetEventOnCompletion(done, nullptr);       // waits until the card is done
     l = {width, height};
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < (&l == &g_layers[FLOOR] ? 4 : 7); i++) {       // ground.cpp joins what is found on the floor
         l.all[i] = sharedPicture(width, height, i == 0 ? DXGI_FORMAT_R32G32B32A32_FLOAT : i == 6 ? DXGI_FORMAT_R16_FLOAT : DXGI_FORMAT_R16G16B16A16_FLOAT);
-        if (i < 4) TRY(g_12->OpenSharedHandle(shared(l.all[i].Get()), IID_PPV_ARGS(&l.all12[i])));
+        if (i < 4) TRY(opened(l.all[i].Get(), l.all12[i]));
         TRY(g_11->CreateUnorderedAccessView(l.all[i].Get(), nullptr, &l.write[i]));
         TRY(g_11->CreateShaderResourceView(l.all[i].Get(), nullptr, &l.read[i]));
     }
@@ -193,9 +195,34 @@ static void paint(ID3D11RenderTargetView *to, ID3D11DepthStencilView *marks, ID3
     g_apart->PSSetShaderResources(0, 2, from); g_apart->PSSetShader(shader, nullptr, 0); g_apart->Draw(3, 0);
 }
 
+// Runs the rays for a layer whose places and normals are there. ready: changes the numbers once it is known whether rays can hit the place.
+template <class Ready> static bool cast(u32 number, ID3D12PipelineState *program, Frame &frame, Ready ready) {
+    Layer &l = g_layers[number];
+    u64 turn = ++g_turn; u32 slot = g_slot = (g_slot + 1) % TURNS;
+    g_fence12->SetEventOnCompletion(g_done[slot], nullptr);
+    auto *list = g_list.Get(); g_allocators[slot]->Reset(); list->Reset(g_allocators[slot].Get(), program);
+    build(list);
+    list->SetDescriptorHeaps(1, g_views.GetAddressOf()); list->SetComputeRootSignature(g_layout.Get());
+    place(list, turn, frame, 4);
+    ready();
+    void *numbers; g_numbers[slot]->Map(0, nullptr, &numbers); memcpy(numbers, &frame, sizeof frame); g_numbers[slot]->Unmap(0, nullptr);
+    auto shown = g_views->GetGPUDescriptorHandleForHeapStart(); shown.ptr += number * SHOWN * g_12->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    list->SetComputeRootShaderResourceView(0, g_whole->GetGPUVirtualAddress()); list->SetComputeRootShaderResourceView(1, g_corners12->GetGPUVirtualAddress());
+    list->SetComputeRootConstantBufferView(2, g_numbers[slot]->GetGPUVirtualAddress()); list->SetComputeRootDescriptorTable(3, shown);
+    list->Dispatch((l.width + 7) / 8, (l.height + 7) / 8, 1);
+    if (HRESULT r = list->Close(); FAILED(r)) return report("close", r);
+    g_11context->Signal(g_fence11.Get(), 2 * turn - 1); g_11context->Flush();
+    g_queue->Wait(g_fence12.Get(), 2 * turn - 1);
+    ID3D12CommandList *lists[] = {list}; g_queue->ExecuteCommandLists(1, lists);
+    g_queue->Signal(g_fence12.Get(), g_done[slot] = 2 * turn);
+    if (HRESULT r = g_12->GetDeviceRemovedReason(); FAILED(r)) return report("device", r);
+    g_11context->Wait(g_fence11.Get(), 2 * turn);
+    return true;
+}
+
 // Runs rays for each point, and joins what they find. sun: for the sun alone.
 static bool trace(u32 number, const Lit &lit, Frame frame, bool sun) {
-    if (g_broken || !g_12 || number >= std::size(g_layers) || (!g_list && !start())) return false;
+    if (g_broken || !g_12 || number >= FLOOR || (!g_list && !start())) return false;
     Layer &l = g_layers[number];
     D3D11_TEXTURE2D_DESC d; lit.depth->GetDesc(&d);
     bool all = sun && lit.place && lit.all;
@@ -211,27 +238,12 @@ static bool trace(u32 number, const Lit &lit, Frame frame, bool sun) {
     ID3D11Buffer *game[] = {lit.camera.Get(), lit.types.Get()}; g_apart->CSSetConstantBuffers(0, 2, game);
     each((lit.place ? g_gatherPlace : g_gather).Get(), {depth.Get(), marks.Get(), lit.normal.Get(), lit.surface.Get(), lit.scenery.Get(), lit.kernel.Get()}, {l.write[0].Get(), l.write[1].Get()});
 
-    u64 turn = ++g_turn; u32 slot = g_slot = (g_slot + 1) % TURNS;
-    g_fence12->SetEventOnCompletion(g_done[slot], nullptr);
-    auto *list = g_list.Get(); g_allocators[slot]->Reset(); list->Reset(g_allocators[slot].Get(), (sun ? g_sunProgram : g_program).Get());
-    build(list);
-    list->SetDescriptorHeaps(1, g_views.GetAddressOf()); list->SetComputeRootSignature(g_layout.Get());
-    place(list, turn, frame, 4);
-    if (sun && !lit.place) frame.place = 0;         // the game's own shadows of the place are in its picture then
-    if (all && frame.place) frame.place |= 2;       // rays find the place's shadows on the place too
-    frame.narrow = sun && lit.place && lit.sharp ? NARROW : 1;
-    void *numbers; g_numbers[slot]->Map(0, nullptr, &numbers); memcpy(numbers, &frame, sizeof frame); g_numbers[slot]->Unmap(0, nullptr);
-    auto shown = g_views->GetGPUDescriptorHandleForHeapStart(); shown.ptr += number * SHOWN * g_12->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    list->SetComputeRootShaderResourceView(0, g_whole->GetGPUVirtualAddress()); list->SetComputeRootShaderResourceView(1, g_corners12->GetGPUVirtualAddress());
-    list->SetComputeRootConstantBufferView(2, g_numbers[slot]->GetGPUVirtualAddress()); list->SetComputeRootDescriptorTable(3, shown);
-    list->Dispatch((d.Width + 7) / 8, (d.Height + 7) / 8, 1);
-    if (HRESULT r = list->Close(); FAILED(r)) return report("close", r);
-    g_11context->Signal(g_fence11.Get(), 2 * turn - 1); g_11context->Flush();
-    g_queue->Wait(g_fence12.Get(), 2 * turn - 1);
-    ID3D12CommandList *lists[] = {list}; g_queue->ExecuteCommandLists(1, lists);
-    g_queue->Signal(g_fence12.Get(), g_done[slot] = 2 * turn);
-    if (HRESULT r = g_12->GetDeviceRemovedReason(); FAILED(r)) return report("device", r);
-    g_11context->Wait(g_fence11.Get(), 2 * turn);
+    bool cast_ = cast(number, (sun ? g_sunProgram : g_program).Get(), frame, [&] {
+        if (sun && !lit.place) frame.place = 0;     // the game's own shadows of the place are in its picture then
+        if (all && frame.place) frame.place |= 2;   // rays find the place's shadows on the place too
+        frame.narrow = sun && lit.place && lit.sharp ? NARROW : 1;
+    });
+    if (!cast_) return false;
 
     if (all) {
         g_apart->CSSetConstantBuffers(0, 1, game); l.turn ^= 1;
@@ -259,6 +271,22 @@ ID3D11ShaderResourceView *shade(u32 number, const Lit &lit) {
     for (int i : {0, 1}) paint(lit.light[i].Get(), lit.marks.Get(), {l.read[4].Get(), l.read[5].Get()}, (i ? g_shine : g_soft).Get(), (i ? g_shineBlend : g_softBlend).Get());
     run();
     return l.read[6].Get();
+}
+
+// How much of a place's own light still arrives at points of its floor, with the character there. See ground.cpp, which takes away the noise.
+ID3D11ShaderResourceView *ground(ID3D11Texture2D *places, const Frame &lights, const float *camera) {
+    if (!drawn() || g_broken || !g_12 || (!g_list && !start())) return nullptr;       // what was kept before belongs to another view
+    Layer &l = g_layers[FLOOR]; D3D11_TEXTURE2D_DESC d; places->GetDesc(&d);
+    if (!resize(l, d.Width, d.Height, false)) return nullptr;
+    g_11context->CopyResource(l.all[0].Get(), places);
+    Frame frame = lights; memcpy(frame.first, g_frame.first, sizeof frame.first);
+    return cast(FLOOR, g_floorProgram.Get(), frame, [&] { frame.place = 0; memcpy(frame.toWorld, camera + 12, sizeof frame.toWorld); }) ? l.read[2].Get() : nullptr;
+}
+
+void leftGround() {
+    if (!g_layers[FLOOR].width) return;
+    for (u64 done : g_done) g_fence12->SetEventOnCompletion(done, nullptr);
+    g_layers[FLOOR] = {};
 }
 
 }

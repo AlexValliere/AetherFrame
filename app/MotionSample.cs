@@ -15,21 +15,23 @@ internal readonly record struct MotionSample(double Seconds, int Count, int Moti
             !double.TryParse(l, CultureInfo.InvariantCulture, out double length) || !(length > 0 && length < int.MaxValue / 30) ||
             !int.TryParse(id, out int motion))
             throw new InvalidDataException($"No active animation. Engine reported '{reply}'.");
-        return new(time, Math.Max(1, (int)Math.Round(length * 30)), motion);
+        int count = Math.Max(1, (int)Math.Round(length * 30));
+        // A loop may report its duration (within float precision) at the first frame.
+        if (Math.Round(time * 30) == count && !AetherFrame.Motion.All.Any(m => m.Id == motion && m.Once)) time = 0;
+        return new(time, count, motion);
     }
 
     /// <summary>For the caption of a picture.</summary>
     public string Caption => $"frame {Frame} of 0–{Count - 1}";
 
-    /// <summary>What to say when a picture doesn't show what was asked for, or shows less than it seems to. Nothing if all is well.</summary>
+    /// <summary>What to say when a picture doesn't show what was asked for. Nothing if all is well.</summary>
     /// <param name="asked">The words of the moment, as in "Kneel 40".</param>
-    /// <param name="once">The game doesn't repeat this animation, and no frame was named.</param>
-    public string? Remark(string asked, int motion, int frame, bool once)
+    public string? Remark(string asked, int motion, int frame)
     {
         if (Motion != motion) return $"{asked}: the engine played animation {Motion} in place of {motion}. The picture shows its frame {Frame}.";
         if (frame >= Count) return $"{asked}: this animation has frames 0 to {Count - 1}, and the picture shows frame {Frame}.";
         if (Frame != frame) return $"{asked}: the engine shows frame {Frame} in place of {frame}.";
-        return once && Count > 1 ? $"{asked}: the picture shows frame 0, before anything has moved. Name another: this animation has frames 0 to {Count - 1}." : null;
+        return null;
     }
 
     public static string Seek(int frame, bool first) =>
@@ -43,7 +45,7 @@ internal readonly record struct MotionSample(double Seconds, int Count, int Moti
             throw new InvalidDataException($"Requested animation {motion} frame {frame}, but captured {Motion} frame {Frame} at {Seconds:F5} s.");
     }
 
-    /// <summary>An animation by its name alone means where it starts. One that doesn't loop can be a frame further when the picture is taken.</summary>
+    /// <summary>Only a loop requested by name alone can start a little later.</summary>
     public string Verify(int motion, int frame, bool exact)
     {
         if (exact || Motion != motion || Frame == frame) { Verify(motion, frame); return ""; }

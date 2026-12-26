@@ -12,7 +12,7 @@ internal sealed class BackMap
     /// <param name="Pixels">With this fault.</param>
     /// <param name="All">In which this piece is the nearest, with or without a fault.</param>
     /// <param name="X">One of the pixels, in the middle row of them.</param>
-    public sealed record Find(Fault Fault, DrawnParts.Part Part, int Pixels, int All, int X, int Y)
+    public sealed record Find(Fault Fault, DrawnParts.Part Part, int Pixels, int All, int X, int Y, DrawnParts.Location[] Where)
     {
         public double Share => Math.Round(Pixels / (double)All, 4);
     }
@@ -22,6 +22,7 @@ internal sealed class BackMap
     public sealed record Layer(Fault Fault, Find[] Pieces, int All)
     {
         public int Pixels => Pieces.Sum(p => p.Pixels);
+        public DrawnParts.Location[] Where { get; } = DrawnParts.MergePlaces(Pieces.SelectMany(p => p.Where));
         public double Share => Math.Round(Pixels / (double)All, 4);
     }
 
@@ -68,7 +69,13 @@ internal sealed class BackMap
             all[part]++;
             whole[layer[part]]++;
             Faults[i] = through ? Fault.Through : Of(pieces[pixel.Draw], pixel.Triangle);
-            if (Faults[i] != Fault.None) key[i] = 4 * layer[part] + (int)Faults[i];
+            if (Faults[i] != Fault.None)
+            {
+                key[i] = 4 * layer[part] + (int)Faults[i];
+                // Keep the triangle responsible for the fault until loose pixels have been removed.
+                // For Through this is the culled surface, even if a different one is visible behind it.
+                nearest[i] = pixel;
+            }
         }
         Both.AddRange(parts.Parts.Select((part, i) => (part.LayerName, Pixels: both[i])).Where(p => p.Pixels > 0).GroupBy(p => p.LayerName)
             .Select(g => (g.Key, g.Sum(p => p.Pixels))).Where(p => p.Item2 >= Many).OrderByDescending(p => p.Item2));
@@ -92,7 +99,9 @@ internal sealed class BackMap
         Places.Sort((a, b) => b.Pixels.CompareTo(a.Pixels));
         foreach (var pixels in with.Values) pixels.Sort();
         Finds.AddRange(with.Select(f => new Find(f.Key.Item1, parts.Parts[f.Key.Part], f.Value.Count, all[f.Key.Part],
-            f.Value[f.Value.Count / 2] % width, f.Value[f.Value.Count / 2] / width)).OrderByDescending(f => f.Pixels).ThenBy(f => f.Part.Id, StringComparer.Ordinal));
+            f.Value[f.Value.Count / 2] % width, f.Value[f.Value.Count / 2] / width,
+            DrawnParts.CountPlaces(f.Value.Select(i => parts.PlaceAt(nearest[i].Draw, nearest[i].Triangle)))))
+            .OrderByDescending(f => f.Pixels).ThenBy(f => f.Part.Id, StringComparer.Ordinal));
         Layers.AddRange(Finds.GroupBy(f => (f.Fault, f.Part.Layer)).Select(g => new Layer(g.Key.Fault, [.. g], whole[parts.LayerOf(g.Key.Layer)]))
             .OrderByDescending(l => l.Pixels).ThenBy(l => l.Pieces[0].Part.Id, StringComparer.Ordinal));
     }

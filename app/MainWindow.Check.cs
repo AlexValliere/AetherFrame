@@ -89,6 +89,7 @@ public partial class MainWindow
         View.Listens = !on;
         if (editor != null) editor.IsEnabled = !on;
         over.IsEnabled = !on;               // a notice can offer to change what she wears
+        if (on) Send("photo off"); else SendExtras();        // what is measured is for looking at closely, not for the lens
         if (on) { timer.Stop(); clock.Stop(); }
         else if (ready) { timer.Start(); clock.Start(); }
     }
@@ -203,7 +204,7 @@ public partial class MainWindow
         bool runs = checking != null;
         Check.Content = runs ? "Stop" : result == null ? "Check fit" : "Check again";
         Check.IsEnabled = ready && there && (runs || !working && needs.Count == 0);
-        PictureOnly.IsEnabled = WholeMotion.IsEnabled = RoomUnder.IsEnabled = GapBetween.IsEnabled = AroundOpening.IsEnabled = EachFrame.IsEnabled = ClothThrough.IsEnabled = needs.Count == 0;
+        PictureOnly.IsEnabled = WholeMotion.IsEnabled = RoomUnder.IsEnabled = GapBetween.IsEnabled = AroundOpening.IsEnabled = EachFrame.IsEnabled = ClothThrough.IsEnabled = GapsBetween.IsEnabled = needs.Count == 0;
         Tools.IsEnabled = ready && there && returning == null;
         CheckBar.Visibility = runs || measuring ? Visibility.Visible : Visibility.Collapsed;
         if (!runs)
@@ -363,47 +364,76 @@ public partial class MainWindow
         }
     }
 
-    MeshVisibility InspectionMeshes(bool trace)
+    /// <param name="names">Also what else is drawn: tail, hair and the game's own underwear.</param>
+    MeshVisibility InspectionMeshes(bool trace, bool names = false)
     {
         if (Looks.SelectedItem is not Appearance look) throw new InvalidOperationException("Choose a character first.");
         var choice = meshView ?? new MeshVisibility();
-        choice.TraceSources = trace;
+        (choice.TraceSources, choice.TraceNames) = (trace, names);
         try
         {
             Wardrobe.Commands(Worn, WornGear, (preview ?? look).Bytes, Display.Real, visibility: choice);
             return choice;
         }
-        finally { choice.TraceSources = false; }
+        finally { choice.TraceSources = choice.TraceNames = false; }
     }
 
     void OnInspect(object sender, RoutedEventArgs e) => _ = Still("Check fit", async () =>
     {
         string? what = (sender as FrameworkElement)?.Tag as string;
-        string path = Path.Combine(Path.GetTempPath(), $"AetherFrame-{Guid.NewGuid():N}.bmp");
+        string path = Path.Combine(Path.GetTempPath(), $"AetherFrame-{Guid.NewGuid():N}.bmp"), kept = path + ".kept.fit";
         try
         {
-            bool regions = what == "Sections";
-            var choice = InspectionMeshes(!regions);
+            bool regions = what == "Sections", clipping = what == null;
+            var choice = InspectionMeshes(!regions, clipping);
             string[] leftOut = [.. needs.SelectMany(n => n.Pieces).Distinct()];
-            if (Enum.TryParse(what, out Display check) && check is Display.Backs or Display.Cloth)
+            if (Enum.TryParse(what, out Display check) && check is Display.Backs or Display.Cloth or Display.Gaps)
             {
                 // The others show both sides of all cloth, so what is good would be marked.
                 if (display != Display.Real) throw new InvalidOperationException("This check needs the real materials. Choose Real under \"Show the character in\" first.");
                 await Ask("surfaces " + path);
+                if (check == Display.Gaps)
+                {
+                    await LookForGaps(path, choice, leftOut);
+                    return;
+                }
                 new SurfaceViewer(new SurfaceOverlay(path, check, choice, Checked, leftOut)) { Owner = this }.ShowDialog();
                 return;
             }
-            await Ask((regions ? "sections " : "trace ") + path);
+            await Ask((regions ? "sections " : clipping ? "every " : "trace ") + path);
+            var drawn = clipping ? FitMap.Read(path + ".fit") : null;
             var overlay = new FitOverlay(path, what == "Clearance", regions ? choice.Sections : null, regions ? null : (choice.Sections, choice.Sources),
-                pieces: Checked, leftOut: leftOut);
-            new FitViewer(overlay, choice.Sources, path + ".fit") { Owner = this, Title = regions ? "Skin by body part" : what == "Clearance" ? "Room under the cloth" : "This picture" }.ShowDialog();
+                pieces: Checked, leftOut: leftOut, captured: drawn, draws: drawn == null ? null : choice.Names!.Identify(drawn));
+            // What can be saved from there is the skin and the clothes, as before.
+            if (clipping) FitMap.KeepTrace(path + ".fit", kept);
+            new FitViewer(overlay, choice.Sources, clipping ? kept : path + ".fit") { Owner = this, Title = regions ? "Skin by body part" : what == "Clearance" ? "Room under the cloth" : "This picture" }.ShowDialog();
         }
         finally
         {
             File.Delete(path);
             File.Delete(path + ".fit");
+            File.Delete(kept);
         }
     });
+
+    /// <summary>The picture and 36 sides around it take some seconds, so the window goes on meanwhile.</summary>
+    async Task LookForGaps(string path, MeshVisibility mesh, string[] leftOut)
+    {
+        var (camera, now) = (CameraPose.Read(await Ask("camera now")), MotionSample.Parse(await Ask("moment")));
+        string title = $"{Lists.Motions.FirstOrDefault(m => m.Id == now.Motion)?.Name ?? $"Animation {now.Motion}"} {now.Frame}";
+        var overlay = new GapOverlay("", title, "", Checked, leftOut);
+        await Task.Run(() =>
+        {
+            FitMap.Piece[] pieces;
+            // A camera that misses the character leaves no recording.
+            try { pieces = FitMap.Read(path + ".fit"); }
+            catch (FileNotFoundException) { pieces = []; }
+            overlay.Capture(path, "Gaps", "", camera, now, mesh, pieces);
+        });
+        var temp = Directory.CreateTempSubdirectory("AetherFrame-Gaps-");
+        try { new SurfaceViewer(overlay.Look(temp.FullName)) { Owner = this }.ShowDialog(); }
+        finally { try { temp.Delete(true); } catch (IOException ex) { System.Diagnostics.Trace.WriteLine(ex.Message); } }
+    }
 
     void OnMotionScan(object sender, RoutedEventArgs e) => _ = Still("Frame by frame", async () =>
     {
@@ -494,7 +524,7 @@ public partial class MainWindow
                     RegressionRun.Version Load(string side, string package, string[] options)
                     {
                         var outfit = Outfit.Import(package, Path.Combine(temp.FullName, side));
-                        Pictures.SelectOptions([outfit], options);
+                        PictureOptions.Select([outfit], options);
                         return new([outfit], []);
                     }
                     var before = Load("before", request.Baseline, request.BeforeOptions);

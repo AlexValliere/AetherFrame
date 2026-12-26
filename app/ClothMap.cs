@@ -12,15 +12,18 @@ internal sealed class ClothMap
     /// <param name="Inner">The piece that is seen, though it lies under the other one at rest.</param>
     /// <param name="Outer">The piece that it comes through.</param>
     /// <param name="X">The deepest pixel.</param>
-    public sealed record Crossing(DrawnParts.Part Inner, DrawnParts.Part Outer, int Pixels, float Millimetres, int X, int Y);
+    public sealed record Crossing(DrawnParts.Part Inner, DrawnParts.Part Outer, int Pixels, float Millimetres, int X, int Y,
+        DrawnParts.Location[] Where, DrawnParts.Location[] OuterWhere);
     /// <summary>All of one mesh that comes through another, or through itself, as the cords of a net do in the crook of an arm.</summary>
     /// <param name="Pairs">Of single pieces, the most pixels first.</param>
     /// <param name="Places">Separate patches of pixels.</param>
-    public sealed record Layer(Crossing[] Pairs, int Places)
+    public sealed record Layer(Crossing[] Pairs, int Places, bool Own)
     {
         public Crossing Deepest { get; } = Pairs.MaxBy(p => p.Millimetres)!;
         public bool Itself => Deepest.Inner.Layer == Deepest.Outer.Layer;
         public int Pixels => Pairs.Sum(p => p.Pixels);
+        public DrawnParts.Location[] Where { get; } = DrawnParts.MergePlaces(Pairs.SelectMany(p => p.Where));
+        public DrawnParts.Location[] OuterWhere { get; } = DrawnParts.MergePlaces(Pairs.SelectMany(p => p.OuterWhere));
     }
 
     /// <summary>How far the inner piece stands out over the outer one at each pixel, in mm. 0 where the order is right.</summary>
@@ -28,7 +31,12 @@ internal sealed class ClothMap
     /// <summary>The piece that is seen, and the one it comes through, or -1.</summary>
     public int[] At { get; }
     public int[] Under { get; }
-    /// <summary>Two meshes come before one that crosses itself, then the most pixels first.</summary>
+    /// <summary>Distinct marked pixels. A pixel can contribute to both totals.</summary>
+    public int Pixels { get; }
+    public sealed record Total(int Pixels, int Places, float PeakMm);
+    public Total OtherCloth { get; }
+    public Total OneCloth { get; }
+    /// <summary>Other cloth first, then crossings within one cloth. The most pixels first in each.</summary>
     public List<Layer> Layers { get; } = [];
     /// <summary>The largest patches, in the same order.</summary>
     public List<(int X, int Y, int Pixels)> Places { get; } = [];
@@ -41,17 +49,36 @@ internal sealed class ClothMap
     /// <summary>Layers lie along each other, so their normals are within 60°. Without this, the side of a cord reaches cloth beside it.</summary>
     const float Agree = .5f;
 
+    readonly record struct Sample(float Depth, int Triangle);
+    readonly int[] layer;
+    readonly HashSet<int> own = [];
+    int Two(int inner, int outer) => layer[inner] * layer.Length + layer[outer];
+    public bool OwnAt(int i) => Under[i] >= 0 && own.Contains(Two(At[i], Under[i]));
+
     /// <param name="race">For which people a slot's model is made. Models for different ones have no common resting pose, so they are not compared.</param>
-    public ClothMap(int width, int height, Piece[] pieces, DrawnParts parts, IReadOnlyDictionary<string, int>? race = null)
+    /// <param name="oneCloth">Which meshes belong together. By default only pieces of the same mesh do.</param>
+    public ClothMap(int width, int height, Piece[] pieces, DrawnParts parts, IReadOnlyDictionary<string, int>? race = null,
+        Func<DrawnParts.Part, DrawnParts.Part, bool>? oneCloth = null)
     {
         var seen = Surfaces(width, height, pieces);
-        Depth = new float[seen.Length];
         At = new int[seen.Length];
-        Under = new int[seen.Length];
         Array.Fill(At, -1);
-        Array.Fill(Under, -1);
+        var deepest = new Sample[seen.Length];
+        var other = new Sample[seen.Length];
+        layer = parts.Layers;
+        // Matching material names is expensive. The answer is the same for every piece of a mesh.
+        var grouped = new ConcurrentDictionary<int, bool>();
+        bool Same(int inner, int outer)
+        {
+            if (oneCloth == null) return layer[inner] == layer[outer];
+            int key = Two(inner, outer);
+            if (!grouped.TryGetValue(key, out bool same))
+                grouped[key] = same = oneCloth(parts.Parts[inner], parts.Parts[outer]);
+            return same;
+        }
 
         var first = new int[pieces.Length];
+        var drawOf = new List<int>();
         List<SurfaceIndex.Triangle> now = [], rest = [];
         for (int d = 0; d < pieces.Length; d++)
         {
@@ -60,6 +87,7 @@ internal sealed class ClothMap
             for (int i = 0; i < v.Length; i += 3)
             {
                 int part = parts.At(d, i / 3);
+                drawOf.Add(d);
                 var (a, b, c) = (v[i], v[i + 1], v[i + 2]);
                 // The resting model has no normals here. A triangle faces the same way as in the pose, seen from its corners' order.
                 var way = Vector3.Cross(b.Place - a.Place, c.Place - a.Place);
@@ -101,13 +129,16 @@ internal sealed class ClothMap
                 var up = back ? -r.NA : r.NA;
                 foreach (var under in below)
                 {
-                    if (under.Distance <= Tolerance || under.Distance <= Depth[i]) continue;
+                    if (under.Distance <= Tolerance) continue;
                     if (!parts.Together(inner, under.Piece, race))
                     {
                         string one = parts.Parts[inner].Slot, two = parts.Parts[under.Piece].Slot;
                         apart.TryAdd(string.CompareOrdinal(one, two) < 0 ? (one, two) : (two, one), true);
                         continue;
                     }
+                    if (under.Distance <= other[i].Depth) continue;
+                    bool same = Same(inner, under.Piece);
+                    if (same && under.Distance <= deepest[i].Depth) continue;
                     var there = under.Hit.Barycentric;
                     var target = Point(rest[under.Hit.Triangle], there);
                     // Either of the two may be a net with holes, so look from both.
@@ -117,8 +148,9 @@ internal sealed class ClothMap
                     // In the pose it may lie on both sides, as laces do. Then the nearer one counts, as at rest.
                     var hit = Point(now[under.Hit.Triangle], there);
                     if (Math.Min(Reach(posed, place, normal, normal, under.Piece, under.Distance), Reach(posed, hit, -normal, normal, inner, under.Distance)) <= under.Distance) continue;
-                    Depth[i] = under.Distance;
-                    Under[i] = under.Piece;
+                    var sample = new Sample(under.Distance, under.Hit.Triangle);
+                    if (sample.Depth > deepest[i].Depth) deepest[i] = sample;
+                    if (!same) other[i] = sample;
                 }
             }
             return below;
@@ -126,24 +158,71 @@ internal sealed class ClothMap
 
         Apart = [.. apart.Keys.Order()];
 
-        var layer = parts.Layers;
-        int Two(int i) => layer[At[i]] * layer.Length + layer[Under[i]];
-        var key = new int[Depth.Length];
-        for (int i = 0; i < key.Length; i++) key[i] = Under[i] < 0 ? -1 : Two(i);
-        List<List<int>> patches = [];
-        foreach (var (patch, solid) in Patches.Of(width, key))
+        // Preserve the original winners within one cloth. Count a crossing through other cloth
+        // independently, even where a deeper crossing within one cloth covers part of its patch.
+        int candidates = 0;
+        for (int i = 0; i < deepest.Length; i++)
         {
-            if (solid) { patches.Add(patch); continue; }
-            Loose += patch.Count;
-            foreach (int i in patch) (Depth[i], Under[i]) = (0, -1);
+            if (deepest[i].Depth == 0) continue;
+            candidates++;
+            if (deepest[i] == other[i]) deepest[i] = default;
         }
-        int Deepest(IEnumerable<int> pixels) => pixels.MaxBy(i => Depth[i]);
-        bool Itself(int i) => layer[At[i]] == layer[Under[i]];
-        Places.AddRange(patches.OrderBy(p => Itself(p[0])).ThenByDescending(p => p.Count).Select(p => (Deepest(p) % width, Deepest(p) / width, p.Count)));
-        Layers.AddRange(patches.GroupBy(p => key[p[0]]).Select(g => new Layer([.. g.SelectMany(p => p).GroupBy(i => (At[i], Under[i]))
-            .Select(p => (Pixels: p.Count(), Peak: Deepest(p))).Select(p => new Crossing(parts.Parts[At[p.Peak]], parts.Parts[Under[p.Peak]], p.Pixels, Depth[p.Peak], p.Peak % width, p.Peak / width))
-            .OrderByDescending(c => c.Pixels).ThenBy(c => c.Inner.Id, StringComparer.Ordinal).ThenBy(c => c.Outer.Id, StringComparer.Ordinal)], g.Count()))
-            .OrderBy(l => l.Itself).ThenByDescending(l => l.Pixels).ThenBy(l => l.Deepest.Inner.Id, StringComparer.Ordinal));
+
+        var key = new int[seen.Length];
+        void Measure(Sample[] samples, bool same)
+        {
+            int Outer(int i) => now[samples[i].Triangle].Piece;
+            int Deepest(IEnumerable<int> pixels) => pixels.MaxBy(i => samples[i].Depth);
+            DrawnParts.Place? OuterPlace(int i)
+            {
+                int triangle = samples[i].Triangle, draw = drawOf[triangle];
+                return parts.PlaceAt(draw, triangle - first[draw]);
+            }
+            Crossing Pair(IGrouping<(int Inner, int Outer), int> pixels)
+            {
+                int peak = Deepest(pixels);
+                return new(parts.Parts[pixels.Key.Inner], parts.Parts[pixels.Key.Outer], pixels.Count(), samples[peak].Depth, peak % width, peak / width,
+                    DrawnParts.CountPlaces(pixels.Select(i => parts.PlaceAt(seen[i].Draw, seen[i].Triangle))),
+                    DrawnParts.CountPlaces(pixels.Select(OuterPlace)));
+            }
+            Layer ByMesh(IGrouping<int, List<int>> group)
+            {
+                if (same) own.Add(group.Key);
+                var pairs = group.SelectMany(p => p).GroupBy(i => (At[i], Outer(i))).Select(Pair)
+                    .OrderByDescending(c => c.Pixels).ThenBy(c => c.Inner.Id, StringComparer.Ordinal).ThenBy(c => c.Outer.Id, StringComparer.Ordinal);
+                return new([.. pairs], group.Count(), same);
+            }
+            // Patches are still keyed by the two meshes. Grouping meshes must never join patches.
+            for (int i = 0; i < key.Length; i++) key[i] = samples[i].Depth == 0 ? -1 : Two(At[i], Outer(i));
+            List<List<int>> patches = [];
+            foreach (var (patch, solid) in Patches.Of(width, key))
+            {
+                if (solid) patches.Add(patch);
+                else foreach (int i in patch) samples[i] = default;
+            }
+            Layers.AddRange(patches.GroupBy(p => key[p[0]]).Select(ByMesh)
+                .OrderByDescending(l => l.Pixels).ThenBy(l => l.Deepest.Inner.Id, StringComparer.Ordinal));
+            Places.AddRange(patches.OrderByDescending(p => p.Count)
+                .Select(p => (Peak: Deepest(p), p.Count)).Select(p => (p.Peak % width, p.Peak / width, p.Count)));
+        }
+        Measure(other, false);
+        Measure(deepest, true);
+
+        // At overlaps the colour and the pointer both describe the crossing through other cloth.
+        Depth = new float[seen.Length];
+        Under = new int[seen.Length];
+        for (int i = 0; i < Depth.Length; i++)
+        {
+            var sample = other[i].Depth > 0 ? other[i] : deepest[i];
+            Depth[i] = sample.Depth;
+            Under[i] = sample.Depth > 0 ? now[sample.Triangle].Piece : -1;
+            if (sample.Depth > 0) Pixels++;
+        }
+        Loose = candidates - Pixels;
+        Total Sum(IEnumerable<Layer> layers) => new(layers.Sum(l => l.Pixels), layers.Sum(l => l.Places),
+            layers.Select(l => l.Deepest.Millimetres).DefaultIfEmpty().Max());
+        OtherCloth = Sum(Layers.Where(l => !l.Own));
+        OneCloth = Sum(Layers.Where(l => l.Own));
     }
 
     static Vector3 Point(in SurfaceIndex.Triangle t, Vector3 share) => share.X * t.A + share.Y * t.B + share.Z * t.C;

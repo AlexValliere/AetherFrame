@@ -26,9 +26,11 @@ bool report(const char *call, HRESULT result);
 ComPtr<ID3DBlob> compile(const char *source, const char *kind, const char *entry = "main");
 ComPtr<ID3D11Texture2D> sharedPicture(u32 width, u32 height, DXGI_FORMAT format);
 HANDLE shared(ID3D11Resource *resource);
+HRESULT opened(ID3D11Texture2D *picture, ComPtr<ID3D12Resource> &to);      // of sharedPicture, for Direct3D 12
 ComPtr<ID3D12Resource> buffer(u64 size, D3D12_HEAP_TYPE heap, D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON);
 void build(ID3D12GraphicsCommandList4 *list);       // what rays can hit: the character's pieces drawn so far
 bool ready(ID3D11Device *device);
+bool drawn();                                       // whether the character was, in this frame
 
 // scenery.cpp
 void place(ID3D12GraphicsCommandList4 *list, u64 turn, Frame &frame, u32 first);        // first: of the three things rays.hlsl reads about the place

@@ -29,8 +29,8 @@ internal static class RegressionRun
         }
     }
 
-    sealed record View(string Name, string Command, CameraPose? Preset);
-    sealed record Test(RegressionSuite.Case Case, int Id, BoneTurn[] Turns, View[] Views);
+    internal sealed record View(string Name, string Command, CameraPose? Preset);
+    internal sealed record Test(RegressionSuite.Case Case, int Id, BoneTurn[] Turns, View[] Views);
     sealed record Capture(string Picture, string Original, int Motion, MotionSample Time, CameraPose Camera,
         int Take, string Version, Dictionary<string, Sample> Regions, bool Unseen)
     {
@@ -38,32 +38,31 @@ internal static class RegressionRun
             new(Picture, Original, 0, 0, null, null, null, Unseen: Unseen);
     }
 
-    static Test[] Prepare(RegressionSuite suite, Dictionary<string, CameraPose> presets, int wearer)
+    /// <summary>Resolve the cases before starting the engine. A portable suite carries its own cameras.</summary>
+    internal static Test[] Prepare(RegressionSuite suite, Dictionary<string, CameraPose> cameras, int wearer)
     {
+        var presets = new Dictionary<string, CameraPose>(cameras, StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, camera) in suite.Cameras ?? []) presets[key] = camera;
+
         View Resolve(string name)
         {
-            if (!name.StartsWith('@'))
-            {
-                if (ViewWords.Split(name).Length > 2 || name.Any(char.IsControl))
-                    throw new ArgumentException($"Invalid view {name}.");
-                string command = Pictures.ViewOf(name, wearer);
-                if (command.Contains("Infinity") || command.Contains("NaN")) throw new ArgumentException("Use a finite camera angle.");
-                return new(name, command, null);
-            }
-            CameraPose.ValidateName(name[1..]);
-            if (!presets.TryGetValue(name[1..], out var camera) || camera == null)
-                throw new ArgumentException($"Missing camera {name}.");
+            if (!name.StartsWith('@')) return new(name, Pictures.ViewOf(name, wearer), null);
+            var (_, camera) = ViewWords.SavedCamera(name, presets);
             return new(name, camera.Command(), camera);
         }
 
         return suite.Cases.Select(c =>
         {
-            var motion = Lists.Motions.FirstOrDefault(m => m.Name.Equals(c.Motion, StringComparison.OrdinalIgnoreCase))
+            var motion = Motion.Find(c.Motion)
                 ?? throw new ArgumentException($"Unknown animation {c.Motion}.");
             var turns = c.Pose == null ? [] : Poses.Parse(c.Pose);
             return new Test(c, motion.Id, turns, c.Views.Select(Resolve).ToArray());
         }).ToArray();
     }
+
+    /// <summary>One capture per frame and view, for both packages and each repeat.</summary>
+    internal static long PictureCount(Test[] tests, int repeats) =>
+        tests.Sum(t => (long)(t.Case.Last - t.Case.First + 1) * t.Views.Length) * repeats * 2;
 
     // Count each pixel exactly once. A shoulder improvement cannot mask a new leg contact.
     static Dictionary<string, Sample> Measure(FitMap map, MeshVisibility mesh, string picture, string original)
@@ -87,16 +86,16 @@ internal static class RegressionRun
     public static async Task<string> Run(RegressionSuite suite, int repeats, string destination,
         Version before, Version after, byte[] look, IEnumerable<Slot> gear, bool headOnly, int? onlySet, bool hideTail,
         Dictionary<string, CameraPose> cameras, Func<string, Task<string>> send, Action<string> progress,
-        CancellationToken cancel = default)
+        CancellationToken cancel = default, bool withBones = false, Test[]? prepared = null)
     {
-        // Clothes that aren't there have no faults.
-        List<(string Character, string Version, List<Need> Needs)> lacks = [("", "before", []), ("", "after", [])];
-        foreach (var (version, needs) in new[] { (before, lacks[0].Needs), (after, lacks[1].Needs) })
-            Wardrobe.Commands(version.Outfits, gear, look, Display.Real, headOnly, onlySet, hideTail, needs: needs);
-        if (Need.Tell(lacks, ", so the two versions can't be compared") is { Count: > 0 } why) throw new InvalidOperationException(string.Join(" ", why));
-        var presets = new Dictionary<string, CameraPose>(cameras, StringComparer.OrdinalIgnoreCase);
-        foreach (var (key, camera) in suite.Cameras ?? []) presets[key] = camera;
-        var tests = Prepare(suite, presets, headOnly ? 0 : GearTables.RaceCode(look));
+        if (prepared == null) // The studio doesn't go through picture job validation.
+        {
+            List<(string Character, string Version, List<Need> Needs)> lacks = [("", "before", []), ("", "after", [])];
+            foreach (var (version, needs) in new[] { (before, lacks[0].Needs), (after, lacks[1].Needs) })
+                Wardrobe.Commands(version.Outfits, gear, look, Display.Real, headOnly, onlySet, hideTail, needs: needs);
+            if (Need.Tell(lacks, ", so the two versions can't be compared") is { Count: > 0 } why) throw new InvalidOperationException(string.Join(" ", why));
+        }
+        var tests = prepared ?? Prepare(suite, cameras, headOnly ? 0 : GearTables.RaceCode(look));
         var used = tests.SelectMany(t => t.Views).Where(v => v.Preset != null)
             .DistinctBy(v => v.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(v => v.Name[1..], v => v.Preset!);
         suite = suite with { Cameras = used.Count == 0 ? null : used };
@@ -110,7 +109,7 @@ internal static class RegressionRun
             headOnly, onlySet, hideTail };
         var captures = new Dictionary<(int Test, int Frame, int View), List<Capture>>();
         var lens = new Dictionary<(int Test, int View), CameraPose>();
-        long total = tests.Sum(t => (long)(t.Case.Last - t.Case.First + 1) * t.Views.Length) * repeats * 2;
+        long total = PictureCount(tests, repeats);
         long done = 0;
 
         async Task<string> Ask(string command)
@@ -157,8 +156,7 @@ internal static class RegressionRun
                             view.Preset?.Verify(camera);
                             if (lens.TryGetValue((t, v), out var prior)) prior.Verify(camera);
                             else lens[(t, v)] = camera;
-                            await Ask("trace " + path);
-                            var actual = MotionSample.Parse(await Ask("moment"));
+                            var (_, actual, bones) = await Pictures.Capture(Ask, "trace " + path, withBones);
                             actual.Verify(test.Id, f);
                             if (c.Last >= actual.Count) throw new ArgumentException($"{c.Motion} ends at {actual.Count - 1}.");
                             string stem = $"case-{t+1:D2}-f{f:D4}-v{v+1:D2}-r{r:D2}-{label}";
@@ -167,6 +165,11 @@ internal static class RegressionRun
                             overlay.Save(Path.Combine(folder, picture));
                             using (var file = File.Create(Path.Combine(folder, original)))
                                 new PngBitmapEncoder { Frames = { BitmapFrame.Create(overlay.Original) } }.Save(file);
+                            if (bones != null)
+                            {
+                                File.WriteAllBytes(Path.Combine(folder, stem + ".bones.json"), bones);
+                                File.WriteAllBytes(Path.Combine(folder, stem + "-original.bones.json"), bones);
+                            }
                             var groups = Measure(overlay.Map, mesh, picture, original);
                             if (!captures.TryGetValue((t, f, v), out var list)) captures[(t, f, v)] = list = [];
                             list.Add(new(picture, original, test.Id, actual, camera, r, label, groups, overlay.Unseen));

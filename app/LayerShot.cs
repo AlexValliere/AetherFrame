@@ -14,12 +14,12 @@ internal sealed record LayerShot(string Picture, string Original, string Motion,
     static readonly JsonSerializerOptions Options = new() { WriteIndented = true, IncludeFields = true };
 
     public static LayerShot Capture(string bmp, MeshVisibility mesh, MeshParts.Part[] parts,
-        string folder, string name, string motion, MotionSample time)
+        string folder, string name, string motion, MotionSample time, FitMap.Piece[]? captured = null)
     {
         var image = BitmapFrame.Create(new Uri(bmp), BitmapCreateOptions.IgnoreImageCache, BitmapCacheOption.OnLoad);
         int width = image.PixelWidth, height = image.PixelHeight;
         var projection = new LayerProjection(width, height);
-        var gap = LayerCheck.Measure(FitMap.Read(bmp + ".fit"), mesh.Sources!, parts, width, height, projection);
+        var gap = LayerCheck.Measure(captured ?? FitMap.Read(bmp + ".fit"), mesh.Sources!, parts, width, height, projection);
         var shot = new LayerShot(name + ".png", name + ", original.png", motion, time, gap);
         void Save(string file, BitmapSource source)
         {

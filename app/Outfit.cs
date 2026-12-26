@@ -30,9 +30,10 @@ public sealed class Group
     public JsonArray? Combinations { get; init; }
     public Option? Picked { get => Options.Find(o => o.On); set { foreach (var o in Options) o.On = o == value; } }
 
+    // Active applies the last replacement. At equal priority Penumbra favours the first checkbox.
     public IEnumerable<JsonNode?> Chosen => Combinations != null
         ? [Combinations[Options.Select((o, i) => o.On ? 1 << i : 0).Sum()]]
-        : Options.Where(o => o.On).OrderBy(o => (int?)o.Data!["Priority"] ?? 0).Select(o => o.Data);
+        : Options.Where(o => o.On).Reverse().OrderBy(o => (int?)o.Data?["Priority"] ?? 0).Select(o => o.Data);
 }
 
 /// <summary>The two dyes of a piece, or of the whole outfit.</summary>
@@ -55,6 +56,8 @@ public sealed class Outfit : INotifyPropertyChanged
     public string Version { get; set; } = "";
     public string Source { get; set; } = "";
     public DateTime SourceTime { get; set; }
+    /// <summary>The package these files were unpacked from, if it was asked for. The one on the disk can be a newer build by now.</summary>
+    internal (long Bytes, string SHA256)? Packed { get; private set; }
     /// <summary>The version of its package that was tried last. If that failed, the next start tries it again.</summary>
     DateTime tried;
     public bool From(string package) => Source.Equals(package, StringComparison.OrdinalIgnoreCase);
@@ -100,6 +103,7 @@ public sealed class Outfit : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
 
     [JsonIgnore] public List<Group> Groups { get; private set; } = [];
+    internal List<(string Name, string Type)> UnsupportedGroups { get; } = [];
     JsonNode? basics;
 
     /// <summary>When its package was rebuilt, if that was since the studio opened.</summary>
@@ -216,7 +220,8 @@ public sealed class Outfit : INotifyPropertyChanged
         catch (Exception) { }       // broken or out of reach
     }
 
-    public static Outfit Import(string package, string library)
+    /// <param name="measure">Also say which build it was, in <see cref="Packed"/>.</param>
+    public static Outfit Import(string package, string library, bool measure = false)
     {
         string folder;
         while (Directory.Exists(folder = Path.Combine(library, DateTime.Now.ToString("yyMMddHHmmssfff")))) Thread.Sleep(1);
@@ -226,7 +231,7 @@ public sealed class Outfit : INotifyPropertyChanged
             return Reading(package, () =>
             {
                 var outfit = new Outfit { Source = package, SourceTime = File.GetLastWriteTimeUtc(package), Folder = folder };
-                Extract(package, folder);
+                outfit.Packed = Extract(package, folder, measure);
                 outfit.Load();
                 return outfit;
             });
@@ -234,9 +239,13 @@ public sealed class Outfit : INotifyPropertyChanged
         catch { Directory.Delete(folder, true); throw; }
     }
 
-    static void Extract(string package, string folder)
+    static (long Bytes, string SHA256)? Extract(string package, string folder, bool measure)
     {
-        using var file = Directory.Exists(package) ? Pack(package) : File.OpenRead(package);
+        bool loose = Directory.Exists(package);
+        using var file = loose ? Pack(package) : File.OpenRead(package);
+        // From the same open file. Nobody can write to it before it is closed.
+        (long, string)? packed = measure && !loose ? (file.Length, Convert.ToHexStringLower(SHA256.HashData(file))) : null;
+        file.Position = 0;
         using (var zip = new ZipArchive(file))
         {
             JsonNode? Json(string name)
@@ -252,6 +261,7 @@ public sealed class Outfit : INotifyPropertyChanged
                 entry.ExtractToFile(Path.Combine(folder, Local(entry.FullName)), true);
             File.WriteAllText(Path.Combine(folder, "outfit.json"), meta.ToJsonString());
         }
+        return packed;
     }
 
     /// <summary>The name of its folder, all that counts of the saved path: the library is always next to the program, wherever that is now.</summary>
@@ -268,7 +278,7 @@ public sealed class Outfit : INotifyPropertyChanged
     public bool GoneFrom(Outfit other) => Folder == "" || string.Equals(Path.GetDirectoryName(Folder), Path.GetDirectoryName(other.Folder), StringComparison.OrdinalIgnoreCase) && !Holds(Folder);
 
     /// <summary>Has the files of another version from now on.</summary>
-    public void Take(Outfit other) => (Folder, Source, SourceTime) = (other.Folder, other.Source, other.SourceTime);
+    public void Take(Outfit other) => (Folder, Source, SourceTime, Packed) = (other.Folder, other.Source, other.SourceTime, other.Packed);
 
     /// <summary>
     /// Opens a saved outfit from its folder in the library, or imports its package again. A copied library made by an earlier
@@ -323,10 +333,16 @@ public sealed class Outfit : INotifyPropertyChanged
         Version = (string?)meta["Version"] ?? "";
         basics = meta["DefaultData"];
         Groups = [];
+        UnsupportedGroups.Clear();
         foreach (var g in meta["Groups"]!.AsArray().OrderBy(g => (int?)g!["Priority"] ?? 0))
         {
             string type = (string?)g!["Type"] ?? "";
-            if (type is not ("Single" or "Multi" or "Combining") || g["Options"] is not JsonArray { Count: > 0 } options) continue;
+            if (type is not ("Single" or "Multi" or "Combining"))
+            {
+                UnsupportedGroups.Add(((string?)g["Name"] ?? "", type));
+                continue;
+            }
+            if (g["Options"] is not JsonArray { Count: > 0 } options) continue;
             var group = new Group { Name = (string)g["Name"]!, Multi = type != "Single", Combinations = g["Containers"] as JsonArray, Options = [.. options.Select(o => new Option((string)o!["Name"]!, o))] };
             ulong start = (ulong?)g["DefaultSettings"] ?? 0;
             for (int i = 0; i < group.Options.Count; i++)
@@ -478,6 +494,11 @@ static class Wardrobe
     public static string? Vanilla(string path) =>
         Kept.TryGetValue(path, out string? disk) ? disk : Kept[path] = GameFiles.ReadOnce(path) is { } bytes ? Keep(bytes, path) : null;
 
+    /// <summary>Whether this combination equips a top whose tail visibility can be changed.</summary>
+    public static bool HasBody(IEnumerable<Outfit> worn, IEnumerable<Slot> pieces, int? onlySet) =>
+        pieces.Any(p => p.Item > 0 && p.Part == 1 && p.Gear.Set > 0 && (onlySet == null || p.Gear.Set == onlySet)) ||
+        worn.Any(o => GearTables.Replaced(o.Active().Files.Keys).Any(c => c.Part == 1 && (onlySet == null || c.Set == onlySet)));
+
     /// <summary>Outfits show over the game's own gear.</summary>
     /// <param name="needs">Gets what can't be shown, or not in full.</param>
     public static List<string> Commands(IEnumerable<Outfit> worn, IEnumerable<Slot> pieces, byte[] look, Display display,
@@ -540,7 +561,7 @@ static class Wardrobe
         {
             // Some clans reuse the first clan's face models. For a numbered
             // second set the game adds 100 to the face menu position.
-            int face = look[5] + (look[4] is 2 or 4 or 8 ? 100 : 0);
+            int face = DrawNames.Face(look);
             int skeleton = GearTables.Skeleton("faceskeletontemplate", wearer, face);
             if (skeleton == 0) throw new InvalidDataException($"No face skeleton for c{wearer:d4} f{face:d4}.");
             string human = $"chara/human/c{wearer:d4}";
@@ -573,7 +594,7 @@ static class Wardrobe
                 needs?.AddRange(Need.Of(lacks, models, bringers, BodyFiles.Count > 0));
             }
         }
-        visibility?.Apply(files, models, gear, headOnly);
+        visibility?.Apply(files, models, gear, headOnly, look, materials);
         Displays.Apply(display, files);
         return ["file clear", .. files.Select(f => $"file {f.Key}|{f.Value}"), .. tables, $"look {Convert.ToHexString(look)}", $"lift {lift.ToString(CultureInfo.InvariantCulture)}", "wear " + string.Join(' ', gear.Select(g => g.ToString("x")))];
     }

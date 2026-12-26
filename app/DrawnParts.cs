@@ -17,21 +17,87 @@ internal sealed partial class DrawnParts
         /// <summary>The mesh, as in "top.2". Its pieces are the cords of a net or the stitches of a seam.</summary>
         public string Layer => Id.Contains(", ") ? Id.Split(", ")[0] : Slot == "" ? Id : Id[..Id.LastIndexOf('.')];
         public string LayerName => Layer + Cloth;
-        string Cloth => Material == "" ? "" : $" ({Short().Replace(Material, "$1")})";
+        string Cloth => Material == "" ? "" : $" ({MaterialName(Material)})";
     }
     [GeneratedRegex(@"^/?mt_(?:c\d{4}[a-z]\d{4}_(?:(?:met|top|glv|dwn|sho|ear|nek|wrs|rir|ril)_)?)?(.+)\.mtrl$")]
     private static partial Regex Short();
+    public static string MaterialName(string material) => Short().Replace(material, "$1");
+
+    public static string? Stock(string slot, IReadOnlySet<string>? equipped) =>
+        slot == "" || equipped == null || equipped.Contains(slot) ? null : slot == "dwn" ? "the game's shorts" : "the game's underwear";
 
     public IReadOnlyList<Part> Parts => parts;
     readonly List<Part> parts = [];
+    /// <summary>The meshes of solid cloth with their materials. One that is see-through or hidden isn't drawn as such, and a later comparison has to know.</summary>
+    public SortedDictionary<string, string> Garments => new(parts.Where(p => p.Garment && p.Slot != "").DistinctBy(p => p.Layer)
+        .ToDictionary(p => p.Layer, p => MaterialName(p.Material)), StringComparer.Ordinal);
     /// <summary>For each piece, a number for its mesh, below the number of pieces.</summary>
     public int[] Layers { get; }
     readonly Dictionary<string, int> layers = [];
     public int LayerOf(string layer) => layers[layer];
     readonly int[][] of;
+    readonly Vector3[]?[] bind;
+    readonly SourceLookup? sources;
+    readonly Dictionary<(int Draw, int Triangle), Place> places = [];
 
     /// <summary>The number of a triangle's piece, or -1 for a hidden one and for what is neither worn nor skin.</summary>
     public int At(int draw, int triangle) => of[draw].Length == 0 ? -1 : of[draw][triangle];
+
+    public sealed record Place(string? Region, string Side);
+    public readonly record struct Location(string? Region, string Side, int Pixels);
+
+    static string ClothRegion(string bone)
+    {
+        if (!bone.StartsWith("j_sk_", StringComparison.Ordinal)) return MeshParts.RegionOf(bone);
+        if (bone.EndsWith("_l", StringComparison.Ordinal)) return "skirt, left";
+        if (bone.EndsWith("_r", StringComparison.Ordinal)) return "skirt, right";
+        return "skirt";
+    }
+
+    /// <summary>Called for marked pixels after the patches are known. A single island may span both legs.</summary>
+    public Place? PlaceAt(int draw, int triangle)
+    {
+        if (sources == null || bind[draw] is not { } p) return null;
+        if (places.TryGetValue((draw, triangle), out var known)) return known;
+        int i = 3 * triangle;
+        var (a, b, c) = (p[i], p[i + 1], p[i + 2]);
+        var votes = new Dictionary<string, int>();
+        if (sources.Lookup(a, b, c) is { } face)
+            foreach (var corner in face.Corners)
+                foreach (var (bone, weight) in corner.Weights)
+                {
+                    string key = ClothRegion(bone);
+                    votes[key] = votes.GetValueOrDefault(key) + weight;
+                }
+        string? region = votes.OrderByDescending(v => v.Value).ThenBy(v => v.Key, StringComparer.Ordinal).FirstOrDefault().Key?.Replace('-', ' ');
+        // Even a doubled or unmatched triangle has resting corners that tell us which side.
+        double x = ((double)a.X + b.X + c.X) / 3;
+        string side = x > .03 ? "left" : x < -.03 ? "right" : "middle";
+        return places[(draw, triangle)] = region switch
+        {
+            null or "skin" => new(null, side),
+            "skirt, left" => new("skirt", "left"),
+            "skirt, right" => new("skirt", "right"),
+            _ when region.StartsWith("left ", StringComparison.Ordinal) => new(region, "left"),
+            _ when region.StartsWith("right ", StringComparison.Ordinal) => new(region, "right"),
+            _ => new(region, side)
+        };
+    }
+
+    public static Location[] CountPlaces(IEnumerable<Place?> pixels) =>
+        MergePlaces(pixels.OfType<Place>().Select(p => new Location(p.Region, p.Side, 1)));
+
+    public static Location[] MergePlaces(IEnumerable<Location> locations) =>
+        [.. locations.AggregateBy(p => (p.Region, p.Side), 0, (n, p) => n + p.Pixels)
+            .Select(g => new Location(g.Key.Region, g.Key.Side, g.Value))
+            .OrderByDescending(p => p.Pixels).ThenBy(p => p.Region, StringComparer.Ordinal).ThenBy(p => p.Side, StringComparer.Ordinal)];
+
+    public static string Label(string? region, string side) => string.IsNullOrEmpty(region) ? side :
+        region.StartsWith(side + " ", StringComparison.Ordinal) ? region : $"{region}, {side}";
+
+    public static string Describe(Location[] where) =>
+        string.Join(", ", where.Take(3).Select(p => $"{Label(p.Region, p.Side)} {p.Pixels:N0}")) +
+        (where.Length > 3 ? $", {where.Length - 3} more" : "");
 
     /// <summary>Whether two pieces have a common resting pose. Models that are made for different people have none.</summary>
     public bool Together(int a, int b, IReadOnlyDictionary<string, int>? race) =>
@@ -41,6 +107,8 @@ internal sealed partial class DrawnParts
 
     public DrawnParts(Piece[] pieces, SourceLookup? sources)
     {
+        this.sources = sources;
+        bind = [.. pieces.Select(p => p.Bind)];
         of = new int[pieces.Length][];
         var numbers = new Dictionary<string, int>();
         int Number(int draw, string id, string slot, string material)

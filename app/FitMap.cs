@@ -1,6 +1,7 @@
 using System.IO;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using Triangle = AetherFrame.SurfaceIndex.Triangle;
 
 namespace AetherFrame;
@@ -31,6 +32,8 @@ internal sealed class FitMap
         /// <summary>The part of the body and the garment island at the deepest pixel, once Name has run.</summary>
         public string? Region { get; init; }
         public string? Garment { get; init; }
+        /// <summary>Its material, as in cotton.</summary>
+        public string? Material { get; init; }
     }
     /// <summary>All measured pixels on one part of the body: the deepest overlap, or the widest gap.</summary>
     public sealed record Share(string Region, int Pixels, float Millimetres, int X, int Y, string? Garment)
@@ -46,6 +49,7 @@ internal sealed class FitMap
     public int Height { get; }
     public Piece[] Pieces { get; }
     public Gaps? Clearance { get; }
+    public TailAndHair? Contacts { get; }
     public string?[]? Regions { get; }
     public Dictionary<string, int> RegionPixels { get; } = [];
     public Dictionary<string, int> RegionTriangles { get; } = [];
@@ -63,18 +67,16 @@ internal sealed class FitMap
     public (int Pixels, float Millimetres)? WithoutHands => Clearance != null || !Shares.Any(s => s.Hand) ? null :
         (Shares.Where(s => !s.Hand).Sum(s => s.Pixels), Shares.FirstOrDefault(s => !s.Hand)?.Millimetres ?? 0);
 
-    public static Piece[] Read(string file)
+    readonly record struct Draw(Surface Kind, int Count, bool Bind, Sides Shown = Sides.Front | Sides.Back);
+
+    static Draw[] Header(BinaryReader reader, out int version)
     {
-        using var input = File.OpenRead(file);
-        using var reader = new BinaryReader(input);
-        var magic = reader.ReadBytes(4).AsSpan();
-        bool sides = magic.SequenceEqual("AFI4"u8);
-        bool bodyOnly = magic.SequenceEqual("AFI2"u8), allSources = sides || magic.SequenceEqual("AFI3"u8);
-        if (!bodyOnly && !allSources && !magic.SequenceEqual("AFI1"u8))
-            throw new InvalidDataException("Unknown inspection format.");
+        if (!reader.ReadBytes(3).AsSpan().SequenceEqual("AFI"u8)) throw new InvalidDataException("Unknown inspection format.");
+        version = reader.ReadByte() - '0';
+        if (version is < 1 or > 5) throw new InvalidDataException("Unknown inspection format.");
         int count = reader.ReadInt32();
         if (count is <= 0 or > 16384) throw new InvalidDataException("Invalid inspection draw count.");
-        Piece[] pieces = new Piece[count];
+        Draw[] draws = new Draw[count];
         int remaining = MaxVertices;
         for (int i = 0; i < count; ++i)
         {
@@ -82,9 +84,41 @@ internal sealed class FitMap
             int n = reader.ReadInt32();
             if (!Enum.IsDefined(kind) || n <= 0 || n > remaining || n % 3 != 0)
                 throw new InvalidDataException("Invalid inspection draw.");
-            pieces[i] = new(kind, new Vertex[n]);
+            bool bind = version == 2 ? kind == Surface.Body : version >= 3 && kind != Surface.Other;
+            draws[i] = new(kind, n, bind);
             remaining -= n;
         }
+        // AFI5 interleaves sides and block presence after the entire draw table.
+        // Only Other can be missing a block. All other kinds are required for AFI3 export.
+        if (version == 5)
+            for (int i = 0; i < count; ++i)
+            {
+                byte shown = reader.ReadByte(), bind = reader.ReadByte();
+                if (shown is 0 or 4 or > 7 || bind > 1 || bind == 0 && draws[i].Kind != Surface.Other)
+                    throw new InvalidDataException("Invalid inspection draw flags.");
+                draws[i] = draws[i] with { Shown = (Sides)shown, Bind = bind == 1 };
+            }
+        // Check the whole layout before allocating the arrays or overwriting a kept file.
+        var stream = reader.BaseStream;
+        long start = stream.Position;
+        int bytes = (MaxVertices - remaining) * Marshal.SizeOf<Vertex>() + draws.Sum(d => d.Bind ? d.Count : 0) * Marshal.SizeOf<Vector3>();
+        if (stream.Length != start + bytes + (version == 4 ? count : 0)) throw new InvalidDataException("Incorrect inspection length.");
+        if (version == 4)
+        {
+            stream.Position = start + bytes;
+            for (int i = 0; i < count; ++i)
+                draws[i] = draws[i] with { Shown = reader.ReadByte() is > 0 and < 8 and var shown ? (Sides)shown : throw new InvalidDataException("Invalid inspection sides.") };
+            stream.Position = start;
+        }
+        return draws;
+    }
+
+    public static Piece[] Read(string file)
+    {
+        using var input = File.OpenRead(file);
+        using var reader = new BinaryReader(input);
+        var draws = Header(reader, out _);
+        Piece[] pieces = [.. draws.Select(d => new Piece(d.Kind, new Vertex[d.Count]) { Shown = d.Shown })];
         foreach (var piece in pieces)
         {
             var v = piece.Vertices;
@@ -92,25 +126,79 @@ internal sealed class FitMap
             for (int i = 0; i < v.Length; i++)
                 v[i] = v[i] with { Place = v[i].Place * 1000 };
         }
-        // AFI2 stores only Body. AFI3 adds garment and face corners in draw order.
-        // Both trailers use native metres for exact source model lookup.
-        if (bodyOnly || allSources)
-            for (int i = 0; i < count; ++i)
-                if (bodyOnly ? pieces[i].Kind == Surface.Body : pieces[i].Kind != Surface.Other)
-                {
-                    var positions = new Vector3[pieces[i].Vertices.Length];
-                    input.ReadExactly(MemoryMarshal.AsBytes(positions.AsSpan()));
-                    pieces[i] = pieces[i] with { Bind = positions };
-                }
-        if (sides)
-            for (int i = 0; i < count; ++i)
-                pieces[i] = pieces[i] with { Shown = reader.ReadByte() is > 0 and < 8 and var shown ? (Sides)shown : throw new InvalidDataException("Invalid inspection sides.") };
-        if (input.Position != input.Length) throw new InvalidDataException("Incorrect inspection length.");
+        // Keep the original corners in native metres for exact source model lookup.
+        for (int i = 0; i < draws.Length; ++i)
+            if (draws[i].Bind)
+            {
+                var positions = new Vector3[draws[i].Count];
+                input.ReadExactly(MemoryMarshal.AsBytes(positions.AsSpan()));
+                pieces[i] = pieces[i] with { Bind = positions };
+            }
         return pieces;
     }
 
+    /// <summary>Keep the original AFI3 (or AFI4) bytes, without rounding posed metres through millimetres.</summary>
+    public static void KeepTrace(string input, string output, bool sides = false)
+    {
+        WriteTrace(input, output, sides);
+        TryCompressTrace(output);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct CompressionInfo { public uint Algorithm, Flags; }
+    [DllImport("wofutil.dll")]
+    static extern int WofSetFileDataLocation(SafeFileHandle file, uint provider, ref CompressionInfo info, uint length);
+
+    // Let Windows compress the closed file transparently. A busy file or unsupported volume can keep the plain copy.
+    internal static void TryCompressTrace(string path)
+    {
+        const uint FileProvider = 2, Xpress16K = 3;
+        try
+        {
+            using var file = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var info = new CompressionInfo { Algorithm = Xpress16K };
+            WofSetFileDataLocation(file, FileProvider, ref info, (uint)Marshal.SizeOf<CompressionInfo>());
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException) { }
+    }
+
+    static void WriteTrace(string input, string output, bool sides)
+    {
+        using var source = File.OpenRead(input);
+        using var reader = new BinaryReader(source);
+        var draws = Header(reader, out int version);
+        if (version < (sides ? 4 : 3)) throw new InvalidDataException("Missing inspection data for this format.");
+        using var writer = new BinaryWriter(File.Create(output));
+        byte[] buffer = new byte[65536];
+        void Copy(int bytes)
+        {
+            while (bytes > 0)
+            {
+                var block = buffer.AsSpan(0, Math.Min(bytes, buffer.Length));
+                source.ReadExactly(block);
+                writer.Write(block);
+                bytes -= block.Length;
+            }
+        }
+        writer.Write(sides ? "AFI4"u8 : "AFI3"u8);
+        long vertices = source.Position;
+        source.Position = 4;
+        Copy(4 + 8 * draws.Length);     // draw count and unchanged kind/count pairs
+        source.Position = vertices;     // skip the AFI5 flags
+        Copy(draws.Sum(d => d.Count) * Marshal.SizeOf<Vertex>());
+        foreach (var draw in draws)
+        {
+            if (!draw.Bind) continue;
+            int bytes = draw.Count * Marshal.SizeOf<Vector3>();
+            if (draw.Kind == Surface.Other) source.Position += bytes;
+            else Copy(bytes);
+        }
+        if (sides) foreach (var draw in draws) writer.Write((byte)draw.Shown);
+    }
+
     /// <param name="incomplete">Clothes are known to be missing, perhaps all of them.</param>
-    public FitMap(int width, int height, Piece[] pieces, bool clearance = false, SkinSections? sections = null, bool incomplete = false)
+    public FitMap(int width, int height, Piece[] pieces, bool clearance = false, SkinSections? sections = null, bool incomplete = false,
+        DrawNames? names = null)
     {
         Width = width;
         Height = height;
@@ -147,7 +235,7 @@ internal sealed class FitMap
                 if (region != null) RegionPixels[region] = RegionPixels.GetValueOrDefault(region) + 1;
             return;
         }
-        if (!incomplete && !pieces.Any(p => p.Kind == Surface.Garment) || (!clearance && !pieces.Any(p => IsSkin(p.Kind))))
+        if (pieces.Length > 0 && (!incomplete && !pieces.Any(p => p.Kind == Surface.Garment) || !clearance && !pieces.Any(p => IsSkin(p.Kind))))
             throw new InvalidDataException("Inspection needs skin and clothing in the character draws.");
 
         static bool IsSkin(Surface kind) => kind is Surface.Body or Surface.Face;
@@ -175,7 +263,13 @@ internal sealed class FitMap
             }
         });
         if (clearance) Clearance = MeasureGaps();
-        else FindSpots();
+        else
+        {
+            FindSpots();
+            if (names != null) Contacts = new(this, names, index);
+            // Without the garment, a tail that comes through nothing says nothing.
+            if (incomplete) Contacts?.PartsMissing();
+        }
     }
 
     readonly Dictionary<(int Draw, int Triangle), string> named = [];
@@ -191,10 +285,10 @@ internal sealed class FitMap
             piece.Bind is { } p ? sections.Lookup(p[j], p[j + 1], p[j + 2]) : "unknown";
     }
 
-    string? GarmentAt(int i, SourceLookup? sources)
+    MeshParts.Part? GarmentAt(int i, SourceLookup? sources)
     {
         var (draw, triangle) = Clearance == null ? (Target[i], intersections[i].Triangle) : (Visible[i].Draw, Visible[i].Triangle);
-        return Pieces[draw].Bind is { } p ? sources?.PartId(p[3 * triangle], p[3 * triangle + 1], p[3 * triangle + 2]) : null;
+        return Pieces[draw].Bind is { } p ? sources?.PartOf(p[3 * triangle], p[3 * triangle + 1], p[3 * triangle + 2]) : null;
     }
 
     /// <summary>Says which part of the body each measurement is on. Every pixel counts once, so hands on a lap can't hide a leg.</summary>
@@ -210,11 +304,12 @@ internal sealed class FitMap
         }
         Shares.Clear();
         Shares.AddRange(groups.Select(g => new Share(g.Key, g.Value.Pixels, Depth[g.Value.Peak],
-            g.Value.Peak % Width, g.Value.Peak / Width, GarmentAt(g.Value.Peak, sources))).OrderByDescending(s => s.Millimetres));
+            g.Value.Peak % Width, g.Value.Peak / Width, GarmentAt(g.Value.Peak, sources)?.Id)).OrderByDescending(s => s.Millimetres));
         for (int k = 0; k < Spots.Count; k++)
         {
             int i = Spots[k].Y * Width + Spots[k].X;
-            Spots[k] = Spots[k] with { Region = RegionAt(i, sections), Garment = GarmentAt(i, sources) };
+            var garment = GarmentAt(i, sources);
+            Spots[k] = Spots[k] with { Region = RegionAt(i, sections), Garment = garment?.Id, Material = garment is { } g ? DrawnParts.MaterialName(g.Material) : null };
         }
     }
 
@@ -249,7 +344,7 @@ internal sealed class FitMap
 
     public bool GarmentAt(int i) => Visible[i].InverseW > 0 && Pieces[Visible[i].Draw].Kind == Surface.Garment;
 
-    Hit Sample(int draw, int triangle, Vector3 weights, float scale)
+    internal Hit Sample(int draw, int triangle, Vector3 weights, float scale)
     {
         var vertices = Pieces[draw].Vertices;
         int i = 3 * triangle;
@@ -293,34 +388,119 @@ internal sealed class FitMap
         return new(measured, unmatched, loose, measured == 0 ? 0 : (float)(sum / measured), maximum);
     }
 
+    // Both the full map and a single pixel use the same inclusive edges, winding and perspective correction.
+    readonly record struct Projected(Vector2 Low, Vector2 High, Vector2 P, Vector2 U, Vector2 V, float Det, Vector3 W, bool Front)
+    {
+        public Pixel At(int x, int y, int draw, int triangle)
+        {
+            float s = ((x - P.X) * V.Y - (y - P.Y) * V.X) / Det;
+            float t = ((y - P.Y) * U.X - (x - P.X) * U.Y) / Det;
+            if (s < 0 || t < 0 || s + t > 1) return default;
+            float wa = (1 - s - t) / W.X, wb = s / W.Y, wc = t / W.Z;
+            return new(new(wa, wb, wc), wa + wb + wc, draw, triangle);
+        }
+    }
+
     // Screen coordinates come straight from the game's vertex shader, including camera jitter.
-    // Interpolate camera-relative position and normal with perspective-correct weights.
+    static bool Project(in Vertex a, in Vertex b, in Vertex c, int width, int height, Sides shown, out Projected result)
+    {
+        result = default;
+        Vector2 Screen(Vector4 p) => new((1 + p.X / p.W) * width / 2 - .5f, (1 - p.Y / p.W) * height / 2 - .5f);
+        if (a.Clip.W <= 0 || b.Clip.W <= 0 || c.Clip.W <= 0) return false;
+        var p = Screen(a.Clip); var q = Screen(b.Clip); var r = Screen(c.Clip);
+        var low = Vector2.Max(Vector2.Zero, Vector2.Min(p, Vector2.Min(q, r)));
+        var high = Vector2.Min(new Vector2(width - 1, height - 1), Vector2.Max(p, Vector2.Max(q, r)));
+        if (low.X > high.X || low.Y > high.Y) return false;
+        Vector2 u = q - p, v = r - p;
+        float det = u.X * v.Y - u.Y * v.X;
+        if (!float.IsFinite(det) || Math.Abs(det) < 1e-8f) return false;
+        bool front = det > 0 != shown.HasFlag(Sides.CounterClockwise);
+        if ((shown & (front ? Sides.Front : Sides.Back)) == 0) return false;
+        result = new(low, high, p, u, v, det, new(a.Clip.W, b.Clip.W, c.Clip.W), front);
+        return true;
+    }
+
     internal static void Raster(in Vertex a, in Vertex b, in Vertex c, int draw, int triangle, int width, int height, Pixel[] visible,
         string?[]? regions = null, string? region = null, Sides shown = Sides.Front | Sides.Back)
     {
-        Vector2 Project(Vector4 p) => new((1 + p.X / p.W) * width / 2 - .5f, (1 - p.Y / p.W) * height / 2 - .5f);
-        if (a.Clip.W <= 0 || b.Clip.W <= 0 || c.Clip.W <= 0) return;
-        var p = Project(a.Clip); var q = Project(b.Clip); var r = Project(c.Clip);
-        var low = Vector2.Max(Vector2.Zero, Vector2.Min(p, Vector2.Min(q, r)));
-        var high = Vector2.Min(new Vector2(width - 1, height - 1), Vector2.Max(p, Vector2.Max(q, r)));
-        if (low.X > high.X || low.Y > high.Y) return;
-        Vector2 u = q - p, v = r - p;
-        float det = u.X * v.Y - u.Y * v.X;
-        if (!float.IsFinite(det) || Math.Abs(det) < 1e-8f) return;
-        if ((shown & (det > 0 != shown.HasFlag(Sides.CounterClockwise) ? Sides.Front : Sides.Back)) == 0) return;
-        for (int y = (int)MathF.Ceiling(low.Y); y <= high.Y; y++)
-        for (int x = (int)MathF.Ceiling(low.X); x <= high.X; x++)
+        if (!Project(a, b, c, width, height, shown, out var face)) return;
+        for (int y = (int)MathF.Ceiling(face.Low.Y); y <= face.High.Y; y++)
+        for (int x = (int)MathF.Ceiling(face.Low.X); x <= face.High.X; x++)
         {
-            float s = ((x - p.X) * v.Y - (y - p.Y) * v.X) / det;
-            float t = ((y - p.Y) * u.X - (x - p.X) * u.Y) / det;
-            if (s < 0 || t < 0 || s + t > 1) continue;
-            float wa = (1 - s - t) / a.Clip.W, wb = s / b.Clip.W, wc = t / c.Clip.W;
-            float scale = wa + wb + wc;
+            var sample = face.At(x, y, draw, triangle);
             ref var pixel = ref visible[y * width + x];
-            if (scale <= pixel.InverseW) continue;
+            if (sample.InverseW <= pixel.InverseW) continue;
             if (regions != null) regions[y * width + x] = region;
-            pixel = new(new(wa, wb, wc), scale, draw, triangle);
+            pixel = sample;
         }
+    }
+
+    internal readonly record struct Layer(Pixel Pixel, float DistanceMm, Vector3? PositionMm, Vector3? BindMm, bool Front, bool Culled);
+
+    /// <summary>All submitted surfaces at a pixel centre. Clip W measures depth along the camera axis,
+    /// even for irises whose shader provides no camera-relative position.</summary>
+    internal static Layer[] Stack(int width, int height, Piece[] pieces, int x, int y, DrawNames? names = null)
+    {
+        if ((uint)x >= width || (uint)y >= height)
+            throw new ArgumentOutOfRangeException((uint)x >= width ? nameof(x) : nameof(y), $"Pixel {x}, {y} lies outside the {width} × {height} picture.");
+        var hits = new List<(Pixel Pixel, bool Front, bool Culled)>();
+        for (int d = 0; d < pieces.Length; d++)
+        {
+            var v = pieces[d].Vertices;
+            var shown = pieces[d].Shown;
+            for (int i = 0; i < v.Length; i += 3)
+            {
+                if (!Project(v[i], v[i + 1], v[i + 2], width, height, shown | Sides.Front | Sides.Back, out var face) ||
+                    x < face.Low.X || x > face.High.X || y < face.Low.Y || y > face.High.Y) continue;
+                var sample = face.At(x, y, d, i / 3);
+                bool culled = (shown & (face.Front ? Sides.Front : Sides.Back)) == 0;
+                if (sample.InverseW > 0) hits.Add((sample, face.Front, culled));
+            }
+        }
+        var result = new List<Layer>();
+        // Keep both sides in depth order. The first non-culled hit must be the one Raster shows,
+        // even when a nearer sheet faces away. Equal depths keep submission order among shown faces.
+        foreach (var (pixel, front, culled) in hits.OrderByDescending(h => h.Pixel.InverseW).ThenBy(h => h.Culled))
+        {
+            // Reversed winding can round one ulp nearer than the very same triangle's drawn side.
+            if (culled && hits.Any(h => !h.Culled && SameSurface(pieces, names, h.Pixel, pixel))) continue;
+            var piece = pieces[pixel.Draw];
+            if (result.Any(h => SameSurface(pieces, names, h.Pixel, pixel))) continue;
+            var v = piece.Vertices;
+            int i = 3 * pixel.Triangle;
+            Vector3 Mix(Vector3 a, Vector3 b, Vector3 c) =>
+                (pixel.Weights.X * a + pixel.Weights.Y * b + pixel.Weights.Z * c) / pixel.InverseW;
+            var place = Mix(v[i].Place, v[i + 1].Place, v[i + 2].Place);
+            Vector3? bind = piece.Bind is { } p ? 1000 * Mix(p[i], p[i + 1], p[i + 2]) : null;
+            result.Add(new(pixel, 1000 / pixel.InverseW, place == Vector3.Zero ? null : place, bind, front, culled));
+        }
+        return [.. result];
+    }
+
+    // Only the corners contributing to the hit must coincide. This covers a shared edge, a vertex
+    // and a triangle with a second side, without merging separate sheets at nearly the same depth.
+    static bool SameSurface(Piece[] pieces, DrawNames? names, Pixel a, Pixel b)
+    {
+        // A mesh can be submitted in several draws. Without a match, keep distinct draws separate.
+        if (a.Draw != b.Draw && (names?[a.Draw].Mesh is not { } mesh || mesh != names[b.Draw].Mesh ||
+            names[a.Draw].Model != names[b.Draw].Model)) return false;
+        bool Shared(Pixel first, Pixel second)
+        {
+            var one = pieces[first.Draw];
+            var two = pieces[second.Draw];
+            for (int k = 0; k < 3; k++)
+            {
+                if (first.Weights[k] <= 1e-6f * first.InverseW) continue;
+                int i = 3 * first.Triangle + k;
+                bool found = false;
+                for (int j = 3 * second.Triangle; j < 3 * second.Triangle + 3; j++)
+                    if (one.Vertices[i].Clip == two.Vertices[j].Clip && one.Bind?[i] == two.Bind?[j])
+                        found = true;
+                if (!found) return false;
+            }
+            return true;
+        }
+        return Shared(a, b) && Shared(b, a);
     }
 
     /// <summary>The surface that the game shows at each pixel.</summary>
@@ -393,7 +573,7 @@ internal sealed class Sight
     readonly FitMap map;
     readonly bool incomplete;
     readonly string[] known;        // see-through or hidden parts aren't captured, so nothing can be said of them
-    readonly bool found;
+    readonly bool found, nobody;
     /// <summary>The slots of those clothes that nobody sees here.</summary>
     public string[] Unseen { get; }
 
@@ -402,15 +582,16 @@ internal sealed class Sight
     {
         (this.map, this.incomplete) = (map, incomplete);
         known = [.. pieces.Where(map.Worn.ContainsKey)];
+        nobody = map.Pieces.Length == 0;        // the camera misses her
         found = map.Spots.Count > 0 || map.Clearance is { Pixels: > 0 };
         Unseen = [.. known.Where(s => map.Worn[s].Pixels == 0)];
     }
 
     /// <summary>None of the clothes is seen, and nothing was measured: "no overlap" would sound as if they fitted. Overlap can be found
     /// without them, on a stocking that is all under the skin or on the rest of the outfit.</summary>
-    public bool Nothing => !found && known.Length > 0 && Unseen.Length == known.Length;
+    public bool Nothing => nobody || !found && known.Length > 0 && Unseen.Length == known.Length;
     /// <summary>Why nothing is known, if nothing was found and that says nothing. Skin that is found is always reported, and so is a map of the skin's sections.</summary>
-    public string Unknown => found || map.Regions != null ? "" :
+    public string Unknown => found || map.Regions != null && !nobody ? "" :
         string.Join("; ", new[] { incomplete ? "parts are missing" : "", Nothing ? Missing : "" }.Where(t => t != ""));
     public bool Hardly => !found && !Nothing && known.Length > 0 && known.All(Barely);
     bool Barely(string slot) => map.Worn[slot] is var worn &&
@@ -421,6 +602,7 @@ internal sealed class Sight
     {
         get
         {
+            if (nobody) return "no character in this picture";
             var behind = Unseen.Where(s => map.Worn[s].Within > 0).ToArray();
             var outside = Unseen.Except(behind).ToArray();
             return string.Join("; ", new[] { outside.Length > 0 ? Said(outside) + " not in this picture" : "", behind.Length > 0 ? Said(behind) + " hidden in this picture" : "" }.Where(t => t != ""));

@@ -55,5 +55,7 @@ struct Lit {                                    // what the game lights
 void sky(const float *ambient);
 void sun(uint32_t number, const Lit &lit, const float *light, ID3D11RenderTargetView *to, ID3D11DepthStencilView *marks);
 ID3D11ShaderResourceView *shade(uint32_t number, const Lit &lit);
+ID3D11ShaderResourceView *ground(ID3D11Texture2D *places, const Frame &lights, const float *camera);
+void leftGround();
 
 }

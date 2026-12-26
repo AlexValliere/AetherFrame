@@ -41,6 +41,8 @@ internal sealed record RegressionSuite(RegressionSuite.Case[] Cases, Dictionary<
             if (test.Views is not { Length: > 0 } || test.Views.Any(string.IsNullOrWhiteSpace) ||
                 test.Views.Distinct(StringComparer.OrdinalIgnoreCase).Count() != test.Views.Length)
                 throw new InvalidDataException($"Give {test.Name} one or more distinct views.");
+            if (test.Views.Any(v => !v.StartsWith('@') && ViewWords.SeparateHeading(v).Heading != null))
+                throw new InvalidDataException($"A regression case needs a fixed camera angle. Leave out with chest and with hips in {test.Name}.");
         }
         return suite;
     }

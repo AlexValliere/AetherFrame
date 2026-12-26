@@ -38,6 +38,8 @@ public sealed class Saved
     public bool PlaceShadows { get; set; } = true;
     public bool GroundShadows { get; set; }
     public bool SharpShadows { get; set; }
+    /// <summary>A place made for pictures is seen through a lens.</summary>
+    public bool Lens { get; set; } = true;
     public Skin Skin { get; set; } = DefaultSkin;
     public Hair Hair { get; set; } = Hair.Washed;
     public List<Outfit> Outfits { get; set; } = [];
@@ -225,7 +227,7 @@ public partial class MainWindow : Window
         if (!looks.Contains(last)) looks.Add(last);
         Looks.SelectedItem = last;
         Hour.Value = saved.Hour;
-        (Rays.IsChecked, PlaceShadows.IsChecked, GroundShadows.IsChecked, SharpShadows.IsChecked) = (saved.Rays, saved.PlaceShadows, saved.GroundShadows, saved.SharpShadows);
+        (Rays.IsChecked, PlaceShadows.IsChecked, GroundShadows.IsChecked, SharpShadows.IsChecked, ThroughLens.IsChecked) = (saved.Rays, saved.PlaceShadows, saved.GroundShadows, saved.SharpShadows, saved.Lens);
 
         engine = new Engine(root);
         engine.Stopped += () => Dispatcher.BeginInvoke(() => Stop("The game engine stopped."));
@@ -278,7 +280,6 @@ public partial class MainWindow : Window
         Light.Value = saved.Light ? 1 : 0;
         Light.Picked += value => { saved.Light = value == 1; SendExtras(); Save(); };
 
-        Behind.Fill([new(0, "Sunset"), new(180, "Moon"), new(270, "Tree")]);
         Behind.Picked += value => Turn.Value = value;
 
         Places.Picked += value => ChoosePlace(Scenes.Places[value]);
@@ -462,7 +463,7 @@ public partial class MainWindow : Window
     async Task<string> Ask(string line, CancellationToken stop = default)
     {
         stop.ThrowIfCancellationRequested();
-        string reply = await engine.Ask(line).WaitAsync(TimeSpan.FromSeconds(120), stop);
+        string reply = await engine.Ask(line).WaitAsync(TimeSpan.FromMinutes(line.StartsWith("picture ") ? 5 : 2), stop);
         return reply.StartsWith("error", StringComparison.OrdinalIgnoreCase) ? throw new IOException(reply) : reply;
     }
 
@@ -1034,6 +1035,7 @@ public partial class MainWindow : Window
         bool real = display == Display.Real;
         Send($"rays {(real ? (saved.Rays ? 1 : 0) + (saved.Light ? 2 : 0) + (saved.Light && saved.PlaceShadows ? 4 + (saved.GroundShadows ? 8 : 0) + (saved.SharpShadows ? 16 : 0) : 0) : 0)}");
         Send($"hair {(real ? (int)saved.Hair : 0)}");
+        Send(real && saved.Lens && place.Set is { } set ? set.Photo : "photo off");
         PlaceShadows.IsEnabled = saved.Light;
         GroundShadows.IsEnabled = SharpShadows.IsEnabled = saved.Light && saved.PlaceShadows;
         LightNeeds.Visibility = real ? Visibility.Collapsed : Visibility.Visible;
@@ -1043,14 +1045,14 @@ public partial class MainWindow : Window
 
     void OnExtras(object sender, RoutedEventArgs e)
     {
-        (saved.Rays, saved.PlaceShadows, saved.GroundShadows, saved.SharpShadows) = (Rays.IsChecked == true, PlaceShadows.IsChecked == true, GroundShadows.IsChecked == true, SharpShadows.IsChecked == true);
+        (saved.Rays, saved.PlaceShadows, saved.GroundShadows, saved.SharpShadows, saved.Lens) = (Rays.IsChecked == true, PlaceShadows.IsChecked == true, GroundShadows.IsChecked == true, SharpShadows.IsChecked == true, ThroughLens.IsChecked == true);
         SendExtras();
         Save();
     }
 
     // ---- scene ----------------------------------------------------------------------
 
-    static readonly string[] Favourites = ["Lake", "Salon", "Studio", "New Gridania", "Tuliyollal", "Old Sharlayan", "Urqopacha", "Yak T'el", "Kozama'uka"];
+    static readonly string[] Favourites = ["Winter Garden", "Lake", "Salon", "Studio", "New Gridania", "Tuliyollal", "Old Sharlayan", "Urqopacha", "Yak T'el", "Kozama'uka"];
     bool pictured;              // the places' pictures are being read, or have been
 
     /// <summary>Six places in sight: the favourites, and where she is.</summary>
@@ -1062,9 +1064,12 @@ public partial class MainWindow : Window
         if (!six.SequenceEqual(sixth)) Places.Fill((sixth = six).Select(i => new Pick(i, Scenes.Places[i].Name)));
         Places.Value = EveryPlace.Value = now;
         foreach (int i in six) if (pictures.TryGetValue(i, out var picture)) Places.Give(i, picture);
-        bool lake = place.Name == "Lake";
-        TurnName.Text = lake ? "Behind the character" : "Light direction";
-        Behind.Visibility = lake ? Visibility.Visible : Visibility.Collapsed;
+        (int Turn, string Name)[] behind = place.Name == "Lake" ? [(0, "Sunset"), (180, "Moon"), (270, "Tree")] : place.Set?.Behind ?? [];
+        TurnName.Text = behind.Length > 0 ? "Behind the character" : "Light direction";
+        Behind.Visibility = behind.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (behind.Length > 0) Behind.Fill(behind.Select(b => new Pick(b.Turn, b.Name)));
+        Behind.Value = (int)Math.Round(Turn.Value) % 360;
+        ThroughLens.Visibility = place.Set != null ? Visibility.Visible : Visibility.Collapsed;
     }
 
     List<int> sixth = [];
@@ -1094,6 +1099,8 @@ public partial class MainWindow : Window
         resume = saved.Resume = null;       // another place, so not that view
         StayHere();
         (home, saved.Place, sky) = (chosen, chosen.Name, weather);
+        // It has a few good sides, and another angle of the light would show none of them. Undo brings back the angle that was there.
+        if (quiet == 0 && chosen.Set is { } set && set.Behind.All(b => b.Turn != (int)Math.Round(Turn.Value) % 360)) Turn.Value = set.Behind[0].Turn;
         _ = Go(chosen);
         Save();
         ShowState();
@@ -1132,7 +1139,9 @@ public partial class MainWindow : Window
         if (next.Name != "Stripes") PauseSweep();
         if (!ready) return false;
         int mine = ++going, start = starts;
-        if (there) Message.Text = $"Loading {(next.Name is "Studio" or "Salon" or "Lake" ? "the " : "")}{next.Name}…";
+        if (there) Message.Text = $"Loading {(next.Name is "Studio" or "Salon" or "Lake" or "Winter Garden" ? "the " : "")}{next.Name}…";
+        if (next.Set is { } set) engine.Send(set.Ground);
+        SendExtras();
         await engine.Ask("scene " + (spot == "" ? next.Place : $"{spot} {next.Place.Split(' ', 5)[4]}"));
         if (camera != null) engine.Send(camera.Command());
         if (how?.Camera is { } seen) { engine.Send(seen.Command()); Mark(null); }

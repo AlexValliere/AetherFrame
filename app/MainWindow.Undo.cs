@@ -61,6 +61,7 @@ public partial class MainWindow
             turn,
             Simple(() => saved.Light, on => { saved.Light = on; Light.Value = on ? 1 : 0; SendExtras(); }, on => on ? "ray-traced light" : "light as in the game"),
             Simple(() => (saved.Rays, saved.PlaceShadows, saved.GroundShadows, saved.SharpShadows), PutExtras, _ => "changed shadows and reflections"),
+            Simple(() => saved.Lens, on => { ThroughLens.IsChecked = saved.Lens = on; SendExtras(); }, on => on ? "seen through a camera's lens" : "seen without a lens"),
             Simple(() => (int)display, value => display = (Display)value, value => $"showed the character in {DisplayName((Display)value)}", dresses: true, lent: true),
             Simple(() => (Motions.SelectedItem as Motion)?.Id ?? 0, Play, id => $"played {Lists.Motions.FirstOrDefault(m => m.Id == id)?.Name}", lent: true),
             Simple(() => speed, value => Speed.SelectedItem = Speeds.MinBy(s => Math.Abs(s.Rate - value)), value => $"speed {Speeds.MinBy(s => Math.Abs(s.Rate - value))}"),

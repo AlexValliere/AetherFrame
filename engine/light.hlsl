@@ -147,3 +147,34 @@ void light(uint2 p : SV_DispatchThreadID) {
     }
     Thrown[p] = float4(thrown / BOUNCED, open.y / open.x);
 }
+
+// How much of the light of a place still arrives on its floor, with the character there. The place's lights are sheets, discs and rings: fade says which. Their sides are direction and inside[0].
+// Seen: places on the floor. ground.cpp takes away the noise.
+[numthreads(8, 8, 1)]
+void ground(uint2 p : SV_DispatchThreadID) {
+    float4 at = Seen[p]; Kept[p] = 1; Thrown[p] = 0;
+    if (at.w < .75) return;
+    float3 up = mul(transpose((float3x3)ToWorld), float3(0, 1, 0)), place = at.xyz + up * .001; float3x3 round = across(up);
+    static const uint AROUND = 10, EACH = 6;
+    float3 all = 0, kept = 0;
+    for (uint j = 0; j < AROUND; j++) {
+        float2 u = disc(p, j, AROUND);
+        RayDesc r = { place, 0, mul(float3(u, sqrt(1 - dot(u, u))), round), 3 }; RayQuery<RAY_FLAG_NONE> q;
+        all += AmbientColour / AROUND; if (!hit(q, r, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, true)) kept += AmbientColour / AROUND;
+    }
+    float3 world = mul(ToWorld, float4(at.xyz, 1));
+    for (uint i = 0; i < Lights; i++) {
+        Light l = Light_[i]; float3 other = l.inside[0].xyz, side = normalize(cross(l.direction, other));
+        for (uint k = 0; k < EACH; k++) {
+            float2 u = disc(p, k, EACH);
+            if (l.fade < .5) { uint n = ((p.x & 3) * 5 + (p.y & 3) * 4 & 15) + 16 * k; u = float2((n + .5) / (16 * EACH), frac(n * .61803399)) * 2 - 1; }
+            else if (l.fade > 1.5) { uint n = ((p.x & 3) * 5 + (p.y & 3) * 4 & 15) + 16 * k; float turn = 2 * PI * (n + .5) / (16 * EACH); u = float2(cos(turn), sin(turn)); }
+            float3 to = l.place + l.direction * u.x + other * u.y - world; float far = length(to); to /= far;
+            float3 light = l.colour * max(0, to.y) * (.15 + .85 * abs(dot(to, side))) / (far * far);
+            if (to.y <= 0) continue;
+            RayDesc r = { place, 0, mul(transpose((float3x3)ToWorld), to), min(far, 8) }; RayQuery<RAY_FLAG_NONE> q;
+            all += light / EACH; if (!hit(q, r, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, true)) kept += light / EACH;
+        }
+    }
+    Kept[p] = float4(kept / max(all, 1e-6), 1);
+}

@@ -114,7 +114,8 @@ internal sealed class SurfaceIndex
     /// <param name="all">Takes the closest hit of each piece. The closest of all is then not looked for.</param>
     /// <param name="agree">How well the normals must agree, as their dot product.</param>
     public bool Hit(Vector3 origin, Vector3 direction, Vector3 facing, float limit,
-        out float distance, out int piece, out Intersection hit, int only = -1, int except = -1, List<Found>? all = null, float agree = Agree)
+        out float distance, out int piece, out Intersection hit, int only = -1, int except = -1, List<Found>? all = null, float agree = Agree,
+        bool[]? include = null)
     {
         distance = limit;
         piece = -1;
@@ -142,6 +143,7 @@ internal sealed class SurfaceIndex
             {
                 ref readonly var t = ref faces[i];
                 if (only >= 0 && t.Piece != only || except >= 0 && t.Piece == except) continue;
+                if (include != null && !include[t.Piece]) continue;
                 Vector3 ab = t.B - t.A, ac = t.C - t.A;
                 Vector3 p = Vector3.Cross(direction, ac);
                 float det = Vector3.Dot(ab, p);

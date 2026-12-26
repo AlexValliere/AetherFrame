@@ -67,6 +67,13 @@ internal sealed class SourceLookup
     public MeshParts.Part? PartOf(Vector3 a, Vector3 b, Vector3 c) =>
         faces.GetValueOrDefault(Ordered(a, b, c)).Source?.Part;
 
+    /// <summary>A unique match, or all the islands sharing it. A draw can disambiguate the mesh by its other triangles.</summary>
+    internal (MeshParts.Part? One, MeshParts.Part[]? Many) Candidates(Vector3 a, Vector3 b, Vector3 c)
+    {
+        var entry = faces.GetValueOrDefault(Ordered(a, b, c));
+        return (entry.Source?.Part, entry.Claims);
+    }
+
     public Face? Lookup(Vector3 a, Vector3 b, Vector3 c)
     {
         var key = Ordered(a, b, c);

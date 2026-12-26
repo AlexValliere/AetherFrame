@@ -18,8 +18,19 @@ for %%s in (cs:pose cs:bounds vs:mark vs:thread vs:under vs:whole gs:body gs:sol
   fxc /nologo /T %%a_5_0 /E %%b /O3 /Vn hair_%%b /Fh ..\build\engine\part.h hair.hlsl >nul || exit /b 1
   type ..\build\engine\part.h >> ..\build\engine\hair.hlsl.h
 )
+dxc /nologo /T cs_6_5 /E ground /O3 /Vn g_floor /Fh ..\build\engine\floor.hlsl.h light.hlsl || exit /b 1
+type nul > ..\build\engine\photo.hlsl.h
+for %%s in (cs:light cs:widest cs:lens cs:fewer cs:together cs:smaller cs:larger vs:whole ps:finish) do for /f "tokens=1,2 delims=:" %%a in ("%%s") do (
+  fxc /nologo /T %%a_5_0 /E %%b /O3 /Vn photo_%%b /Fh ..\build\engine\part.h photo.hlsl >nul || exit /b 1
+  type ..\build\engine\part.h >> ..\build\engine\photo.hlsl.h
+)
+type nul > ..\build\engine\ground.hlsl.h
+for %%s in (cs:floor_ cs:mirror cs:joined cs:darker vs:whole ps:stored) do for /f "tokens=1,2 delims=:" %%a in ("%%s") do (
+  fxc /nologo /T %%a_5_0 /E %%b /O3 /Vn ground_%%b /Fh ..\build\engine\part.h ground.hlsl >nul || exit /b 1
+  type ..\build\engine\part.h >> ..\build\engine\ground.hlsl.h
+)
 rem /Brepro: the same source gives the same file, so a release can be compared with its source.
-cl /nologo /Brepro /std:c++20 /O2 /W3 /wd4244 /wd4701 /wd4310 /EHsc /MT /LD /utf-8 /Iminhook\include /Fo..\build\engine\ aetherframe.cpp mirror.cpp inspection.cpp rays.cpp light.cpp scenery.cpp reflecting.cpp skin.cpp hair.cpp grow.cpp pose.cpp ^
+cl /nologo /Brepro /std:c++20 /O2 /W3 /wd4244 /wd4701 /wd4310 /EHsc /MT /LD /utf-8 /Iminhook\include /Fo..\build\engine\ aetherframe.cpp mirror.cpp inspection.cpp rays.cpp light.cpp scenery.cpp reflecting.cpp skin.cpp hair.cpp grow.cpp pose.cpp photo.cpp ground.cpp ^
   minhook\src\buffer.c minhook\src\hook.c minhook\src\trampoline.c minhook\src\hde\hde64.c ^
   /link /Brepro /DEF:dinput8.def /OUT:..\build\engine\dinput8.dll /IMPLIB:..\build\engine\dinput8.lib user32.lib shell32.lib || exit /b 1
 if not exist ..\benchmark\game echo built& exit /b 0

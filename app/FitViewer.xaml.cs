@@ -42,7 +42,8 @@ internal partial class FitViewer : Window
             Hint = $"Hatching marks {gaps.Unmeasured:N0} garment pixels without a skin match within 100 mm. Hover to measure a gap.";
         }
         Picture.Source = overlay.Image;
-        Summary.Text = overlay.Summary;
+        // Tail and hair have colours of their own in the picture and count apart from the skin.
+        Summary.Text = string.Join("\n", [overlay.Summary, .. overlay.Map.Contacts?.Brief.Select(l => l.Text) ?? []]);
         Readout.Text = Hint;
     }
 
@@ -66,7 +67,7 @@ internal partial class FitViewer : Window
         }
         var detail = ContactSource.At(map, sources, pixel);
         Export.IsEnabled = detail != null;
-        Details.Text = (detail?.Describe() ?? (pixel < 0 ? "No measurement in this view." : "No measured contact at this pixel.")) +
+        Details.Text = (detail?.Describe() ?? (pixel < 0 ? "No measurement in this view." : TailOrHair(pixel) is { } what ? what + "." : "No measured contact at this pixel.")) +
             (sources?.MissingSlots is { Length: > 0 } missing ? "\n\nUnavailable slots   " + string.Join(", ", missing) : "");
         Details.ScrollToHome();
     }
@@ -126,6 +127,11 @@ internal partial class FitViewer : Window
         return y * map.Width + x;
     }
 
+    string? TailOrHair(int pixel) => (overlay.Map.Contacts?.ColourAt(pixel) ?? 0) switch
+    {
+        TailAndHair.TailColour => "The tail goes through the clothes here", TailAndHair.HairColour => "Hair lies in or on the clothes here", _ => null
+    };
+
     void OnPoint(object sender, MouseEventArgs e)
     {
         var map = overlay.Map;
@@ -136,7 +142,7 @@ internal partial class FitViewer : Window
             : map.Clearance != null
             ? map.Target[i] >= 0 ? $"{map.Depth[i]:F3} mm to skin draw {map.Target[i]}" :
                 map.GarmentAt(i) ? "No skin match within 100 mm" : "Point at clothing"
-            : map.Target[i] >= 0 ? $"{map.Depth[i]:F3} mm through garment draw {map.Target[i]}" : "No measured overlap here";
+            : map.Target[i] >= 0 ? $"{map.Depth[i]:F3} mm through garment draw {map.Target[i]}" : TailOrHair(i) ?? "No measured overlap here";
         Readout.Text = $"({x}, {y})    {surface}    ·    {result}";
     }
 

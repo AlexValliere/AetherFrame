@@ -29,6 +29,7 @@ internal sealed class FitOverlay
     public string[] LeftOut { get; }
     /// <summary>Whether the clothes that this is about are in the picture.</summary>
     readonly Sight sight;
+    readonly DrawNames? draws;
     /// <summary>The camera shows nothing, or next to nothing, of the clothes.</summary>
     public bool Unseen => sight.Nothing || sight.Hardly;
     static string Count(int n, string unit) => $"{n:N0} {unit}{(n == 1 ? "" : "s")}";
@@ -42,12 +43,13 @@ internal sealed class FitOverlay
     /// <param name="pieces">The slots of the clothes that are checked, as in sho. The report then says when they aren't in the picture.</param>
     /// <param name="leftOut">The pieces that the engine couldn't show.</param>
     public FitOverlay(string path, bool clearance = false, SkinSections? sections = null, (SkinSections Sections, SourceLookup? Sources)? names = null,
-        string[]? pieces = null, string[]? leftOut = null)
+        string[]? pieces = null, string[]? leftOut = null, FitMap.Piece[]? captured = null, DrawNames? draws = null)
     {
         LeftOut = leftOut ?? [];
+        this.draws = draws;
         Original = BitmapFrame.Create(new Uri(path), BitmapCreateOptions.IgnoreImageCache, BitmapCacheOption.OnLoad);
         Original.Freeze();
-        Map = new FitMap(Original.PixelWidth, Original.PixelHeight, FitMap.Read(path + ".fit"), clearance, sections, LeftOut.Length > 0);
+        Map = new FitMap(Original.PixelWidth, Original.PixelHeight, captured ?? FitMap.Read(path + ".fit"), clearance, sections, LeftOut.Length > 0, draws);
         Stops = clearance
             ? [(0, 0x5675FF), (2, 0x14DCF3), (5, 0x34DB93), (10, 0xFFE261), (25, 0xFF7836), (100, 0xF52387)]
             : Depths;
@@ -91,6 +93,7 @@ internal sealed class FitOverlay
             uint grey = Dim(pixels[i]);
             if (Map.Regions?[i] is { } region) pixels[i] = SkinSections.Colour(region);
             else if (Map.Target[i] >= 0) pixels[i] = Colour(Map.Depth[i], Stops);
+            else if (Map.Contacts?.ColourAt(i) is > 0 and var colour) pixels[i] = colour;
             else if (Map.Clearance != null && Map.GarmentAt(i))
                 pixels[i] = ((i / w + i % w) % 12 < 3) ? 0x646A79u : 0x353943u;
             else pixels[i] = grey;
@@ -136,10 +139,19 @@ internal sealed class FitOverlay
             else
             {
                 string[] where = [.. Where.Length == 0 ? [] : Where.Split("   ·   "), .. Incomplete ? new[] { "parts are missing" } : []];
-                double room = where.Length * 20, left = 20, top = h - 135 - room;
+                var contacts = Map.Contacts?.Brief.Take(6).ToArray() ?? [];
+                double room = (where.Length + contacts.Length) * 20, left = 20, top = h - 135 - room;
                 if (Map.Spots.Any(s => s.Y > top - 48 && s.X < 500)) left = w - 504;
                 d.DrawRoundedRectangle(ink, null, new Rect(left, top, 484, 115 + room), 10, 10);
                 for (int i = 0; i < where.Length; i++) Label(where[i], left + 18, top + 103 + i * 20, 16, 448);
+                for (int i = 0; i < contacts.Length; i++)
+                {
+                    var (c, text) = contacts[i];
+                    double y = top + 103 + (where.Length + i) * 20;
+                    if (c != 0)
+                        d.DrawEllipse(new SolidColorBrush(Color.FromRgb((byte)(c >> 16), (byte)(c >> 8), (byte)c)), null, new Point(left + 25, y + 11), 7, 7);
+                    Label(text, left + (c == 0 ? 18 : 40), y, 16, 426);
+                }
                 Label(Map.Clearance == null ? "SKIN OVERLAP     /     mm" : "CLEARANCE    /    mm       Hatched = unmeasured", left + 18, top + 10, 16);
                 double spacing = 460.0 / Stops.Length;
                 for (int i = 0; i < Stops.Length; ++i)
@@ -187,11 +199,28 @@ internal sealed class FitOverlay
                 : "At the closest character surface per pixel, measure from skin along its inward normal to similarly facing clothing. Units are mm. Origin is upper left.",
             Limits = "Submitted opaque character geometry before texture discard. No scenery occlusion. Missing surfaces are unmeasured. Verify in Real.", LeftOut,
             MinimumExclusive = clearance ? (float?)null : FitMap.Tolerance, MaximumInclusive = clearance ? FitMap.ClearanceLimit : FitMap.Limit,
-            Pieces = Map.Pieces.Select((p, i) => new { Draw = i, Surface = p.Kind.ToString(), Triangles = p.Vertices.Length / 3 }),
+            Pieces = Map.Pieces.Select((p, i) => draws == null ?
+                (object)new { Draw = i, Surface = p.Kind.ToString(), Triangles = p.Vertices.Length / 3 } :
+                new { Draw = i, Surface = p.Kind.ToString(), Triangles = p.Vertices.Length / 3, draws[i].Name, draws[i].Model, draws[i].Material }),
             Pixels = Unmeasured ? (int?)null : Map.Clearance?.Pixels ?? Map.Spots.Sum(s => s.Pixels), Regions = Map.Shares,
             WithoutHands = Map.WithoutHands is { } rest ? new { rest.Pixels, rest.Millimetres } : null, Map.Spots, Clearance = Unmeasured ? null : Map.Clearance,
-            Map.Worn, sight.Unseen
+            Map.Worn, sight.Unseen, NotMeasured = sight.Unknown
         };
-        File.WriteAllText(Path.ChangeExtension(path, ".json"), JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
+        var options = new JsonSerializerOptions { WriteIndented = true };
+        if (draws == null)
+        {
+            File.WriteAllText(Path.ChangeExtension(path, ".json"), JsonSerializer.Serialize(report, options));
+            return;
+        }
+        var json = JsonSerializer.SerializeToNode(report)!.AsObject();
+        json["Notes"] = JsonSerializer.SerializeToNode(draws.Notes);
+        if (Map.Contacts is { } contacts)
+        {
+            json["Tail"] = JsonSerializer.SerializeToNode(contacts.Tail);
+            json["Hair"] = JsonSerializer.SerializeToNode(contacts.Hair);
+            json["Underwear"] = JsonSerializer.SerializeToNode(contacts.Underwear);
+            json["ContactMethod"] = "Tail and hair use the same inward ray against worn clothing only. Hair may rest on cloth. Underwear details are a subset of the skin total.";
+        }
+        File.WriteAllText(Path.ChangeExtension(path, ".json"), json.ToJsonString(options));
     }
 }

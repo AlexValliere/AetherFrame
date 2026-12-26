@@ -32,16 +32,18 @@ sealed class Engine(string root)
     /// <summary>The file in which the engine says what it does. Engines that run at the same time need one each.</summary>
     public string Log { get; init; } = Path.Combine(root, "benchmark", "aetherframe.log");
 
+    /// <summary>Newer haircuts, gear and dyes need the game's current tables. The last mapping for each path wins.</summary>
+    public static string[] StartFiles() =>
+        [.. Wardrobe.SkeletonTables.Where(t => GameFiles.Read(t) != null).Select(t => $"{t}|{Wardrobe.Vanilla(t)}"),
+         .. GameFiles.DyeTables.Select(t => $"{t}|{Wardrobe.Keep(GameFiles.DyeTable(t), t)}"),
+         .. Rooms.Here.Mappings(Wardrobe.Keep)];
+
     /// <summary>A hidden engine runs on a desktop of its own, where no window shows or takes the keyboard.</summary>
     public void Start(bool hidden = false, int width = 1600, int height = 900)
     {
         Updates.FitEngine(root);
-        // Newer haircuts, gear and dyes need the game's current tables. What is given last counts.
         string files = Path.Combine(Wardrobe.Library, "game", "start.txt");
-        File.WriteAllLines(files,
-            [.. Wardrobe.SkeletonTables.Where(t => GameFiles.Read(t) != null).Select(t => $"{t}|{Wardrobe.Vanilla(t)}"),
-             .. GameFiles.DyeTables.Select(t => $"{t}|{Wardrobe.Keep(GameFiles.DyeTable(t), t)}"),
-             .. Rooms.Here.Mappings(Wardrobe.Keep)]);
+        File.WriteAllLines(files, StartFiles());
         Environment.SetEnvironmentVariable("AETHERFRAME", Environment.ProcessId.ToString());
         Environment.SetEnvironmentVariable("AETHERFRAME_FILES", files);
         Environment.SetEnvironmentVariable("AETHERFRAME_LOG", Log);
@@ -53,8 +55,14 @@ sealed class Engine(string root)
             if (CreateDesktopW(desktop, 0, 0, 0, 0x10000000, 0) == 0) throw new Win32Exception();
             how.Desktop = Marshal.StringToHGlobalUni(desktop);
         }
-        string command = $"\"{Path.Combine(root, "benchmark", "game", "ffxiv_dx11.exe")}\" SYS.Language=1 SYS.Region=2 SYS.Fps=2 SYS.ScreenMode=0 SYS.ScreenWidth={width} SYS.ScreenHeight={height} SYS.IsSndMaster=1 SYS.IsSoundAlways=0 SYS.UiAssetType=0 {Graphics} Bench.CharacterCreation=1";
-        if (!CreateProcessW(null, new StringBuilder(command), 0, 0, false, hidden ? 0x4000 : 0, 0, Path.Combine(root, "benchmark"), how, out var started)) throw new Win32Exception();
+        bool Launch(string path, out Started started)
+        {
+            string command = $"\"{path}\" SYS.Language=1 SYS.Region=2 SYS.Fps=2 SYS.ScreenMode=0 SYS.ScreenWidth={width} SYS.ScreenHeight={height} SYS.IsSndMaster=1 SYS.IsSoundAlways=0 SYS.UiAssetType=0 {Graphics} Bench.CharacterCreation=1";
+            return CreateProcessW(null, new StringBuilder(command), 0, 0, false, hidden ? 0x4000 : 0, 0, Path.Combine(root, "benchmark"), how, out started);
+        }
+        // The extra name can disappear or be blocked between the check and CreateProcess.
+        string program = Updates.EnginePath(root), original = Updates.BenchmarkProgram(root);
+        if (!Launch(program, out var started) && (program == original || !Launch(original, out started))) throw new Win32Exception();
         process = Process.GetProcessById(started.Id);
         process.EnableRaisingEvents = true;
         var current = process;

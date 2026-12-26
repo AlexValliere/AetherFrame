@@ -1,4 +1,6 @@
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace AetherFrame;
 
@@ -31,9 +33,18 @@ public static class Turns
     /// Keeps other runs out of a folder until what this returns is closed, or the program ends. They would give their pictures the same names,
     /// and a sheet is made from the pictures in the folder.
     /// </summary>
-    public static IDisposable Hold(string folder)
+    public static IDisposable Hold(string folder) => Hold(folder, Path.Combine(folder, ".in-use"));
+
+    // Reserve a name before its folder exists. Keep this lock until the job's marker has been acquired.
+    internal static IDisposable Reserve(string folder)
     {
-        try { return new FileStream(Path.Combine(folder, ".in-use"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose); }
+        string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(folder.ToUpperInvariant())));
+        return Hold(folder, Path.Combine(Path.GetTempPath(), $"AetherFrame-{hash}.in-use"));
+    }
+
+    static IDisposable Hold(string folder, string file)
+    {
+        try { return new FileStream(file, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose); }
         catch (IOException e) when ((e.HResult & 0xFFFF) == 32) { throw new IOException($"Another picture run is working in {folder}. Give each run a folder of its own."); }
     }
 }

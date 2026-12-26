@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace AetherFrame;
 
 /// <summary>
-/// The Salon and the Lake: loose files in runtime/rooms, which come with a release and which the engine reads as if they were in the
+/// The Salon, the Lake and the Winter Garden: loose files in runtime/rooms, which come with a release and which the engine reads as if they were in the
 /// benchmark's archives. The few that come from the game's own files, such as shaders, are made here, from this copy's benchmark, at each start.
 /// </summary>
 public sealed class Rooms(string root)
@@ -14,7 +14,7 @@ public sealed class Rooms(string root)
     sealed record Made(string Path, string Template, string Sha256, ShareScenes.Part[] Parts);
 
     /// <summary>The rooms of this version. An update leaves the folders of rooms that it no longer has.</summary>
-    static readonly string[] Names = ["salon", "lake"];
+    static readonly string[] Names = ["salon", "lake", "winter-garden"];
 
     /// <summary>Those of this copy.</summary>
     public static readonly Rooms Here = new(AppContext.BaseDirectory);

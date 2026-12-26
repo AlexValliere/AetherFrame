@@ -18,8 +18,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <format>
 #include <istream>
+#include <iterator>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -77,7 +80,10 @@ static u8 *g_posed;                                         // the skeleton thes
 
 static u8 *poseOf(u8 *skeleton, int partial) { return field<u8 *>(field<u8 *>(skeleton, 0x68) + partial * PARTIAL, 0x140); }
 static int bonesOf(u8 *pose) { u8 *s = pose ? field<u8 *>(pose, 0) : nullptr; return s ? field<int>(s, 0x30) : 0; }
-static const char *nameOf(u8 *pose, int bone) { return reinterpret_cast<const char *>(field<u64>(field<u8 *>(field<u8 *>(pose, 0), 0x28), 16 * bone) & ~1ull); }
+static const char *nameOf(u8 *pose, int bone) {
+    u8 *names = field<u8 *>(field<u8 *>(pose, 0), 0x28);
+    return names ? reinterpret_cast<const char *>(field<u64>(names, 16 * bone) & ~1ull) : nullptr;
+}
 static int parentOf(u8 *pose, int bone) { return field<i16 *>(field<u8 *>(pose, 0), 0x18)[bone]; }
 static Quat &turnIn(u8 *transforms, int bone) { return *reinterpret_cast<Quat *>(transforms + bone * TRANSFORM + 0x10); }
 static Place &placeIn(u8 *transforms, int bone) { return *reinterpret_cast<Place *>(transforms + bone * TRANSFORM); }
@@ -275,6 +281,23 @@ static bool carried(const char *bone, Carried &c) {
     return true;
 }
 
+// Take only the twist about her vertical axis. Projecting the bone's forward axis would include her lean.
+static std::optional<float> heading(Quat turned, Quat turnedAtRest) {
+    Quat r = turned * inverse(turnedAtRest);
+    if (!(r.y * r.y + r.w * r.w >= 0.0001f)) return {};
+    return std::remainder(atan2f(r.y, r.w) * (360.f / 3.14159265f), 360.f);
+}
+
+std::string heading(const std::string &part) {
+    const char *bone = part == "hips" ? "j_kosi" : part == "chest" ? "j_sebo_c" : nullptr;
+    if (!bone) return "error Choose hips or chest for the heading.";
+    Carried c;
+    if (!carried(bone, c)) return std::format("error Cannot find {} on the character's skeleton to measure the turn of the {}.", bone, part);
+    auto angle = heading(c.turned, c.turnedAtRest);
+    if (!angle) return std::format("error Cannot measure the turn of the {} upside down.", part);
+    return std::format("{}", *angle);
+}
+
 bool carry(const char *bone, float (&point)[3]) {
     Carried c;
     if (!carried(bone, c)) return false;
@@ -299,12 +322,44 @@ std::string bones() {
     for (int p = 0; p < field<u16>(s, 0x50); p++)
         if (u8 *pose = poseOf(s, p))
             for (int b = 0, n = bonesOf(pose); b < n; b++)
-                if (const char *name = nameOf(pose, b)) {
+                if (const char *name = nameOf(pose, b); name && *name) {
                     int parent = parentOf(pose, b);
+                    const char *above = parent >= 0 ? nameOf(pose, parent) : nullptr;
                     const float *at = reinterpret_cast<const float *>(field<u8 *>(pose, 0x18) + b * TRANSFORM);
                     char place[64]; sprintf_s(place, ":%.0f,%.0f,%.0f ", at[0] * 100, at[1] * 100, at[2] * 100);
-                    out += std::string(name) + ":" + std::to_string(p) + ":" + (parent >= 0 ? nameOf(pose, parent) : "") + place;
+                    out += std::string(name) + ":" + std::to_string(p) + ":" + (above ? above : "") + place;
                 }
+    return out;
+}
+
+// One line for BoneSnapshot.Parse. The model transforms include physics and turnHung. Like carry(), keep
+// the character's size separate. The default float format round-trips every component back to a float.
+std::string snapshot(float seconds, float length, int motion) {
+    u8 *s = skeleton();
+    if (!s || !bonesOf(poseOf(s, 0))) return {};
+    Place size = field<Place>(s, 0x40);
+    std::string out = std::format("{} {} {}|{} {} {}", seconds, length, motion, size.x, size.y, size.z);
+    for (int p = 0; p < field<u16>(s, 0x50); p++) {
+        u8 *pose = poseOf(s, p);
+        int count = bonesOf(pose);
+        if (!count) continue;
+        u8 *model = field<u8 *>(pose, 0x18);
+        if (!model) return {};
+        for (int b = 0; b < count; b++) {
+            const char *name = nameOf(pose, b);
+            // Keep unnamed joints and their indices so their children still point to the right parent.
+            std::string fallback;
+            if (!name || !name[strspn(name, " \t")]) {
+                fallback = std::format("<unnamed-{}-{}>", p, b);
+                name = fallback.c_str();
+            }
+            if (strpbrk(name, "|\r\n")) return {};
+            Place at = placeIn(model, b), scale = placeIn(model + 0x20, b);
+            Quat q = turnIn(model, b);
+            std::format_to(std::back_inserter(out), "|{} {} {} {} {} {} {} {} {} {} {} {} {} {}", p, b, parentOf(pose, b),
+                           at.x, at.y, at.z, q.x, q.y, q.z, q.w, scale.x, scale.y, scale.z, name);
+        }
+    }
     return out;
 }
 

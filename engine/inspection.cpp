@@ -25,7 +25,7 @@ static std::string error;
 static std::vector<Piece> pieces;
 static std::vector<Vertex> vertices;
 static std::vector<Position> positions;
-static std::vector<uint8_t> sides;
+static std::vector<uint8_t> drawFlags;
 
 struct Recording {
     ComPtr<ID3D11DeviceContext> context;
@@ -42,7 +42,7 @@ void begin(Bind mode) {
     frame = {};
     error.clear();
     pieces.clear();
-    sides.clear();
+    drawFlags.clear();
     active = true;
 }
 
@@ -67,10 +67,10 @@ static uint8_t sidesOf(ID3D11DeviceContext *c) {
 
 // Only capture original positions on request. All draws are read back together in finish().
 static bool prepareBind(ID3D11Device *device, u32 count) {
-    if (!frame.bindVertex) {
+    if (!frame.bindOutput) {
         D3D11_SO_DECLARATION_ENTRY field{0, "BINDPOS", 0, 0, 3, 0};
         UINT stride = sizeof(Position);
-        if (FAILED(device->CreateVertexShader(g_bindPosition, sizeof g_bindPosition, nullptr, &frame.bindVertex)) ||
+        if (FAILED(device->CreateVertexShader(g_bindPosition, sizeof g_bindPosition, nullptr, frame.bindVertex.ReleaseAndGetAddressOf())) ||
             FAILED(device->CreateGeometryShaderWithStreamOutput(g_bindPosition, sizeof g_bindPosition, &field, 1,
                 &stride, 1, D3D11_SO_NO_RASTERIZED_STREAM, nullptr, &frame.bindOutput))) return false;
     }
@@ -120,9 +120,11 @@ void keep(ID3D11DeviceContext *c, ID3D11VertexShader *shader, u32 count,
     }
     if (!error.empty()) return;
     if (!streamOf(device.Get(), count * sizeof(Vertex), frame.draws)) { error = "Cannot allocate the inspection buffer."; return; }
-    const bool captureBind = bindMode == Bind::Body ? surface == Body : bindMode != Bind::None && surface != Other;
+    bool captureBind = bindMode == Bind::Body ? surface == Body :
+                       bindMode == Bind::Every || (bindMode != Bind::None && surface != Other);
     if (captureBind && !prepareBind(device.Get(), count)) {
-        error = "Cannot capture original triangle positions."; return;
+        if (surface != Other) { error = "Cannot capture original triangle positions."; return; }
+        captureBind = false;
     }
     ComPtr<ID3D11GeometryShader> old;
     c->GSGetShader(&old, nullptr, nullptr);
@@ -141,7 +143,8 @@ void keep(ID3D11DeviceContext *c, ID3D11VertexShader *shader, u32 count,
     c->SOSetTargets(0, nullptr, nullptr);
     c->GSSetShader(old.Get(), nullptr, 0);
     pieces.push_back({surface, count});
-    sides.push_back(sidesOf(c));
+    if (bindMode == Bind::Sides || bindMode == Bind::Every) drawFlags.push_back(sidesOf(c));
+    if (bindMode == Bind::Every) drawFlags.push_back(captureBind ? 1 : 0);
     frame.total += count;
 }
 
@@ -181,12 +184,15 @@ bool save(const std::string &path) {
     // AFI2 appends one float3 in native metres per Body vertex, in the same draw and corner order.
     // AFI3 includes original positions for Body, Face and Garment in submission order.
     // AFI4 is AFI3 and one byte per draw at the end, for which of its sides the game shows. Saved AFI3 files have strict readers elsewhere.
-    static constexpr const char *Formats[] = {"AFI1", "AFI2", "AFI3", "AFI4"};
+    // AFI5 puts two bytes per draw directly after the table: sides, then whether its original positions are present.
+    // Only Other draws may lack that block. Positions still follow the posed vertices in draw order.
+    static constexpr const char *Formats[] = {"AFI1", "AFI2", "AFI3", "AFI4", "AFI5"};
     out.write(Formats[static_cast<int>(bindMode)], 4).write(reinterpret_cast<const char *>(&count), 4);
     out.write(reinterpret_cast<const char *>(pieces.data()), count * sizeof(Piece));
+    if (bindMode == Bind::Every) out.write(reinterpret_cast<const char *>(drawFlags.data()), drawFlags.size());
     out.write(reinterpret_cast<const char *>(vertices.data()), vertices.size() * sizeof(Vertex));
     if (!positions.empty()) out.write(reinterpret_cast<const char *>(positions.data()), positions.size() * sizeof(Position));
-    if (bindMode == Bind::Sides) out.write(reinterpret_cast<const char *>(sides.data()), sides.size());
+    if (bindMode == Bind::Sides) out.write(reinterpret_cast<const char *>(drawFlags.data()), drawFlags.size());
     vertices.clear();
     positions.clear();
     return out.good();
