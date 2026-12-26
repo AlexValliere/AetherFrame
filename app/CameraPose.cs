@@ -11,6 +11,8 @@ internal static class Lens
     public const double Usual = .7 * 180 / Math.PI;
     /// <summary>A long one, for proportions as in a photograph.</summary>
     public const double Long = 14;
+    /// <summary>For the whole character with the place around. What is far behind has room in the picture, and is still large.</summary>
+    public const double Around = 33;
     static double Half(double angle) => Math.Tan(angle * Math.PI / 360);
     /// <summary>How many times further away it stands.</summary>
     public static double Further(double angle) => Half(Usual) / Half(angle);

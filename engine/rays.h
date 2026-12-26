@@ -12,7 +12,7 @@ namespace rays {
 struct Frame {                                  // as in rays.hlsl
     float ambient[3][4]{}, ambientColour[3]{}; uint32_t lights = 0;
     struct Light { float place[3], fade, direction[3], inner, colour[3], outer, shadow, scenery, unused[2], inside[3][4]; } light[64]{};
-    uint32_t first[64]{};
+    uint32_t first[128]{};
     float toWorld[3][4]{}; uint32_t place = 0, tick = 0; float narrow = 1; uint32_t unused = 0;      // from places as the camera sees them to places in the world, whether the rays can hit the place there (2: its shadows on the place are wanted too), the frame's number, and how much of its width the sun keeps for the place's shadows
 };
 struct Seen { ID3D11Texture2D *depth, *normal, *surface; float camera[28]; };       // what a camera sees of the character: the last numbers are as in rays.hlsl

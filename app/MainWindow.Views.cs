@@ -284,13 +284,14 @@ public partial class MainWindow
 
     // Those after the feet are in My views, and in the bar only while they are on
     const int Feet = 4;
-    static readonly string[] Nears = ["Full", "Face", "Chest", "Hips", "Feet", "Left foot", "Right foot"], Yaws = ["", "1.5708", "3.4", "4.7124"];
+    static readonly string[] Nears = ["Full", "Face", "Chest", "Hips", "Feet", "Left foot", "Right foot", "Wide"], Yaws = ["", "1.5708", "3.4", "4.7124"];
     int side, near, viewed;
     bool? longLens;                     // whether someone chose the long lens. Until then each view has its own
     (int Side, int Near)? marked;       // the view that was chosen, until someone turns the camera
     CameraPose? settled;                // where the camera is then
 
-    bool Sitting => Motions.SelectedItem is Motion { Kind: "Sitting" };
+    /// <summary>Seated, all of the character is lower, and the camera goes along.</summary>
+    bool Sinks(Shot shot) => !shot.Stays && Motions.SelectedItem is Motion { Kind: "Sitting" };
 
     static Shot ShotOf(int part) => Lists.Shots.First(s => s.Name == Nears[part]);
     double? LensOf(Shot shot) => longLens switch { true => shot.Lens ?? Lens.Long, false => null, _ => shot.Lens };
@@ -302,7 +303,7 @@ public partial class MainWindow
         string[] shot = chosen.View.Split(' ');
         if (from > 0) shot[0] = Yaws[from];
         string view = preview != null && part == 0 ? RacePreview.FullView(shot[0]) : string.Join(' ', shot);
-        string along = chosen.Along != "" ? $" follow {chosen.Along}" : Sitting ? " follow" : "";       // seated, all of her is lower
+        string along = chosen.Along != "" ? $" follow {chosen.Along}" : Sinks(chosen) ? " follow" : "";
         Send(Lens.Through("view " + view + along, LensOf(chosen)));
         Mark((from, part));
     }
@@ -310,7 +311,7 @@ public partial class MainWindow
     /// <summary>The same view through the long lens or the usual one, from as far away as shows as much.</summary>
     void TakeLens(bool longer)
     {
-        // Only the views of a foot have it by themselves. Without it they stay so, and elsewhere there is nothing to remember
+        // Only the views of a foot, and Wide, have a lens by themselves. Without it they stay so, and elsewhere there is nothing to remember
         longLens = longer ? true : ShotOf(near).Lens != null ? false : null;
         Send(longer ? FormattableString.Invariant($"lens {Lens.Long * Math.PI / 180:R}") : "lens");
         settled = null;         // it is the same view, so the bar goes on naming it
@@ -357,7 +358,7 @@ public partial class MainWindow
     async void OnMyViews(object sender, RoutedEventArgs e)
     {
         bool longer;
-        try { longer = CameraPose.Read(await Ask("camera")).Lens < Lens.Usual - 1; }
+        try { longer = CameraPose.Read(await Ask("camera")).Lens is { } lens && lens < Lens.Usual - 1 && Math.Abs(lens - Lens.Around) > .1; }
         catch (Exception ex) when (ex is IOException or TimeoutException or InvalidDataException or ArgumentException or FormatException) { return; }       // the engine is gone
         if (!ready || working) return;
         var shoulders = Lists.Shots.First(s => s.Name == "Shoulders");
@@ -366,6 +367,7 @@ public partial class MainWindow
         {
             Item("Left foot", () => ShowSide(side, Feet + 1), Foot), Item("Right foot", () => ShowSide(side, Feet + 2), Foot),
             Item("Shoulders", () => { Send(Lens.Through("view " + shoulders.View, LensOf(shoulders))); Mark(null); }),
+            Item("Wide", () => ShowSide(side, Feet + 3), "The whole character with much of the place around. Front, Left, Back and Right keep it"),
             new Separator(),
             Item("Long lens", () => TakeLens(!longer), "Shows as much from further away. What is near the camera, such as the tip of a shoe, then isn't drawn larger than the rest", longer),
         };

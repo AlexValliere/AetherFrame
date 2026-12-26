@@ -1052,7 +1052,7 @@ public partial class MainWindow : Window
 
     // ---- scene ----------------------------------------------------------------------
 
-    static readonly string[] Favourites = ["Winter Garden", "Lake", "Salon", "Studio", "New Gridania", "Tuliyollal", "Old Sharlayan", "Urqopacha", "Yak T'el", "Kozama'uka"];
+    static readonly string[] Favourites = ["Winter Garden", "Eclipse", "Lake", "Salon", "Studio", "New Gridania", "Tuliyollal", "Old Sharlayan", "Urqopacha", "Yak T'el", "Kozama'uka"];
     bool pictured;              // the places' pictures are being read, or have been
 
     /// <summary>Six places in sight: the favourites, and where she is.</summary>
@@ -1098,9 +1098,10 @@ public partial class MainWindow : Window
     {
         resume = saved.Resume = null;       // another place, so not that view
         StayHere();
+        bool another = home.Name != chosen.Name;
         (home, saved.Place, sky) = (chosen, chosen.Name, weather);
-        // It has a few good sides, and another angle of the light would show none of them. Undo brings back the angle that was there.
-        if (quiet == 0 && chosen.Set is { } set && set.Behind.All(b => b.Turn != (int)Math.Round(Turn.Value) % 360)) Turn.Value = set.Behind[0].Turn;
+        // It has a few good sides, begins with the best, and another angle of the light would show none of them. Undo brings back the angle that was there.
+        if (quiet == 0 && chosen.Set is { } set && (another || set.Behind.All(b => b.Turn != (int)Math.Round(Turn.Value) % 360))) Turn.Value = set.Behind[0].Turn;
         _ = Go(chosen);
         Save();
         ShowState();
@@ -1139,7 +1140,7 @@ public partial class MainWindow : Window
         if (next.Name != "Stripes") PauseSweep();
         if (!ready) return false;
         int mine = ++going, start = starts;
-        if (there) Message.Text = $"Loading {(next.Name is "Studio" or "Salon" or "Lake" or "Winter Garden" ? "the " : "")}{next.Name}…";
+        if (there) Message.Text = $"Loading {(next.Name is "Studio" or "Salon" or "Lake" or "Winter Garden" or "Eclipse" ? "the " : "")}{next.Name}…";
         if (next.Set is { } set) engine.Send(set.Ground);
         SendExtras();
         await engine.Ask("scene " + (spot == "" ? next.Place : $"{spot} {next.Place.Split(' ', 5)[4]}"));
@@ -1210,7 +1211,7 @@ public partial class MainWindow : Window
         ShowPaused(false);
         ShowMarks();
         Track();
-        if (marked is { } view && settled is { } camera && camera.Follow != Sitting) ShowSide(view.Side, view.Near);
+        if (marked is { } view && settled is { } camera && camera.Follow != Sinks(ShotOf(view.Near))) ShowSide(view.Side, view.Near);
     }
 
     /// <summary>Plays the animation with this number, also when it is the one that is chosen already.</summary>

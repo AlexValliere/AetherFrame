@@ -15,7 +15,7 @@
 
 namespace ground {
 
-static std::mutex g_lock; static float g_at[3]{}; static float g_half = 8; static rays::Frame g_lights;
+static std::mutex g_lock; static float g_at[3]{}; static float g_half = 8, g_open = 0; static rays::Frame g_lights;
 void standing(float x, float y, float z) { std::lock_guard l(g_lock); g_at[0] = x; g_at[1] = y; g_at[2] = z; }
 
 struct Picture { ComPtr<ID3D11Texture2D> all; ComPtr<ID3D11ShaderResourceView> read; ComPtr<ID3D11UnorderedAccessView> write; };
@@ -80,7 +80,7 @@ Found find(ID3D11Device *device, ID3D11DeviceContext *context, const Under &unde
         for (auto *p : {&facing, &once, &all, &light}) *p = make(device, width, height, DXGI_FORMAT_R16G16B16A16_FLOAT);
     }
     if (!places.write || !light.write) { width = 0; return {}; }
-    float at[3], half; rays::Frame lights; { std::lock_guard l(g_lock); memcpy(at, g_at, sizeof at); half = g_half; lights = g_lights; }
+    float at[3], half, open; rays::Frame lights; { std::lock_guard l(g_lock); memcpy(at, g_at, sizeof at); half = g_half; open = g_open; lights = g_lights; }
 
     ComPtr<ID3D11ShaderResourceView> depth, marks; D3D11_SHADER_RESOURCE_VIEW_DESC v{DXGI_FORMAT_R24_UNORM_X8_TYPELESS, D3D11_SRV_DIMENSION_TEXTURE2D}; v.Texture2D.MipLevels = 1;
     device->CreateShaderResourceView(under.depth, &v, &depth); v.Format = DXGI_FORMAT_X24_TYPELESS_G8_UINT; device->CreateShaderResourceView(under.depth, &v, &marks);
@@ -91,7 +91,7 @@ Found find(ID3D11Device *device, ID3D11DeviceContext *context, const Under &unde
         c->CSSetShader(shader, nullptr, 0); c->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
     };
     auto begin = [&] {
-        D3D11_MAPPED_SUBRESOURCE m; float now[12] = {static_cast<float>(width), static_cast<float>(height), at[1], half, at[0], at[1], at[2], 7, careful ? 64.f : 12.f, under.place && under.common ? 1.f : 0.f};
+        D3D11_MAPPED_SUBRESOURCE m; float now[12] = {static_cast<float>(width), static_cast<float>(height), at[1], half, at[0], at[1], at[2], 7, careful ? 64.f : 12.f, under.place && under.common ? 1.f : 0.f, open};
         if (SUCCEEDED(c->Map(numbers.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { memcpy(m.pData, now, sizeof now); c->Unmap(numbers.Get(), 0); }
         ID3D11Buffer *constants[3] = {numbers.Get(), under.camera, under.common}; c->CSSetConstantBuffers(0, 3, constants);
         ID3D11SamplerState *samplers[2] = {smooth.Get(), again.Get()}; c->CSSetSamplers(0, 2, samplers);
@@ -113,16 +113,18 @@ Found find(ID3D11Device *device, ID3D11DeviceContext *context, const Under &unde
     return found;
 }
 
-// ground <half the width of the floor's picture> <light from all around: r g b> then for each light: <0 a sheet, 1 a disc, 2 a ring> <middle: x y z> <one side: x y z> <the other: x y z> <r g b>
+// ground [open] <half the width of the floor's picture> <light from all around: r g b> then for each light: <0 a sheet, 1 a disc, 2 a ring> <middle: x y z> <one side: x y z> <the other: x y z> <r g b>
+// open: the picture holds the whole floor, and this is how far from the middle it is as fine as can be.
 std::string command(std::istream &in) {
-    float half; rays::Frame lights;
-    if (!(in >> half >> lights.ambientColour[0] >> lights.ambientColour[1] >> lights.ambientColour[2]) || !(half > .1f && half < 1000)) return "error invalid ground";
+    float half, open = 0; rays::Frame lights; std::string first; in >> first;
+    if (first == "open") { in >> open; half = 2 * open; } else half = strtof(first.c_str(), nullptr);
+    if (!(in >> lights.ambientColour[0] >> lights.ambientColour[1] >> lights.ambientColour[2]) || !(half > .1f && half < 1000)) return "error invalid ground";
     for (float kind; in >> kind;) {
         if (lights.lights == 8) return "error too many lights";
         auto &l = lights.light[lights.lights++]; l.fade = kind;
         for (float *three : {l.place, l.direction, l.inside[0], l.colour}) for (int i = 0; i < 3; i++) if (!(in >> three[i]) || !std::isfinite(three[i])) return "error invalid ground";
     }
-    std::lock_guard l(g_lock); g_half = half; g_lights = lights;
+    std::lock_guard l(g_lock); g_half = half; g_open = open; g_lights = lights;
     return "ok";
 }
 

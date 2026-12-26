@@ -22,8 +22,10 @@ static class Pictures
         Check jobs.json in <folder> before using a job. Waiting or skipped folders can still hold
         old pictures. --list-meshes leaves pictures alone.
 
-          --showcase                 pictures to show a finished outfit with: in the Winter Garden, through a camera's lens,
-                                     at twice the size, standing, from the front, half from each side, from the back, and closer.
+          --showcase [<place>]       pictures to show a finished outfit with: in the Winter Garden, or under the Eclipse
+                                     with --showcase Eclipse, through a camera's lens, at twice the size, standing,
+                                     from the front, half from each side, from the back, and closer.
+                                     The Eclipse has one more, from further away, with the whole ring.
                                      --place, --moments, --views, --lens, --render-scale and --landscape still choose something else.
           --design <name>            also wears a design saved in the studio
           --character <name>         a character from the studio's Character list, or a saved file, as in FFXIV_CHARA_07
@@ -63,14 +65,16 @@ static class Pictures
                                      Sheets say which frame each picture shows.
           --frames <first> <last>    inspect consecutive frames, inclusive, of each named animation in --moments
           --views <view>...          front, left, back, right or an angle,
-                                     with Face, Shoulders, Chest, Hips or Feet to come closer, as in "back hips", or "@Saved camera".
+                                     with Face, Shoulders, Chest, Hips or Feet to come closer, as in "back hips",
+                                     with Wide to see the place around, as in "front wide", or "@Saved camera".
                                      End a view with "with chest" or "with hips" to turn with the character, as in "front Shoulders with chest".
                                      Use this in dances, in Run left and Run right, or to check a strap or neckline.
                                      Left foot or Right foot stays on that shoe in every pose, as in "90 left foot"
           --camera <values>          yaw pitch distance x y z [follow] in degrees and mm. Replaces --views.
                                      With follow left foot, x y z is a point of the resting model: left, up, forward.
           --lens <degrees>           a longer lens from further away, which shows as much. The near end of a shoe is then
-                                     drawn about as large as its far end. The usual one is 40, and the foot views have 14
+                                     drawn about as large as its far end. The usual one is 40, the foot views have 14,
+                                     and Wide has 33
           --landscape                take 16:9 pictures, 1280 × 720
           --render-scale <1|2|3>     render at a multiple of the native width and height, keeping the camera fixed
           --layers <id> <id>         measure two garment islands, including hidden faces, using IDs from --list-meshes
@@ -554,7 +558,7 @@ static class Pictures
     /// <summary>Checks one line and prepares its runs. Mesh lists only need the deferred output step.</summary>
     static IEnumerable<Plan> Prepare(JobList.Job job, Batch batch, PictureNotes notes, PictureComparison? comparison, List<Action> outputs)
     {
-        string[] words = job.Words;
+        string[] words = JobList.Placed(job.Words);
         Given = Unspoken();
         string option = "";
         HashSet<string> said = [];
@@ -581,10 +585,13 @@ static class Pictures
         if ((comparison != null || said.Contains("comparison-masks")) && said.Overlaps(["before", "regression", "list-meshes"]))
             throw new ArgumentException("Take one set of pictures with --compare-with or --comparison-masks. Run --before, --regression or --list-meshes separately.");
         if (Given["every-option"].Length > 1) throw new ArgumentException("--every-option takes no arguments.");
-        if (Given["showcase"].Length > 1) throw new ArgumentException("--showcase takes no arguments.");
         if (Given["showcase"].Length > 0)
+        {
             foreach (var (name, usual) in Showcase)
                 if (!said.Contains(name) && !(name == "place" && said.Contains("sweep"))) Given[name] = usual;       // a sweep has a place of its own
+            var shown = Scenes.Places.FirstOrDefault(s => Given["place"].Contains(s.Name, StringComparer.OrdinalIgnoreCase));
+            if (!said.Contains("views") && shown is { Set.Wide: true }) Given["views"] = ["front wide", .. Given["views"]];
+        }
         RenderScale = Given["render-scale"] switch
         {
             ["1"] => 1,
@@ -790,7 +797,8 @@ static class Pictures
         string yaw = (angle * Math.PI / 180).ToString("R", CultureInfo.InvariantCulture);
         if (wearer != 0 && shot is ("" or "Full"))
             return Lens.Through("view " + RacePreview.FullView(yaw, wearer), lens ?? usual);
-        return Lens.Through($"view {yaw} {string.Join(' ', view[1..])} follow {near?.Along}".TrimEnd(), lens ?? near?.Lens ?? usual);
+        string along = near is { Stays: true } ? "" : $" follow {near?.Along}";
+        return Lens.Through($"view {yaw} {string.Join(' ', view[1..])}{along}".TrimEnd(), lens ?? near?.Lens ?? usual);
     }
 
     /// <summary>The slots of the packages that a run is about, as in sho. A design's own outfits only count without any.</summary>

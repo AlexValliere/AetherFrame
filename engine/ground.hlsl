@@ -2,7 +2,7 @@
 //   floor     where each point of the picture meets the floor, which way the floor faces there, and how rough it is
 //   mirror    what the floor reflects, from the picture with everything upside down under it
 //   joined    the same without noise. darker: the same for the character's shadow, from light.hlsl
-cbuffer Numbers : register(b0) { float2 Size; float Height, Half; float4 Middle; float Taps, Lit; float2 Unused; }      // Taps: how many directions a point looks in. Lit: whether the scenery has light of its own. Height: the floor's. Half: of the width of the floor's picture. Middle: where the character stands, and how far around the shadow is looked for
+cbuffer Numbers : register(b0) { float2 Size; float Height, Half; float4 Middle; float Taps, Lit, Open, Unused; }      // Taps: how many directions a point looks in. Lit: whether the scenery has light of its own. Height: the floor's. Half: of the width of the floor's picture. Open: over 0 if that picture holds the whole floor: as far as this from the middle as it is, and coarser and coarser from there. Middle: where the character stands, and how far around the shadow is looked for
 cbuffer Camera : register(b1) { row_major float3x4 View, InvView; row_major float4x4 ViewProj, InvViewProj, InvProj, Proj; }
 Texture2D<float4> A : register(t0), B : register(t1), C : register(t2), Place : register(t5);         // Place: the light of the scenery alone, where it has its own. Not flipped
 Texture2D<float> Depth : register(t3); Texture2D<uint2> Marks : register(t4);           // of the picture with the character upside down. It is flipped left to right
@@ -23,11 +23,17 @@ float2 seen(float3 p) { float4 c = mul(Proj, float4(p, 1)); return c.w > .01 ? c
 [numthreads(8, 8, 1)] void floor_(uint2 p : SV_DispatchThreadID) {
     float3 v = through((p + .5) / Size); float drop = dot(v, up()), t = level() / drop;
     Out[p] = float4(0, 0, 0, -1); Out2[p] = float4(up(), 1);
-    if (!(t > 0) || t * length(v) > 80) return;
+    if (!(t > 0) || t * length(v) > (Open > 0 ? 120 : 80)) return;
     float3 at = v * t, w = mul(InvView, float4(at, 1)), next = through((p + float2(1.5, .5)) / Size);
     float wide = length(at) * length(next / length(next) - v / length(v)) / max(.15, abs(drop) / length(v));                 // of the picture's point on the floor
     uint tw, th, levels; C.GetDimensions(0, tw, th, levels);
-    float2 on = w.xz; if (any(abs(on) > Half)) on.x += Half * 7 / 9;                        // as in tools/showcase/floor.hlsl
+    float2 on = w.xz;                                                                       // as in tools/showcase/floor.hlsl
+    if (Open > 0) {
+        float2 off = max(abs(on), Open), part = Open / off;
+        if (abs(on.x) > Open) on.x = sign(on.x) * Open * (2 - part.x);
+        if (abs(on.y) > Open) on.y = sign(on.y) * Open * (2 - part.y);
+        wide *= max(part.x, part.y) * max(part.x, part.y);
+    } else if (any(abs(on) > Half)) on.x += Half * 7 / 9;
     float4 s = C.SampleLevel(Again, on / (2 * Half) + .5, max(0, log2(wide * tw / (2 * Half))));
     float2 lean = (s.xy * 2 - 1) / 16;                                                      // a floor leans so little that the picture's steps would be too coarse
     Out[p] = float4(at, distance(w.xz, Middle.xz) < Middle.w ? 1 : .5);

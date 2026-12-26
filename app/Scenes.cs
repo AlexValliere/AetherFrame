@@ -11,6 +11,9 @@ public record Scene(string Name, string Place, PhotoSet? Set = null);
 /// <param name="Behind">What can be behind the character, and how far everything is turned for it.</param>
 public sealed record PhotoSet(double Front, string Ground, string Photo, params (int Turn, string Name)[] Behind)
 {
+    /// <summary>What is behind the character is so large that --showcase takes a picture from further away, too.</summary>
+    public bool Wide { get; init; }
+
     /// <summary>How far everything has to turn, in degrees, so that a camera at this angle has the best side behind the character and the light beside itself.</summary>
     public double Facing(double angle) => Front - angle;
 
@@ -47,10 +50,15 @@ static class Scenes
     /// <summary>Position, facing and level of each place. The heights are measured to the ground one sees. What the game takes for solid is 32 mm higher in Yak T'el and 10 mm in the Dark ruins.</summary>
     public static readonly Scene[] Places =
     [
-        .. Shipped(new Scene("Winter Garden", "0 0 0 -0.2617994 ffxiv/zon_z1/chr/glas/level/glas", new(15,
-            "ground 8.1 0.35 0.4 0.5 0 -3 3 3 0.8 0 0.8 0 1 0 5 4 3",
-            "photo 1.4 0.55 0.15 0.06 1.15 1.05 1 1 1 0 0 0 0.28 0 1",
-            (0, "Garden"), (90, "Windows"), (180, "Doors")))),
+        .. Shipped(
+            new Scene("Winter Garden", "0 0 0 -0.2617994 ffxiv/zon_z1/chr/glas/level/glas", new(15,
+                "ground 8.1 0.35 0.4 0.5 0 -3 3 3 0.8 0 0.8 0 1 0 5 4 3",
+                "photo 1.4 0.55 0.15 0.06 1.15 1.05 1 1 1 0 0 0 0.28 0 1",
+                (0, "Garden"), (90, "Windows"), (180, "Doors"))),
+            new("Eclipse", "0 0 0 0 ffxiv/zon_z1/chr/ecli/level/ecli", new(15,
+                "ground open 5 0.06 0.08 0.11 2 -1.967 2.8 -7.341 2.434 0 -0.652 0 2.52 0 6 4.6 3.2 0 -2.6 3.2 2.03 0.43 0 0.34 0 0.55 0 20 18 16",
+                "photo 2 0.55 0.12 0.05 1.06 1.1 1 1 1 0 0.0008 0.0025 0.24 0 1",
+                (0, "Eclipse"), (90, "Stones"), (180, "Dawn")) { Wide = true })),
         new("Studio", "0 0 0 0 ffxiv/zon_z1/chr/room/level/room"),
         new("Stripes", "0 0 0 0 ffxiv/zon_z1/chr/bars/level/room"),
         .. Shipped(

@@ -1,3 +1,9 @@
+1.8
+Eclipse, a new place under Scene: a black, wet stage under a ring of light, with petals and mist.
+Wide, in My views, looks from further away, with more of the place around the character.
+Very detailed outfits now keep all their shadows and reflections. Before, some parts had none.
+pictures.cmd: --showcase Eclipse takes the pictures of a finished outfit there. Wide works with --views.
+
 1.7
 Winter Garden, a new place under Scene: a glass house at dusk, with a camera's lens and a soft background.
 Gaps between pieces, in Check fit, finds skin between edges that should meet, from all sides.

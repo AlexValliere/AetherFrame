@@ -129,6 +129,16 @@ internal sealed class JobList
         return list;
     }
 
+    /// <summary>--showcase Eclipse is --showcase --place Eclipse, so that a line can choose another place.</summary>
+    /// <param name="place">Whether that place counts. A sweep has one of its own.</param>
+    internal static string[] Placed(string[] words, bool place = true)
+    {
+        int at = Array.FindIndex(words, w => w.Equals("--showcase", StringComparison.OrdinalIgnoreCase)) + 1;
+        if (at == 0 || at == words.Length || words[at].StartsWith("--")) return words;
+        if (at + 1 < words.Length && !words[at + 1].StartsWith("--")) throw new ArgumentException("--showcase takes one place. Put a name of several words in quotes, as in --showcase \"Winter Garden\".");
+        return place ? [.. words[..at], "--place", .. words[at..]] : [.. words[..at], .. words[(at + 1)..]];
+    }
+
     internal static JobList Parse(string[] common, string[] lines)
     {
         static int Options(string[] words) => Array.FindIndex(words, w => w.StartsWith("--")) is >= 0 and var i ? i : words.Length;
@@ -165,9 +175,10 @@ internal sealed class JobList
                 foreach (string flag in new[] { "--check", "--keep-going", "--compare-with", "--only", "--go-on" })
                     if (line.Contains(flag, StringComparer.OrdinalIgnoreCase)) throw new ArgumentException($"Give {flag} on the command line for the whole job list.");
                 bool first = Flag(ref line, "--first");
+                line = Placed(line);
                 // An option that the line gives again is left out of the common ones, with its values.
                 bool kept = true;
-                string[] rest = [.. common[cut..].Where(w => w.StartsWith("--") ? kept = !line.Skip(own).Contains(w, StringComparer.OrdinalIgnoreCase) : kept)];
+                string[] rest = [.. Placed(common, !line.Contains("--sweep", StringComparer.OrdinalIgnoreCase))[cut..].Where(w => w.StartsWith("--") ? kept = !line.Skip(own).Contains(w, StringComparer.OrdinalIgnoreCase) : kept)];
                 list.Jobs.Add(new(name, [Path.Combine(common[0], name), .. own > 1 ? line[1..own] : common[1..cut], .. rest, .. line[own..]], i + 1, first));
             }
             catch (ArgumentException e)

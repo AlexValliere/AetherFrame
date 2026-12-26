@@ -17,8 +17,9 @@
 
 namespace rays {
 
-static constexpr u32 CORNERS = 1500000, PIECES = 64, TILE = 512, TILES = 8, FRAMES = 3;
+static constexpr u32 ROOM = 1500000, MOST = 12000000, PIECES = 128, TILE = 512, TILES = 8, AGAIN = 64, FRAMES = 3;       // ROOM: corners there is room for at first, which is enough for most outfits. MOST: when an outfit has more. AGAIN: frames until a tile is drawn anew, no more than the shortest picture takes
 struct Corner { float place[3], normal[3], uv[2]; };
+static_assert(sizeof Frame::first == PIECES * sizeof(u32));
 
 ID3D11Device *g_11;
 ComPtr<ID3D11DeviceContext4> g_11context;
@@ -31,7 +32,9 @@ static ComPtr<ID3D11Texture2D> g_tiles[2]; static ComPtr<ID3D11RenderTargetView>
 static u64 g_drawn[PIECES]; static u32 g_next;          // what is in each tile, and the next to refresh
 static ComPtr<ID3D11RasterizerState> g_bothSides;
 static std::vector<u32> g_first;                // of each piece this frame
-static u32 g_used; static size_t g_built;          // pieces the rays can hit
+static u32 g_used; static size_t g_built = ~size_t(0);          // pieces the rays can hit, if they were asked in this frame
+static u32 g_room, g_limit = MOST;              // corners there is room for, and can be at most
+static u32 g_met, g_metPieces; static bool g_left, g_told;          // corners and pieces the character has in this frame, whether one had no room, and whether the log says so
 
 static constexpr char UNWRAP[] = R"(
     struct Corner {
@@ -94,7 +97,7 @@ ComPtr<ID3D11Texture2D> sharedPicture(u32 width, u32 height, DXGI_FORMAT format)
 ComPtr<ID3D12Device5> g_12; ComPtr<ID3D12CommandQueue> g_queue;
 static ComPtr<ID3D12CommandAllocator> g_allocators[FRAMES]; static ComPtr<ID3D12GraphicsCommandList4> g_list;
 static ComPtr<ID3D12RootSignature> g_layout; static ComPtr<ID3D12PipelineState> g_program;
-ComPtr<ID3D12Resource> g_corners12, g_tiles12[2], g_whole; static ComPtr<ID3D12Resource> g_body, g_room, g_numbers[FRAMES], g_instance;
+ComPtr<ID3D12Resource> g_corners12, g_tiles12[2], g_whole; static ComPtr<ID3D12Resource> g_body, g_work, g_numbers[FRAMES], g_instance;         // g_work: for building structures
 static ComPtr<ID3D12DescriptorHeap> g_views;
 ComPtr<ID3D11Fence> g_fence11; ComPtr<ID3D12Fence> g_fence12; u64 g_turn; static u64 g_done[FRAMES];
 
@@ -121,10 +124,10 @@ static D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs(const std::ve
     return in;
 }
 
-static D3D12_RAYTRACING_GEOMETRY_DESC describe(u32 first, u32 count) {
+static D3D12_RAYTRACING_GEOMETRY_DESC describe(ID3D12Resource *corners, u32 first, u32 count) {
     D3D12_RAYTRACING_GEOMETRY_DESC g{D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES, D3D12_RAYTRACING_GEOMETRY_FLAG_NO_DUPLICATE_ANYHIT_INVOCATION};
     g.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT; g.Triangles.VertexCount = count;
-    g.Triangles.VertexBuffer = {g_corners12->GetGPUVirtualAddress() + first * sizeof(Corner), sizeof(Corner)};
+    g.Triangles.VertexBuffer = {corners->GetGPUVirtualAddress() + first * sizeof(Corner), sizeof(Corner)};
     return g;
 }
 
@@ -140,6 +143,26 @@ bool report(const char *call, HRESULT result) {
     return false;
 }
 
+// Makes room for a character with this many corners. The card must be done with the old room, which stays if there is no memory for the new one.
+static bool room(u32 corners) {
+    ComPtr<ID3D11Buffer> kept; ComPtr<ID3D12Resource> kept12;
+    D3D11_BUFFER_DESC b{corners * static_cast<u32>(sizeof(Corner)), D3D11_USAGE_DEFAULT, D3D11_BIND_STREAM_OUTPUT | D3D11_BIND_VERTEX_BUFFER, 0, D3D11_RESOURCE_MISC_SHARED};
+    if (FAILED(g_11->CreateBuffer(&b, nullptr, &kept)) || FAILED(g_12->OpenSharedHandle(shared(kept.Get()), IID_PPV_ARGS(&kept12)))) return false;
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO size, wholeSize;
+    std::vector<D3D12_RAYTRACING_GEOMETRY_DESC> most(PIECES, describe(kept12.Get(), 0, corners / PIECES / 3 * 3));
+    auto in = inputs(most), whole = wholeInputs();
+    g_12->GetRaytracingAccelerationStructurePrebuildInfo(&in, &size); g_12->GetRaytracingAccelerationStructurePrebuildInfo(&whole, &wholeSize);
+    auto body = buffer(size.ResultDataMaxSizeInBytes * 5 / 4, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+    auto work = buffer(std::max(size.ScratchDataSizeInBytes * 5 / 4, wholeSize.ScratchDataSizeInBytes), D3D12_HEAP_TYPE_DEFAULT);
+    if (!body || !work) return false;
+    D3D12_RAYTRACING_INSTANCE_DESC *one; if (FAILED(g_instance->Map(0, nullptr, reinterpret_cast<void **>(&one)))) return false;
+    *one = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}}; one->InstanceMask = 0xFF; one->Flags = D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE;
+    one->AccelerationStructure = body->GetGPUVirtualAddress();
+    g_instance->Unmap(0, nullptr);
+    g_corners = kept; g_corners12 = kept12; g_body = body; g_work = work; g_room = corners;
+    return true;
+}
+
 static bool start() {
     ComPtr<ID3D11Device5> device; TRY(g_11->QueryInterface(IID_PPV_ARGS(&device)));
     ComPtr<ID3D11DeviceContext> context; g_11->GetImmediateContext(&context); TRY(context.As(&g_11context));
@@ -152,11 +175,8 @@ static bool start() {
     HANDLE handle; TRY(g_fence11->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, &handle));
     TRY(g_12->OpenSharedHandle(handle, IID_PPV_ARGS(&g_fence12))); CloseHandle(handle);
 
-    D3D11_BUFFER_DESC b{CORNERS * sizeof(Corner), D3D11_USAGE_DEFAULT, D3D11_BIND_STREAM_OUTPUT | D3D11_BIND_VERTEX_BUFFER, 0, D3D11_RESOURCE_MISC_SHARED};
-    TRY(g_11->CreateBuffer(&b, nullptr, &g_corners));
-    TRY(g_12->OpenSharedHandle(shared(g_corners.Get()), IID_PPV_ARGS(&g_corners12)));
     for (int i : {0, 1}) {
-        g_tiles[i] = sharedPicture(TILE * TILES, TILE * TILES, DXGI_FORMAT_B8G8R8A8_UNORM);
+        g_tiles[i] = sharedPicture(TILE * TILES, PIECES / TILES * TILE, DXGI_FORMAT_B8G8R8A8_UNORM);
         TRY(g_11->CreateRenderTargetView(g_tiles[i].Get(), nullptr, &g_tilesTarget[i]));
         TRY(g_12->OpenSharedHandle(shared(g_tiles[i].Get()), IID_PPV_ARGS(&g_tiles12[i])));
     }
@@ -185,19 +205,11 @@ static bool start() {
     D3D12_COMPUTE_PIPELINE_STATE_DESC c{g_layout.Get(), {g_rays, sizeof g_rays}}; TRY(g_12->CreateComputePipelineState(&c, IID_PPV_ARGS(&g_program)));
     D3D12_DESCRIPTOR_HEAP_DESC h{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, SHOWN * static_cast<UINT>(std::size(g_seen)), D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE}; TRY(g_12->CreateDescriptorHeap(&h, IID_PPV_ARGS(&g_views)));
 
-    // room for the biggest character
     g_instance = buffer(sizeof(D3D12_RAYTRACING_INSTANCE_DESC), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
-    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO size, wholeSize;
-    std::vector<D3D12_RAYTRACING_GEOMETRY_DESC> most(PIECES, describe(0, CORNERS / PIECES / 3 * 3));
-    auto in = inputs(most), whole = wholeInputs();
-    g_12->GetRaytracingAccelerationStructurePrebuildInfo(&in, &size); g_12->GetRaytracingAccelerationStructurePrebuildInfo(&whole, &wholeSize);
-    auto structure = [](u64 bytes) { return buffer(bytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE); };
-    g_body = structure(size.ResultDataMaxSizeInBytes * 5 / 4); g_whole = structure(wholeSize.ResultDataMaxSizeInBytes);
-    g_room = buffer(std::max(size.ScratchDataSizeInBytes * 5 / 4, wholeSize.ScratchDataSizeInBytes), D3D12_HEAP_TYPE_DEFAULT);
-    D3D12_RAYTRACING_INSTANCE_DESC *one; g_instance->Map(0, nullptr, reinterpret_cast<void **>(&one));
-    *one = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}}; one->InstanceMask = 0xFF; one->Flags = D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE;
-    one->AccelerationStructure = g_body->GetGPUVirtualAddress();
-    g_instance->Unmap(0, nullptr);
+    if (!g_instance) return report("room for the character", E_OUTOFMEMORY);
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO size; auto whole = wholeInputs(); g_12->GetRaytracingAccelerationStructurePrebuildInfo(&whole, &size);
+    g_whole = buffer(size.ResultDataMaxSizeInBytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+    if (!g_whole || !room(ROOM)) return report("room for the character", E_OUTOFMEMORY);
     return true;
 }
 
@@ -232,7 +244,9 @@ bool drawn() { return !g_first.empty(); }
 
 // Keeps the posed triangles of each piece, and now and then its colours, drawn flat in its own tile.
 bool piece(ID3D11Device *device, ID3D11DeviceContext *c, ID3D11VertexShader *vertex, u32 count, bool garment, bool clear, const std::function<void()> &draw) {
-    if (!ready(device) || g_first.size() == PIECES || g_used + count > CORNERS) return false;
+    if (!ready(device)) return false;
+    g_met += count; g_metPieces++;
+    if (g_first.size() == PIECES || g_used + count > g_room) { g_left = true; return false; }
 
     static constexpr GUID KEEP{0xae7e4f4a, 4, 1, {}};
     ComPtr<ID3D11GeometryShader> keep; UINT size = sizeof(void *);
@@ -250,7 +264,7 @@ bool piece(ID3D11Device *device, ID3D11DeviceContext *c, ID3D11VertexShader *ver
 
     ID3D11ShaderResourceView *pictures[8]; c->PSGetShaderResources(0, 8, pictures); u64 known = count * 2 + clear;
     for (auto *p : pictures) { known = known * 31 + reinterpret_cast<u64>(p); if (p) p->Release(); }
-    if (g_drawn[tile] != known || g_next == tile) {
+    if (g_drawn[tile] != known || g_next == tile % AGAIN) {
         ComPtr<ID3D11RenderTargetView> targets[8]; ComPtr<ID3D11DepthStencilView> depth; ComPtr<ID3D11RasterizerState> sides; ComPtr<ID3D11BlendState> blend;
         D3D11_VIEWPORT ports[16]; UINT portCount = 16, mask; float factor[4], none[4]{};
         c->OMGetRenderTargets(8, targets[0].GetAddressOf(), &depth); c->RSGetState(&sides); c->RSGetViewports(&portCount, ports); c->OMGetBlendState(&blend, factor, &mask);
@@ -285,12 +299,13 @@ void light(const float *g, bool lamp, float shadow, float scenery) {
 void build(ID3D12GraphicsCommandList4 *l) {
     if (g_first.size() == g_built) return;
     g_built = g_first.size();
+    auto whole = wholeInputs(); whole.NumDescs = !g_first.empty();       // without a character, rays hit nothing: the last one's structure may be gone
     std::vector<D3D12_RAYTRACING_GEOMETRY_DESC> pieces;
-    for (size_t i = 0; i < g_first.size(); i++) pieces.push_back(describe(g_first[i], (i + 1 < g_first.size() ? g_first[i + 1] : g_used) - g_first[i]));
+    for (size_t i = 0; i < g_first.size(); i++) pieces.push_back(describe(g_corners12.Get(), g_first[i], (i + 1 < g_first.size() ? g_first[i + 1] : g_used) - g_first[i]));
     D3D12_RESOURCE_BARRIER ready{D3D12_RESOURCE_BARRIER_TYPE_UAV};
-    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build{g_body->GetGPUVirtualAddress(), inputs(pieces), 0, g_room->GetGPUVirtualAddress()};
-    l->BuildRaytracingAccelerationStructure(&build, 0, nullptr); l->ResourceBarrier(1, &ready);
-    build = {g_whole->GetGPUVirtualAddress(), wholeInputs(), 0, g_room->GetGPUVirtualAddress()};
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build{g_body->GetGPUVirtualAddress(), inputs(pieces), 0, g_work->GetGPUVirtualAddress()};
+    if (!g_first.empty()) { l->BuildRaytracingAccelerationStructure(&build, 0, nullptr); l->ResourceBarrier(1, &ready); }
+    build = {g_whole->GetGPUVirtualAddress(), whole, 0, g_work->GetGPUVirtualAddress()};
     l->BuildRaytracingAccelerationStructure(&build, 0, nullptr); l->ResourceBarrier(1, &ready);
 }
 
@@ -361,9 +376,23 @@ ID3D11ShaderResourceView *found(ID3D11Resource *normal) {
     return nullptr;
 }
 
+// A piece had no room in this frame. From the next one on, all have it, unless they are too many.
+static void grow() {
+    u32 wanted = std::min(g_limit, g_met + g_met / 8);
+    if (g_met > g_room && wanted > g_room) {
+        g_fence12->SetEventOnCompletion(2 * g_turn, nullptr);       // waits until the card is done with the old room
+        if (!room(wanted)) g_limit = g_room;
+    }
+    if ((g_met > g_room || g_metPieces > PIECES) && !std::exchange(g_told, true)) {
+        char text[200]; wsprintfA(text, "not all of the character fits in the rays, so some of its shadows and reflections are missing: %u corners in %u pieces, room for %u in %u", g_met, g_metPieces, g_room, PIECES); say(text);
+    }
+}
+
 void frame(bool place) {
-    if (!g_first.empty()) g_next = (g_next + 1) % PIECES;
-    g_first.clear(); g_used = 0; g_built = 0; g_frame = {};
+    if (g_left && !g_broken) grow();
+    if (!g_met) { g_limit = MOST; g_told = false; }                     // nobody is there between two outfits: the next may fit
+    if (!g_first.empty()) g_next = (g_next + 1) % AGAIN;
+    g_first.clear(); g_used = 0; g_built = ~size_t(0); g_met = g_metPieces = 0; g_left = false; g_frame = {};
     sceneryFrame(place);
 }
 
