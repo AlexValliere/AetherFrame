@@ -5,6 +5,7 @@
 // first of these two steps: a lens with depth of field, glow around bright things, and a film curve. The character always stays sharp.
 #include "card.h"
 #include "photo.h"
+#include "ground.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -19,13 +20,13 @@ static constexpr int GLOWS = 7;
 
 struct Look {                                   // what the command sends, in this order
     float stop = 0, band = .55f;                // the lens's f-number (0 for no blur), and how many metres before and behind the character stay sharp
-    float exposure = 0, glow = .05f, contrast = 1, saturation = 1.05f, tint[3]{1, 1, 1}, lift[3]{}, corners = .25f, grain = 0, own = 0;
+    float exposure = 0, glow = .05f, contrast = 1, saturation = 1.05f, tint[3]{1, 1, 1}, lift[3]{}, corners = .25f, grain = 0, own = 0, rain = 0;
 };
 static std::mutex g_lock; static Look g_look;
 static std::atomic<float> g_focus = 3, g_lens = .7f, g_deep = .3f;
 
 struct Numbers {                                // as in photo.hlsl
-    float size[2], small_[2], focus, band, aperture, most, exposure, glow, contrast, saturation, tint[3], corners, lift[3], grain, spread, frame, own, stage, taps, first, unused[2];
+    float size[2], small_[2], focus, band, aperture, most, exposure, glow, contrast, saturation, tint[3], corners, lift[3], grain, spread, frame, own, stage, taps, first, rain, time;
 };
 
 struct Picture { ComPtr<ID3D11Texture2D> all; ComPtr<ID3D11ShaderResourceView> read; ComPtr<ID3D11UnorderedAccessView> write; u32 width = 0, height = 0; };
@@ -40,6 +41,13 @@ static Picture make(ID3D11Device *device, u32 width, u32 height, DXGI_FORMAT for
 static ComPtr<ID3D11Buffer> g_camera, g_common; static ComPtr<ID3D11Texture2D> g_depth;      // of the camera that sees the character. The buffers are copies: the game writes others into its own
 
 static struct { Picture full, blurred, tiles[2], part, partBlurred, partTiles[2], glows[GLOWS], grown[GLOWS]; } g_own;
+
+// A lens as long as one that sees as much on a full-frame camera, whose film is 24 mm high. Far away a point becomes a disc of f² / (N (s - f)).
+static Lens through(const Look &look, float points) {
+    float length = .012f / tanf(g_lens / 2), sharp = std::max(g_focus.load(), length * 1.5f);
+    return {sharp, std::max({look.band, sharp * .06f, g_deep.load()}), look.stop > 0 ? length * length / (look.stop * (sharp - length)) / .024f * points / 2 : 0};
+}
+Lens lens(float points) { if (!active) return {}; std::lock_guard l(g_lock); return through(g_look, points); }
 
 void focus(float distance, float lens, float deep) { g_focus = distance; g_lens = lens; g_deep = deep; }
 
@@ -94,14 +102,13 @@ bool finish(ID3D11Device *device, ID3D11DeviceContext *context) {
     if (!full.write || !blurred.write || !grown[GLOWS - 1].write) { full = {}; return false; }
     Look look; { std::lock_guard l(g_lock); look = g_look; }
 
-    // A lens as long as one that sees as much on a full-frame camera, whose film is 24 mm high. Far away a point becomes a disc of f² / (N (s - f)).
-    float length = .012f / tanf(g_lens / 2), sharp = std::max(g_focus.load(), length * 1.5f), points = static_cast<float>(d.Height);
-    float disc = look.stop > 0 ? length * length / (look.stop * (sharp - length)) / .024f * points / 2 : 0;
-    Numbers n{{static_cast<float>(d.Width), points}, {}, sharp, std::max({look.band, sharp * .06f, g_deep.load()}), disc, points * .025f};
+    float points = static_cast<float>(d.Height); auto [sharp, band, disc] = through(look, points);
+    Numbers n{{static_cast<float>(d.Width), points}, {}, sharp, band, disc, points * .025f};
     // widest looks two tiles around, so no disc is larger than that. A picture that needs larger ones has them drawn with fewer points.
     static constexpr float REACH = 32; const u32 fewerBy = static_cast<u32>(ceilf(n.most / REACH));
     n.exposure = exp2f(look.exposure); n.glow = look.glow; n.contrast = look.contrast; n.saturation = look.saturation; memcpy(n.tint, look.tint, 12); n.corners = look.corners; memcpy(n.lift, look.lift, 12);
-    n.grain = look.grain; n.own = look.own; n.frame = static_cast<float>(++frame % 1024);
+    n.grain = look.grain; n.own = look.own; n.frame = static_cast<float>(++frame % 1024); n.rain = look.rain;
+    n.time = ground::now();
 
     ID3D11Buffer *constants[5] = {numbers.Get(), g_camera.Get(), tone.Get(), scale.Get(), g_common.Get()};
     auto *c = apart.Get();
@@ -172,14 +179,14 @@ bool finish(ID3D11Device *device, ID3D11DeviceContext *context) {
     send(w, h, w, h, 0);
     c->OMSetRenderTargets(1, target.GetAddressOf(), nullptr); D3D11_VIEWPORT port{0, 0, w, h, 0, 1}; c->RSSetViewports(1, &port);
     c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); c->VSSetShader(whole.Get(), nullptr, 0); c->PSSetShader(last.Get(), nullptr, 0);
-    ID3D11ShaderResourceView *from[2] = {shown->read.Get(), grown[0].read.Get()}; c->PSSetShaderResources(0, 2, from); c->PSSetConstantBuffers(0, 1, numbers.GetAddressOf()); c->PSSetSamplers(0, 1, smooth.GetAddressOf());
+    ID3D11ShaderResourceView *from[3] = {shown->read.Get(), grown[0].read.Get(), depth.Get()}; c->PSSetShaderResources(0, 3, from); c->PSSetConstantBuffers(0, 2, constants); c->PSSetSamplers(0, 1, smooth.GetAddressOf());
     c->Draw(3, 0);
     ComPtr<ID3D11CommandList> commands; if (FAILED(c->FinishCommandList(FALSE, &commands))) return false;
     context->ExecuteCommandList(commands.Get(), TRUE);
     return true;
 }
 
-// photo off | photo <f-number, 0 for no blur> <metres that stay sharp> <exposure in stops> <glow> <contrast> <saturation> <tint: r g b> <lift of the shadows: r g b> <darker corners> <grain> <1 to leave the game's own exposure out>
+// photo off | photo <f-number, 0 for no blur> <metres that stay sharp> <exposure in stops> <glow> <contrast> <saturation> <tint: r g b> <lift of the shadows: r g b> <darker corners> <grain> <1 to leave the game's own exposure out> [<rain>]
 std::string command(std::istream &in) {
     std::string first; in >> first;
     if (first == "off") { active = false; return "ok"; }
@@ -187,6 +194,7 @@ std::string command(std::istream &in) {
     float *more[] = {&look.band, &look.exposure, &look.glow, &look.contrast, &look.saturation, look.tint, look.tint + 1, look.tint + 2, look.lift, look.lift + 1, look.lift + 2, &look.corners, &look.grain, &look.own};
     if (first.empty() || *end) return "error photo needs off or numbers";
     for (float *one : more) if (!(in >> *one)) return "error photo needs 15 numbers";
+    if (in >> std::ws; !in.eof() && (!(in >> look.rain) || !(look.rain >= 0 && look.rain <= 100))) return "error invalid photo";
     for (float *one : more) if (!std::isfinite(*one)) return "error invalid photo";
     if (!(look.stop >= 0 && look.stop <= 64)) return "error invalid photo";
     { std::lock_guard l(g_lock); g_look = look; }

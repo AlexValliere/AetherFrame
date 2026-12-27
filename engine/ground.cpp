@@ -7,17 +7,22 @@
 // A low sun throws a shadow that is longer than the floor. It falls on scenery, too, which says itself how much of its light the sun gives.
 #include "ground.h"
 #include "card.h"
+#include "photo.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <mutex>
 #include <utility>
+#include <vector>
 #include "../build/engine/ground.hlsl.h"
 
 namespace ground {
 
-static std::mutex g_lock; static float g_at[3]{}; static float g_half = 8, g_open = 0, g_water = 0; static rays::Frame g_lights;         // the sun is the last of them, if there is one
+static std::mutex g_lock; static float g_at[3]{}; static float g_half = 8, g_open = 0, g_water = 0; static bool g_lens, g_told; static std::optional<float> g_lamps; static rays::Frame g_lights;         // the sun is the last of them, if there is one
 void standing(float x, float y, float z) { std::lock_guard l(g_lock); g_at[0] = x; g_at[1] = y; g_at[2] = z; }
+std::optional<float> lamps() { std::lock_guard l(g_lock); return g_lamps; }
+void arrives(bool another) { std::lock_guard l(g_lock); if (!std::exchange(g_told, false) && another) g_lamps.reset(); }
 
 struct Picture { ComPtr<ID3D11Texture2D> all; ComPtr<ID3D11ShaderResourceView> read; ComPtr<ID3D11UnorderedAccessView> write; };
 static Picture make(ID3D11Device *device, u32 width, u32 height, DXGI_FORMAT format) {
@@ -27,7 +32,7 @@ static Picture make(ID3D11Device *device, u32 width, u32 height, DXGI_FORMAT for
     return p;
 }
 
-struct Numbers { float size[2], height, half, middle[3], shadow, taps, lit, open, water, sun[4]; };       // as in ground.hlsl
+struct Numbers { float size[2], height, half, middle[3], shadow, taps, lit, open, water, sun[4], focus, band, disc, most; };       // as in ground.hlsl
 static constexpr float SUN = 3;                     // the kind of light that light.hlsl takes for the sun
 
 // Scenery with light of its own.
@@ -45,13 +50,29 @@ ID3D11RenderTargetView *wide(ID3D11Device *device, ID3D11DeviceContext *context,
 }
 
 ID3D11ShaderResourceView *lit() { return g_wide.used ? g_wide.read.Get() : nullptr; }
-bool careful;
-void frame() { g_wide.used = false; }
+bool careful; float still;
+static float g_now;
+float now() { return g_now; }
+static struct { ComPtr<ID3D11ShaderResourceView> read; std::vector<ComPtr<ID3D11UnorderedAccessView>> write; u32 size = 0; bool made = false; } g_around;
+void frame() {
+    g_wide.used = g_around.made = false;
+    static const auto start = std::chrono::steady_clock::now();
+    g_now = careful ? still : fmodf(std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count(), 997);
+}
+
+ID3D11Buffer *clock(ID3D11Device *device, ID3D11DeviceContext *context) {
+    static ComPtr<ID3D11Buffer> buffer; static float last;
+    if (!buffer) {
+        float first[4]{last = g_now}; D3D11_SUBRESOURCE_DATA data{first}; D3D11_BUFFER_DESC d{16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER};
+        device->CreateBuffer(&d, &data, &buffer);
+    } else if (last != g_now) { float next[4]{last = g_now}; context->UpdateSubresource(buffer.Get(), 0, nullptr, next, 0, 0); }
+    return buffer.Get();
+}
 
 static struct { Picture places, facing, once, all, light; u32 width = 0, height = 0; } g_own;          // as big as the game's picture
-void left() { g_wide = {}; g_own = {}; }
+void left() { g_wide = {}; g_own = {}; g_around = {}; }
 
-static ComPtr<ID3D11DeviceContext> g_apart; static ComPtr<ID3D11ComputeShader> g_floor, g_mirror, g_joined, g_darker, g_sunny; static ComPtr<ID3D11VertexShader> g_whole; static ComPtr<ID3D11PixelShader> g_stored, g_shaded;
+static ComPtr<ID3D11DeviceContext> g_apart; static ComPtr<ID3D11ComputeShader> g_floor, g_mirror, g_joined, g_darker, g_sunny, g_turner; static ComPtr<ID3D11VertexShader> g_whole; static ComPtr<ID3D11PixelShader> g_stored, g_shaded;
 static ComPtr<ID3D11SamplerState> g_smooth, g_again; static ComPtr<ID3D11Buffer> g_numbers;
 
 static void ready(ID3D11Device *device) {
@@ -59,7 +80,7 @@ static void ready(ID3D11Device *device) {
     device->CreateDeferredContext(0, &g_apart);
     auto compute = [&](const BYTE *code, size_t size, ComPtr<ID3D11ComputeShader> &out) { device->CreateComputeShader(code, size, nullptr, &out); };
     compute(ground_floor_, sizeof ground_floor_, g_floor); compute(ground_mirror, sizeof ground_mirror, g_mirror); compute(ground_joined, sizeof ground_joined, g_joined);
-    compute(ground_darker, sizeof ground_darker, g_darker); compute(ground_sunny, sizeof ground_sunny, g_sunny);
+    compute(ground_darker, sizeof ground_darker, g_darker); compute(ground_sunny, sizeof ground_sunny, g_sunny); compute(ground_around, sizeof ground_around, g_turner);
     device->CreateVertexShader(ground_whole, sizeof ground_whole, nullptr, &g_whole);
     device->CreatePixelShader(ground_stored, sizeof ground_stored, nullptr, &g_stored); device->CreatePixelShader(ground_shaded, sizeof ground_shaded, nullptr, &g_shaded);
     D3D11_SAMPLER_DESC s{D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP}; s.MaxLOD = 99; device->CreateSamplerState(&s, &g_smooth);
@@ -80,6 +101,32 @@ static bool sized(ID3D11Device *device, u32 width, u32 height) {
 static void finish(ID3D11DeviceContext *context) { ComPtr<ID3D11CommandList> commands; if (SUCCEEDED(g_apart->FinishCommandList(FALSE, &commands))) context->ExecuteCommandList(commands.Get(), TRUE); }
 static void number(const Numbers &now) { D3D11_MAPPED_SUBRESOURCE m; if (SUCCEEDED(g_apart->Map(g_numbers.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { memcpy(m.pData, &now, sizeof now); g_apart->Unmap(g_numbers.Get(), 0); } }
 static constexpr float ALL[4] = {1, 1, 1, 1};      // no shadow
+
+// Made again for each picture: the game puts a place's into a list that it keeps, some time after the place is there.
+ID3D11ShaderResourceView *around(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11ShaderResourceView *from, float which, float turn) {
+    if (std::exchange(g_around.made, true)) return g_around.read.Get();
+    D3D11_SHADER_RESOURCE_VIEW_DESC v; from->GetDesc(&v); if (v.ViewDimension != D3D11_SRV_DIMENSION_TEXTURECUBEARRAY) return nullptr;
+    ComPtr<ID3D11Resource> picture; from->GetResource(&picture); ComPtr<ID3D11Texture2D> flat; picture.As(&flat); D3D11_TEXTURE2D_DESC d; flat->GetDesc(&d);
+    u32 size = d.Width >> v.TextureCubeArray.MostDetailedMip, levels = std::min<u32>(v.TextureCubeArray.MipLevels, d.MipLevels - v.TextureCubeArray.MostDetailedMip);
+    ready(device);
+    if (g_around.size != size || g_around.write.size() != levels) {
+        g_around.read.Reset(); g_around.write.assign(levels, {}); g_around.size = size;
+        D3D11_TEXTURE2D_DESC own{size, size, levels, 6, DXGI_FORMAT_R16G16B16A16_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS, 0, D3D11_RESOURCE_MISC_TEXTURECUBE};
+        ComPtr<ID3D11Texture2D> texture; if (FAILED(device->CreateTexture2D(&own, nullptr, &texture))) return nullptr;
+        for (u32 i = 0; i < levels; i++) {
+            D3D11_UNORDERED_ACCESS_VIEW_DESC w{own.Format, D3D11_UAV_DIMENSION_TEXTURE2DARRAY}; w.Texture2DArray = {i, 0, 6}; device->CreateUnorderedAccessView(texture.Get(), &w, &g_around.write[i]);
+        }
+        D3D11_SHADER_RESOURCE_VIEW_DESC r{own.Format, D3D11_SRV_DIMENSION_TEXTURECUBEARRAY}; r.TextureCubeArray = {0, levels, 0, 1}; device->CreateShaderResourceView(texture.Get(), &r, &g_around.read);
+    }
+    auto *c = g_apart.Get(); c->CSSetShader(g_turner.Get(), nullptr, 0); c->CSSetShaderResources(6, 1, &from); c->CSSetSamplers(0, 1, g_smooth.GetAddressOf()); c->CSSetConstantBuffers(0, 1, g_numbers.GetAddressOf());
+    for (u32 i = 0; i < levels; i++) {
+        float side = static_cast<float>(std::max<u32>(size >> i, 1));
+        number({{side, static_cast<float>(i)}, 0, 0, {std::cos(turn), std::sin(turn), which}}); c->CSSetUnorderedAccessViews(2, 1, g_around.write[i].GetAddressOf(), nullptr);
+        u32 parts = (static_cast<u32>(side) + 7) / 8; c->Dispatch(parts, parts, 1);
+    }
+    finish(context);
+    return g_around.read.Get();
+}
 
 static void paint(ID3D11RenderTargetView *target, ID3D11PixelShader *shader, ID3D11ShaderResourceView *a, ID3D11ShaderResourceView *b) {
     auto *c = g_apart.Get(); D3D11_VIEWPORT port{0, 0, static_cast<float>(g_wide.width), static_cast<float>(g_wide.height), 0, 1}; ID3D11ShaderResourceView *from[2] = {a, b};
@@ -133,7 +180,8 @@ Found find(ID3D11Device *device, ID3D11DeviceContext *context, const Under &unde
     ready(device);
     D3D11_TEXTURE2D_DESC d; under.depth->GetDesc(&d);
     if (!sized(device, d.Width, d.Height)) return {};
-    float at[3], half, open, water; rays::Frame lights; { std::lock_guard l(g_lock); memcpy(at, g_at, sizeof at); half = g_half; open = g_open; water = g_water; lights = g_lights; }
+    float at[3], half, open, water; bool through; rays::Frame lights; { std::lock_guard l(g_lock); memcpy(at, g_at, sizeof at); half = g_half; open = g_open; water = g_water; through = g_lens; lights = g_lights; }
+    auto lens = through ? photo::lens(static_cast<float>(height)) : photo::Lens{};
 
     ComPtr<ID3D11ShaderResourceView> depth, marks; D3D11_SHADER_RESOURCE_VIEW_DESC v{DXGI_FORMAT_R24_UNORM_X8_TYPELESS, D3D11_SRV_DIMENSION_TEXTURE2D}; v.Texture2D.MipLevels = 1;
     device->CreateShaderResourceView(under.depth, &v, &depth); v.Format = DXGI_FORMAT_X24_TYPELESS_G8_UINT; device->CreateShaderResourceView(under.depth, &v, &marks);
@@ -144,7 +192,8 @@ Found find(ID3D11Device *device, ID3D11DeviceContext *context, const Under &unde
         c->CSSetShader(shader, nullptr, 0); c->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
     };
     auto begin = [&] {
-        number({{static_cast<float>(width), static_cast<float>(height)}, at[1], half, {at[0], at[1], at[2]}, 7, careful ? 64.f : 12.f, under.place && under.common ? 1.f : 0.f, open, water});
+        number({{static_cast<float>(width), static_cast<float>(height)}, at[1], half, {at[0], at[1], at[2]}, 7, careful ? lens.disc > 0 ? 128.f : 64.f : lens.disc > 0 ? 20.f : 12.f, under.place && under.common ? 1.f : 0.f, open, water,
+                {}, lens.focus, lens.band, lens.disc, lens.disc > 0 ? height * .025f : 0.f});
         ID3D11Buffer *constants[3] = {g_numbers.Get(), under.camera, under.common}; c->CSSetConstantBuffers(0, 3, constants);
         ID3D11SamplerState *samplers[2] = {g_smooth.Get(), g_again.Get()}; c->CSSetSamplers(0, 2, samplers);
     };
@@ -165,14 +214,21 @@ Found find(ID3D11Device *device, ID3D11DeviceContext *context, const Under &unde
 }
 
 // ground [open or water] <half the width of the floor's picture> <light from all around: r g b> then for each light: <0 a sheet, 1 a disc, 2 a ring> <middle: x y z> <one side: x y z> <the other: x y z> <r g b>
-//   [sun <the way to it: x y z> <how far it reaches on each side, as a part of the way> <r g b, compared with all other light where it shines, by its green>]
+//   [lens] [lamps <degrees>] [sun <the way to it: x y z> <how far it reaches on each side, as a part of the way> <r g b, compared with all other light where it shines, by its green>]
+// lens: what the floor reflects is out of focus as well, by how far away it is on the way over the floor.
+// lamps: all light on the character goes with the camera, as a photographer's lamps do. In the place they stand as they should for a camera at this angle.
 // open: the picture holds the whole floor, and this is how far from the middle it is as fine as can be.
 // water: the same, and as water leans much less than polished stone, the picture has four times the lean.
 std::string command(std::istream &in) {
-    float half, open = 0, water = 0; rays::Frame lights; std::string first; in >> first;
+    float half, open = 0, water = 0; bool lens = false; std::optional<float> lamps; rays::Frame lights; std::string first; in >> first;
     if (first == "open" || first == "water") { in >> open; half = 2 * open; water = first == "water"; } else half = strtof(first.c_str(), nullptr);
     if (!(in >> lights.ambientColour[0] >> lights.ambientColour[1] >> lights.ambientColour[2]) || !(half > .1f && half < 1000)) return "error invalid ground";
     for (std::string kind; in >> kind;) {
+        if (kind == "lens") { lens = true; continue; }
+        if (kind == "lamps") {
+            float front; if (!(in >> front) || !std::isfinite(front)) return "error invalid ground";
+            lamps = front * 3.14159265f / 180; continue;
+        }
         if (lights.lights == 9) return "error too many lights";
         auto &l = lights.light[lights.lights++];
         if (kind == "sun") {                        // the last one
@@ -185,7 +241,7 @@ std::string command(std::istream &in) {
         l.fade = strtof(kind.c_str(), nullptr); if (!(l.fade >= 0 && l.fade < SUN)) return "error invalid ground";
         for (float *three : {l.place, l.direction, l.inside[0], l.colour}) for (int i = 0; i < 3; i++) if (!(in >> three[i]) || !std::isfinite(three[i])) return "error invalid ground";
     }
-    std::lock_guard l(g_lock); g_half = half; g_open = open; g_water = water; g_lights = lights;
+    std::lock_guard l(g_lock); g_half = half; g_open = open; g_water = water; g_lens = lens; g_lamps = lamps; g_lights = lights; g_told = true;
     return "ok";
 }
 

@@ -306,6 +306,11 @@ bool carry(const char *bone, float (&point)[3]) {
     return true;
 }
 
+float tall() {
+    u8 *s = skeleton();
+    return s ? field<float>(s, 0x44) : 1;
+}
+
 bool carryBack(const char *bone, float (&way)[3]) {
     Carried c;
     if (!carried(bone, c) || !(c.size[0] > 0 && c.size[1] > 0 && c.size[2] > 0)) return false;

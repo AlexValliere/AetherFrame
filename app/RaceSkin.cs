@@ -17,7 +17,7 @@ public static class RaceSkin
 
     static readonly Stock Installed = new(Baked, path => MeshVisibility.Benchmark.Value.FileExists(path), path => Wardrobe.Vanilla(path));
 
-    static byte[]? Baked(string path)
+    internal static byte[]? Baked(string path)
     {
         try { return MeshVisibility.Benchmark.Value.GetFile(path)?.Data; }
         catch (FileNotFoundException) { return null; }

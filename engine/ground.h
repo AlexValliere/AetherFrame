@@ -3,6 +3,7 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <istream>
+#include <optional>
 #include <string>
 
 namespace ground {
@@ -16,9 +17,15 @@ ID3D11ShaderResourceView *lit();        // that picture
 struct Look { ID3D11Texture2D *depth; ID3D11Buffer *camera; const float *numbers; };       // what the game's camera sees: the depth with all scenery in it, and the camera, also as numbers
 void spread(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *target, ID3D11Buffer *common, const Look &look);       // puts it into the game's picture of all light, before the character is coloured
 extern bool careful;             // a picture is being made: more rays than while someone moves the camera
+extern float still;              // the time a picture is made at. The same view has the same one in every run, so that two versions of an outfit can be compared
 void frame();
 void left();                     // the place is no longer there
 void standing(float x, float y, float z);        // where the character stands
+float now();                     // the time for what moves in a place, in seconds. It stands still while a picture is made, as edges are smoothed over several frames
+ID3D11Buffer *clock(ID3D11Device *device, ID3D11DeviceContext *context);      // the same for shaders
+std::optional<float> lamps();    // the light on the character goes with the camera: it is as it should be when the camera is at this angle around the character, in radians
+ID3D11ShaderResourceView *around(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11ShaderResourceView *from, float which, float turn);       // what glossy clothes show of the place, turned by so much. Null: not possible
 std::string command(std::istream &in);
+void arrives(bool another);      // the character comes to a place, or to another spot of the same one. What the last one's light did ends, unless this one's own command has come already
 
 }

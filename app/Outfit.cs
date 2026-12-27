@@ -556,7 +556,6 @@ static class Wardrobe
         var models = gear.Select((g, part) => GearTables.Model(part, (int)(g & 0xFFFF), edits, wearer)).ToArray();
         AddVanilla(files, models, gear, materials, look[6], wearer);
         ReplaceShader(files);
-        float lift = Lift(files, gear);
         if (headOnly || wearer != 801)
         {
             // Some clans reuse the first clan's face models. For a numbered
@@ -594,9 +593,10 @@ static class Wardrobe
                 needs?.AddRange(Need.Of(lacks, models, bringers, BodyFiles.Count > 0));
             }
         }
+        string stand = headOnly ? "lift 0" : Stand(files, models, gear, edits, wearer);        // on the feet that are there in the end
         visibility?.Apply(files, models, gear, headOnly, look, materials);
         Displays.Apply(display, files);
-        return ["file clear", .. files.Select(f => $"file {f.Key}|{f.Value}"), .. tables, $"look {Convert.ToHexString(look)}", $"lift {lift.ToString(CultureInfo.InvariantCulture)}", "wear " + string.Join(' ', gear.Select(g => g.ToString("x")))];
+        return ["file clear", .. files.Select(f => $"file {f.Key}|{f.Value}"), .. tables, $"look {Convert.ToHexString(look)}", stand, "wear " + string.Join(' ', gear.Select(g => g.ToString("x")))];
     }
 
     /// <summary>Face skin materials and their textures for the installed Au Ra mesh.</summary>
@@ -706,5 +706,16 @@ static class Wardrobe
             if (float.TryParse(string.Concat(text.Select(c => c is >= 'a' and <= 'j' ? (char)(c - 'a' + '0') : c)), CultureInfo.InvariantCulture, out float lift)) return lift;
         }
         return 0;
+    }
+
+    /// <summary>How the engine makes the character stand: raised by the shoes, or let down onto soles without any.</summary>
+    static string Stand(Dictionary<string, string> files, string[] models, ulong[] gear, List<JsonNode> edits, int wearer)
+    {
+        float lift = Lift(files, gear);
+        if (lift <= 0 && GearTables.HidesFeet(gear, edits)) return "lift 0";
+        // Bibo+'s own feet ask SimpleHeels for 2 cm less. That much would also push a knee or the seat into the ground.
+        string soles = lift > 0 || (files.TryGetValue(models[4], out string? disk) ? File.ReadAllBytes(disk) : RaceSkin.Baked(models[4])) is not { } model
+            ? "" : BareFeet.Soles(model, int.Parse(Regex.Match(models[4], @"/c(\d{4})").Groups[1].Value), wearer, RaceSkin.Baked);
+        return string.Create(CultureInfo.InvariantCulture, $"lift {(soles == "" ? lift : 0)}{soles}");
     }
 }

@@ -199,7 +199,7 @@ internal sealed partial class PictureArchive(string common) : IDisposable
     internal static readonly string[] Measurements = [".what.json", ".parts.json", ".bones.json", ".contact.json", ".openings.json"];
     /// <summary>About all pictures of a job. Named cameras and sheets have a name or number of their own.</summary>
     internal static readonly HashSet<string> Reports = new(Names) { "Custom camera.json", "timeline.json", "layers.json", "bend.json", "gaps.json",
-        "cloth.json", "stripes.html", "light-steps.html" };
+        "cloth.json", ThroughScan.FileName, "stripes.html", "light-steps.html" };
 
     // A record from elsewhere must never direct a move or a copy outside a job.
     static readonly char[] Invalid = Path.GetInvalidFileNameChars();

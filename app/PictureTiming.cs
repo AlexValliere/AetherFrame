@@ -10,9 +10,9 @@ internal static class PictureTiming
     const double Plain = 1.8, Inspection = 2.4, Clipping = 3.2, Cloth = 3.1, Gaps = 6.5, Bones = .5;
 
     public static double Estimate(bool studio, long changes, long picturesPerMaterial, int frames, List<Display> materials,
-        bool withBones = false)
+        bool withBones = false, int? rate = null)
     {
-        double seconds = Line + (studio ? 0 : OtherPlace);
+        double seconds = Line + (studio ? 0 : OtherPlace), leadIn = rate is { } n ? Steps(n) : LeadIn;
         foreach (var material in materials)
         {
             double perPicture = material switch
@@ -23,11 +23,17 @@ internal static class PictureTiming
                 _ => Inspection
             };
             if (withBones) perPicture += Bones;
-            seconds += changes * LeadIn + picturesPerMaterial * perPicture;
+            seconds += changes * leadIn + picturesPerMaterial * perPicture;
             if (material == Display.Gaps) seconds += changes * frames * Gaps;
         }
         return seconds;
     }
+
+    // The lead-in is 80 frames of the animation, at 30 a second. With --rate the engine draws a picture for each step, 60 a second.
+    static double Steps(int rate) => 80 / 30.0 * rate / 60;
+
+    /// <summary>The frames that --through reads, each with its own lead-in. A run took 70 s for 20 of them at 60, and 168 s at 144.</summary>
+    public static double Through(long frames, int rate) => frames * Steps(rate) * 1.3;
 
     public static double Remaining(double total, double predicted, double elapsed)
     {

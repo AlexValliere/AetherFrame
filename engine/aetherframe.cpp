@@ -259,9 +259,11 @@ static Vec operator*(Vec a, float s) { return {a.x * s, a.y * s, a.z * s}; }
 static float dot(Vec a, Vec b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 
 static void *g_actor;              // the female Miqo'te the character creator keeps loaded
-static bool g_ready, g_loading;
+static bool g_ready, g_loading, g_paused;
 static std::string g_scene;
 static Vec g_spot; static float g_facing, g_turn, g_lift;   // high heels raise the actor
+static float g_sink;               // and feet without shoes let her down, see barefoot()
+static float raised() { return g_lift - g_sink; }
 static float g_hour = 12; static int g_weather = -1;
 
 static constexpr float FOV = 0.7f;      // the angle of view from top to bottom, unless a view has another lens
@@ -304,7 +306,7 @@ static Vec aim(const View &v = g_shown) {
         Vec p = turned(v.target, -g_facing);
         float point[]{p.x, p.y, p.z};
         if (pose::carry(foot(), point)) way = Vec{point[0], point[1], point[2]} - p;
-        return turned(p + way, g_facing) + Vec{0, g_lift, 0};
+        return turned(p + way, g_facing) + Vec{0, raised(), 0};
     }
     int neck = g_along == WITH_NECK ? pose::find("j_sebo_c") : -1;
     return neck < 0 ? v.target + hips() - STANDING : v.target + bone(neck) - NECK;
@@ -321,7 +323,7 @@ static Vec ofTarget(Vec move) {
 // The head's place and size in the picture.
 static std::string headSpot(UINT width, UINT height) {
     Vec back, right, up; viewAxes(g_shown, back, right, up);
-    Vec head = bone(HEAD) + Vec{0, 0.06f + g_lift, 0} - aim();
+    Vec head = bone(HEAD) + Vec{0, 0.06f + raised(), 0} - aim();
     float scale = height / 2 / tanf(g_shown.lens / 2) / (g_shown.distance - dot(head, back));
     return std::to_string(width / 2 + dot(head, right) * scale) + " " + std::to_string(height / 2 - dot(head, up) * scale) + " " + std::to_string(0.22f * scale);
 }
@@ -340,10 +342,10 @@ static u64 cameraUpdate(u8 *lobby, u64 a, u64 b, u64 c) {
     field<Vec>(camera, 0x90) = {0, 1, 0};
     ground::standing(g_spot.x, 0, g_spot.z);            // the floor stays down in a jump
     // The photo finish is sharp where the camera looks at the character, or else at the hips.
-    Vec beside = aim() - Vec{0, g_lift, 0}, middle = hips() - aim();
+    Vec beside = aim() - Vec{0, raised(), 0}, middle = hips() - aim();
     float sharp = beside.x * beside.x + beside.z * beside.z < .36f ? g_shown.distance : std::max(.2f, g_shown.distance - dot(middle, back)), deep = 0;
     for (int one : {HEAD, HIPS, pose::find("j_asi_d_l"), pose::find("j_asi_d_r")}) if (one >= 0) if (Vec p = bone(one); p.y != 0)       // seen from above, the feet are further away than the head
-        deep = std::max(deep, fabsf(g_shown.distance - dot(p + Vec{0, g_lift, 0} - aim(), back) - sharp));
+        deep = std::max(deep, fabsf(g_shown.distance - dot(p + Vec{0, raised(), 0} - aim(), back) - sharp));
     photo::focus(sharp, g_shown.lens, deep + .3f);
     field<u64>(camera, 0x38) |= 2;
     camera[0xEC] |= 1;
@@ -438,6 +440,15 @@ template <class... A> static u64 virtualCall(void *o, int index, A... a) {
 }
 static void *actorAt(int index) { return *at<void **>(0x14278ab40 + 0x10 + 16 * index); }
 
+// The game works out where its main light comes from, from the time of day and the place. In a place whose lamps go with the camera it does, too.
+// Here it is early enough for the shadows. The camera's angle is that of the picture before, which only shows while it moves.
+using AirLight = void (*)(u8 *, float, void *);
+static AirLight g_airLight;
+static void airLight(u8 *light, float a, void *b) {
+    g_airLight(light, a, b);
+    if (auto front = ground::lamps()) field<Vec>(light, 0x10) = turned(field<Vec>(light, 0x10), g_shown.yaw + g_facing - *front);
+}
+
 static void hideMenus() {
     void *ui = at<void *(*)(void *)>(0x14009ef80)(*at<void **>(0x14258d518));
     if (!ui) return;
@@ -446,8 +457,34 @@ static void hideMenus() {
 }
 
 static void place() {
-    at<void (*)(void *, float, float, float)>(0x14088ea10)(g_actor, g_spot.x, g_spot.y + g_lift, g_spot.z);
+    at<void (*)(void *, float, float, float)>(0x14088ea10)(g_actor, g_spot.x, g_spot.y + raised(), g_spot.z);
     at<void (*)(void *, float)>(0x14088eac0)(g_actor, g_facing);
+}
+
+// The game has no bare feet. Its own stand in sandals, and a body such as Bibo+ leaves the sandals out but the feet where they were, two
+// centimetres over the ground. Bare soles, or soles in socks, come down here until the first of them touches the ground. When she sits or
+// kneels on it, that is something else, which is there already.
+struct Sole { std::string bone; Vec at; };          // a point of the resting model that goes along with a bone
+static std::vector<Sole> g_soles;                   // empty with shoes
+static float g_bare;                                // how high they are at rest
+static bool g_sinking;                              // she came down or up in this frame
+static void barefoot(float time) {                  // time: since the last frame, or INFINITY to be right at once
+    static constexpr std::pair<const char *, float> BODY[]{      // and about how much of her is under these bones
+        {"j_asi_c_l", .05f}, {"j_asi_c_r", .05f}, {"j_asi_a_l", .09f}, {"j_asi_a_r", .09f}, {"j_kosi", .1f}, {"j_te_l", .03f}, {"j_te_r", .03f}};
+    float sink = 0, share = 1;
+    g_sinking = false;
+    if (!g_soles.empty()) {
+        if (pose::find("j_asi_d_l") < 0) return;    // she has no skeleton for a while when her clothes change
+        float most = sink = g_bare * pose::tall() * 1.1f;   // no further, or she would come down in the middle of a jump
+        for (auto &[bone, at] : g_soles)            // some feet have toes with bones that only a modded skeleton has
+            if (float point[]{at.x, at.y, at.z}; pose::carry(bone.c_str(), point)) sink = std::min(sink, point[1]);
+        for (auto [name, under] : BODY) if (int b = pose::find(name); b >= 0) if (Vec p = ::bone(b); p.y != 0) sink = std::min(sink, p.y - under);
+        // Each step bends the soles in another way. Following all of that would shake her while she moves, so she glides, and quicker up than down.
+        if (time < INFINITY) share = sink == most ? 0 : 1 - expf(-time / (sink < g_sink ? .06f : .4f));
+        sink = std::max(sink, 0.f);
+    }
+    g_sinking = fabsf(sink - g_sink) > .0005f;
+    if (fabsf(sink - g_sink) > .00005f) { g_sink = share < 1 ? g_sink + (sink - g_sink) * share : sink; place(); }
 }
 
 // Turns the character and the camera together: the picture stays, the light and the reflections move.
@@ -489,7 +526,7 @@ static void followWindow() {
     if (++steady == 8) { field<int>(device, 0x830) = width; field<int>(device, 0x834) = height; device[0x7A] = 1; steady = -60; }
 }
 
-static void studioFrame() {
+static void studioFrame(float time) {
     if (!g_ready) {
         void *actor = actorAt(15);
         if (!actor || !field<void *>(actor, 0x100) || field<u8>(actor, 0x8B8) != 4 || !gameWindow()) return;
@@ -505,7 +542,9 @@ static void studioFrame() {
     hideMenus();
     followWindow();
     if (void *draw = field<void *>(g_actor, 0x100)) field<u8>(draw, 0x88) |= 9;
+    bool still = g_loading || g_paused;
     if (g_loading && (at<u64 (*)()>(0x140725500)() & 0xFF)) { g_loading = false; place(); }
+    barefoot(still ? INFINITY : time);
     if (u8 *env = *at<u8 **>(0x14258f328)) {
         field<float>(env, 0x10) = g_hour * 3600;
         if (g_weather >= 0 && env[0x27] != g_weather) { env[0x27] = static_cast<u8>(g_weather); field<float>(env, 0x28) = 0; }
@@ -522,8 +561,8 @@ static void studioFrame() {
 
 constexpr float FRAME = 1 / 30.f;
 static float g_speed = 1, g_moment;     // the moment shown while paused, in seconds
-static bool g_paused;
-static int g_lead;                      // frames still to play up to that moment, so that hair and body hang as in motion
+static float g_rate;                    // pictures a second that the game believes in, each with a pose of its own. 0: as they come
+static int g_lead;                      // steps still to play up to that moment, so that hair and body hang as in motion
 static int g_tries;                     // how often that may still be put right for an animation that ends, 0 once the moment is there
 static bool g_once;                     // the animation last played ends, so she waits in its first frame and then plays it from there
 static u16 g_timeline;                  // its number
@@ -550,7 +589,20 @@ static u8 *shown(std::span<u8 *> playing) {
 
 static bool ending() { return g_once && field<u16>(g_actor, 0xAA0) == g_timeline; }        // and not walking since
 static bool leading() { return g_paused && (g_lead || g_tries); }                           // on the way to the moment, so no time for a picture
-static int framesTo(float moment) { return static_cast<int>(lroundf(moment / FRAME)); }
+// She gets to a moment in steps of one frame, or of one picture where a rate is given.
+static float step() { return g_rate ? 1 / g_rate : FRAME; }
+static int stepsTo(float moment) { return static_cast<int>(lroundf(moment / step())); }
+static int stepsIn(int frames) { return g_rate ? static_cast<int>(lroundf(frames * g_rate * FRAME)) : frames; }
+
+// The physics take as many steps a second as the game draws pictures, from 60 up. The game finds that rate from the last pictures: it takes
+// the nearest of a table and goes there over some ten pictures. A picture without time, such as one she is held in, counts as the shortest there
+// is, so the rate climbs to 240 while she is held. Bones with physics of their own then hang otherwise in the next moment. With a rate of our own
+// these answer as the game does once it runs steadily, which is also why 144 counts as 140.
+using PhysicsRate = float (*)(void *);
+static PhysicsRate g_physicsStep, g_physicsRate;    // in seconds, and a second
+static float steady() { return std::max(roundf(g_rate / 10) * 10, 60.f); }
+static float physicsStep(void *physics) { return g_rate ? 1 / steady() : g_physicsStep(physics); }
+static float physicsRate(void *physics) { return g_rate ? steady() : g_physicsRate(physics); }
 
 static void play(u16 timeline) {
     u8 *container = static_cast<u8 *>(g_actor) + 0x9B0;
@@ -562,7 +614,7 @@ static void play(u16 timeline) {
 // Plays some frames up to the moment, so that what hangs settles. An animation that ends begins again for it, or the game would be through
 // with it on the way: it has a clock of its own for those, and goes on to a later part or to the next animation when that runs out.
 static void leadUp(int frames) {
-    g_lead = std::max(g_lead, frames);
+    g_lead = std::max(g_lead, stepsIn(frames));
     g_tries = ending() ? 3 : 0;
     if (frames > FADE && ending()) play(g_timeline);
 }
@@ -575,7 +627,7 @@ static void passTime(void *framework) {
     held.clear();
     bool loading = g_loading || playing.empty();        // needs time to pass, even while paused
     if (!g_paused) again = false;
-    else if (loading) { g_lead = 20; g_tries = ending() ? 3 : 0; again |= ending(); }
+    else if (loading) { g_lead = stepsIn(20); g_tries = ending() ? 3 : 0; again |= ending(); }
     field<int>(framework, 0x17C8) = g_paused && !loading;
     field<float>(framework, 0x16C4) = loading ? 1 : g_speed;
     if (!leading() || loading) return;
@@ -585,26 +637,26 @@ static void passTime(void *framework) {
         // part, and lets go only when all of it is played from the beginning. Copies without weight are at any moment, and don't show.
         float due = std::clamp(g_moment, 0.f, last);
         bool there = !ending() || std::ranges::all_of(playing, [&](u8 *animation) {
-            return weightOf(animation) < .01f || clipOf(animation) != clipOf(playing.back()) || fabsf(timeOf(animation) - due) < FRAME / 2;
+            return weightOf(animation) < .01f || clipOf(animation) != clipOf(playing.back()) || fabsf(timeOf(animation) - due) < step() / 2;
         });
         if (there) { g_tries = 0; return; }
         again = --g_tries == 1;
-        g_lead = again ? std::clamp(framesTo(g_moment), 20, 80) : 1;
+        g_lead = again ? std::clamp(stepsTo(g_moment), stepsIn(20), stepsIn(80)) : 1;
     }
-    float from = g_moment - g_lead * FRAME;
+    float from = g_moment - g_lead * step();
     if (ending()) {
-        float next = std::clamp(from + FRAME, 0.f, last);
+        float next = std::clamp(from + step(), 0.f, last);
         for (u8 *animation : playing) {
-            if (next < rateOf(animation) * FRAME) { held.emplace_back(animation, rateOf(animation)); rateOf(animation) = 0; }       // time can't begin before 0
-            timeOf(animation) = next - rateOf(animation) * FRAME;
+            if (next < rateOf(animation) * step()) { held.emplace_back(animation, rateOf(animation)); rateOf(animation) = 0; }       // time can't begin before 0
+            timeOf(animation) = next - rateOf(animation) * step();
         }
         // While she waits in the first frame, it begins again and again. That doesn't show: what fades out is at the same moment as what comes in.
-        int waiting = g_lead - framesTo(g_moment);
-        again |= waiting >= 0 && waiting % FADE == 0;
+        int waiting = g_lead - stepsTo(g_moment);
+        again |= waiting >= 0 && waiting % stepsIn(FADE) == 0;
     } else for (u8 *animation : playing) timeOf(animation) = from - floorf(from / length) * length;
     if (std::exchange(again, false)) play(g_timeline);
     --g_lead;
-    field<float>(framework, 0x17CC) = FRAME / g_speed;  // lets one frame pass
+    field<float>(framework, 0x17CC) = step() / g_speed; // lets one step pass
 }
 
 // ---- walking --------------------------------------------------------------------------
@@ -797,7 +849,7 @@ static void present(u8 *output) {
         } else {
             u32 reads = g_reads;
             bool read = reads != std::exchange(g_readsSeen, reads);
-            if (g_loading || leading() || hair::growing()) g_age = 0;
+            if (g_loading || leading() || (g_paused && g_sinking) || hair::growing()) g_age = 0;
             else if (--g_wait, read && g_wait) g_age = 0;
             else if (++g_age % STEP == 0 || !g_wait) {
                 Picture now = frameOf(chain);
@@ -822,6 +874,7 @@ static void present(u8 *output) {
         }
     }
     photo::careful = ground::careful = g_wait != 0;
+    ground::still = fmodf(fabsf(g_view.yaw * 131 + g_view.pitch * 57 + g_view.distance * 83 + g_view.target.y * 71 + g_view.lens * 43), 997);
     g_present(output);
     if (g_loading) rays::arriving();
     mirrorFrame();
@@ -857,8 +910,9 @@ static u8 tick(void *framework) {
         }
         job();
     }
-    studioFrame();
-    if (g_ready) { walk(std::min(field<float>(framework, 0x16B8), 0.083f)); passTime(framework); }
+    float time = std::min(field<float>(framework, 0x16B8), 0.083f);
+    studioFrame(time);
+    if (g_ready) { walk(time); passTime(framework); }
     return g_tick(framework);
 }
 
@@ -989,6 +1043,7 @@ static std::string command(const std::string &line) {
             float by = facing + g_turn - g_facing;
             for (View *v : {&g_view, &g_shown}) v->target = turned(v->target, by);
             g_spot = p; g_facing = facing + g_turn; enter(GROUND);
+            ground::arrives(path != g_scene);
             if (path != g_scene) {
                 salon::active = salon::room(path);
                 g_scene = path; g_loading = true; g_weather = -1; rays::elsewhere();
@@ -1028,7 +1083,12 @@ static std::string command(const std::string &line) {
         u64 gear[10]{}; for (u64 &g : gear) in >> std::hex >> g;
         return onMainThread([&] { memcpy(static_cast<u8 *>(g_actor) + 0x868, gear, sizeof gear); redraw(); return std::string("ok"); });
     }
-    if (verb == "lift") { in >> g_lift; return onMainThread([] { place(); return std::string("ok"); }); }
+    if (verb == "lift") {      // lift <metres> [<how high bare soles are at rest> [<bone> <x> <y> <z>]...]
+        float lift = 0, bare = 0; std::vector<Sole> soles;
+        in >> lift >> bare;
+        for (Sole s; in >> s.bone >> s.at.x >> s.at.y >> s.at.z;) soles.push_back(s);
+        return onMainThread([&] { g_lift = lift; g_bare = bare; g_soles = std::move(soles); barefoot(INFINITY); place(); return std::string("ok"); });
+    }
     if (verb == "turn") { float angle; in >> angle; return onMainThread([&] { turn(angle - std::exchange(g_turn, angle)); return std::string("ok"); }); }
     if (verb == "heading") {   // heading hips | chest     degrees about the vertical, relative to the character
         std::string part, extra;
@@ -1073,6 +1133,12 @@ static std::string command(const std::string &line) {
         return onMainThread([&] { g_paused = false; g_lead = g_tries = 0; g_once = how == "once"; play(static_cast<u16>(id)); return std::string("ok"); });
     }
     if (verb == "speed") { in >> g_speed; return "ok"; }
+    if (verb == "rate") {      // rate <pictures a second> | rate off     how many steps a second lead up to a moment, and what the physics go by
+        std::string word; float rate = 0;
+        in >> word;
+        if (word != "off" && (!(std::istringstream(word) >> rate) || !(rate >= 30 && rate <= 240))) return "error expected off, or 30 to 240";
+        return onMainThread([&] { g_rate = rate; return std::string("ok"); });
+    }
     if (verb == "pause") { bool on; in >> on; return onMainThread([&] {
         if (on && !g_paused && !animations().empty()) { g_moment = timeOf(shown(animations())); g_lead = g_tries = 0; }
         g_paused = on; return std::string("ok");
@@ -1176,6 +1242,9 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, void *) {
     hook(0x140404fb0, waitForCard, &g_waitForCard);
     hook(0x141615360, animate, &g_animate);
     hook(0x1405d3a10, blink, &g_blink);
+    hook(0x1401f86a0, airLight, &g_airLight);
+    hook(0x1416f7e10, physicsStep, &g_physicsStep);
+    hook(0x1416f7e50, physicsRate, &g_physicsRate);
     // The benchmark allows one copy of itself, and it takes one of the two places the game has on a PC, the real one included.
     // With names of its own for both, any number of engines run, and all of the game's places stay free for the game.
     char *lock = at<char *>(0x141e696b8), *place = at<char *>(0x141e694c0); DWORD before;

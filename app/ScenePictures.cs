@@ -10,7 +10,7 @@ namespace AetherFrame;
 
 /// <summary>
 /// A small picture of each place, to choose it by. For the game's own places these are the paintings that the installed game shows
-/// while it loads them, read from there each time and never kept. The Salon, the Lake, the Winter Garden, the Eclipse and the Sun Court have a photo. The rest are drawn.
+/// while it loads them, read from there each time and never kept. The Salon, the Lake, the Winter Garden, the Eclipse, the Sun Court and Neon Rain have a photo. The rest are drawn.
 /// </summary>
 static class ScenePictures
 {
@@ -36,7 +36,7 @@ static class ScenePictures
 
     static ImageSource? Own(string name) => name switch
     {
-        "Lake" or "Salon" or "Winter Garden" or "Eclipse" or "Sun Court" => Photo(name.ToLowerInvariant().Replace(' ', '-')),
+        "Lake" or "Salon" or "Winter Garden" or "Eclipse" or "Sun Court" or "Neon Rain" => Photo(name.ToLowerInvariant().Replace(' ', '-')),
         "Studio" => Drawn("#8C8C8C", "#6E6E6E", Hexagons),
         "Stripes" => Drawn("#F2F2F2", "#F2F2F2", d => { for (int x = 0; x < Width; x += 40) d.DrawRectangle(Brushes.Black, null, new(x, 0, 20, Height)); }),
         "Meadow" => Land("#8EC5EA", "#DCEFF8", "#6E9B45", "#4C7A33"),

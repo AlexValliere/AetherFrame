@@ -68,7 +68,7 @@ internal sealed record PictureReuse(string Folder, bool InPlace, PictureReuse.Re
         if (saved.Fingerprint != run.Fingerprint) return PictureInputs.Difference(saved.Inputs, run.Inputs);
         if (!saved.Inputs.SequenceEqual(run.Inputs) || saved.Notes.Any(n => n == null) ||
             saved.Pictures.Any(p => p == null || p.Said.Any(s => s == null) || !p.File.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) ||
-            saved.Said.Any(s => s == null) || saved.Pictures.Length == 0 && run.Before.Length == 0)
+            saved.Said.Any(s => s == null) || saved.Pictures.Length == 0 && run.Before.Length == 0 && !saved.Files.Any(f => f?.File == ThroughScan.FileName))
             return "the record is incomplete";
         if (saved.Unread is [var unread, ..]) return $"{unread} couldn't be read when it ended";
         HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);

@@ -11,6 +11,7 @@
 #include <wrl/client.h>
 #include <MinHook.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -540,13 +541,22 @@ template <class Draw> static bool reflect(UINT count, ID3D11VertexShader *shader
     return g_traced;
 }
 
+// What moves in a place needs one time for all of it: the game gives each model its own.
+static constexpr UINT CLOCK = 13;
+template <class Draw> static void drawTimed(Draw draw) {
+    ComPtr<ID3D11Buffer> before; g_context->PSGetConstantBuffers(CLOCK, 1, &before);
+    auto *clock = ground::clock(g_device, g_context); g_context->PSSetConstantBuffers(CLOCK, 1, &clock);
+    draw();
+    g_context->PSSetConstantBuffers(CLOCK, 1, before.GetAddressOf());
+}
+
 // Scenery whose picture is named "Wide" has all its light in it. The game's own picture for that ends at white: this lends it a better one.
 template <class Draw> static bool drawWide(const Slots &pixel, Draw draw) {
     if (pixel.of[WIDE] == NONE) return false;
     State game; if (!game.targets[4]) return false;
     auto d = describe(game.targets[4]); auto *wide = ground::wide(g_device, g_context, d.Width, d.Height); if (!wide) return false;
     State own; State::swap(own.targets[4], ComPtr<ID3D11RenderTargetView>(wide));
-    own.set(); draw(); game.set();
+    own.set(); drawTimed(draw); game.set();
     g_water = g_polished = 60;                  // its light is put back before the character is coloured, also when the floor is out of the picture
     return true;
 }
@@ -689,6 +699,59 @@ static ComPtr<ID3D11Buffer> salonLight(const Slots &vertex, const Slots &pixel) 
     return original;
 }
 
+// The light on the character can go with the camera, see ground.cpp. aetherframe.cpp turns the main light, before its shadows are drawn. This turns the rest
+// for what is about to be drawn: the lamps, the soft light and what glossy clothes show of the place. At the angle the place is made for, all stays the game's.
+struct Turned {
+    ComPtr<ID3D11Buffer> light, soft; ComPtr<ID3D11ShaderResourceView> shown;             // the game's own
+    void back(const Slots &pixel) const {
+        if (light) g_context->PSSetConstantBuffers(pixel.of[LIGHT], 1, light.GetAddressOf());
+        if (soft) g_context->PSSetConstantBuffers(pixel.of[AMBIENT], 1, soft.GetAddressOf());
+        if (shown) g_context->PSSetShaderResources(pixel.of[SURROUNDINGS], 1, shown.GetAddressOf());
+    }
+};
+static Turned followed(const Slots &vertex, const Slots &pixel) {
+    bool lamp = pixel.of[SKIN] != NONE && pixel.of[LIGHT] != NONE && pixel.of[LAMP] == NONE && pixel.of[SHADE] == NONE;       // from far away and without shadows: the main light has some
+    bool worn = vertex.of[JOINTS] != NONE && pixel.of[SURROUNDINGS] != NONE && pixel.of[AMBIENT] != NONE;
+    if (!g_polished || !(lamp || worn) || pixel.of[CAMERA] == NONE) return {};
+    auto front = ground::lamps(); if (!front) return {};
+    ComPtr<ID3D11Buffer> looking; g_context->PSGetConstantBuffers(pixel.of[CAMERA], 1, &looking);
+    auto camera = sent(looking.Get()); if (!camera || camera->size() < 96) return {};
+    const float *view = reinterpret_cast<const float *>(camera->data()), *back = view + 12;
+    // From above or below, the picture's upper side tells better where the camera is.
+    float turn = std::atan2(back[2] - back[1] * back[6], back[10] - back[9] * back[6]) - *front, c = std::cos(turn), s = std::sin(turn);
+    if (c > .9999995f) return {};
+    // The game gives directions as the camera sees them.
+    auto around = [&](float *way) {
+        float world[3]; for (int i : {0, 1, 2}) world[i] = back[4 * i] * way[0] + back[4 * i + 1] * way[1] + back[4 * i + 2] * way[2];
+        float x = world[0] * c + world[2] * s, z = world[2] * c - world[0] * s;
+        for (int i : {0, 1, 2}) way[i] = view[4 * i] * x + view[4 * i + 1] * world[1] + view[4 * i + 2] * z;
+    };
+    struct Own { ComPtr<ID3D11Buffer> buffer; size_t size = 0; };
+    // Draws with other numbers. Returns the game's.
+    auto instead = [&](Own &own, UINT slot, size_t least, std::initializer_list<int> ways) -> ComPtr<ID3D11Buffer> {
+        ComPtr<ID3D11Buffer> original; g_context->PSGetConstantBuffers(slot, 1, &original);
+        auto numbers = sent(original.Get()); if (!numbers || numbers->size() < least) return {};
+        if (!own.buffer || own.size != numbers->size()) {
+            D3D11_BUFFER_DESC d{static_cast<UINT>(own.size = numbers->size()), D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER}; own.buffer.Reset();
+            if (FAILED(g_device->CreateBuffer(&d, nullptr, &own.buffer))) return {};
+        }
+        for (int at : ways) around(reinterpret_cast<float *>(numbers->data()) + at);
+        g_context->UpdateSubresource(own.buffer.Get(), 0, nullptr, numbers->data(), 0, 0);
+        { std::lock_guard l(g_copiesLock); g_copies[own.buffer.Get()] = {std::move(*numbers), nullptr}; }         // what comes next reads it as the game's
+        g_context->PSSetConstantBuffers(slot, 1, own.buffer.GetAddressOf());
+        return original;
+    };
+    static Own light, soft; Turned game;
+    if (lamp) game.light = instead(light, pixel.of[LIGHT], 112, {4});
+    if (worn) {
+        g_context->PSGetShaderResources(pixel.of[SURROUNDINGS], 1, &game.shown); ComPtr<ID3D11Buffer> numbers; g_context->PSGetConstantBuffers(pixel.of[AMBIENT], 1, &numbers); float ambient[24];
+        if (game.shown && sentStart(numbers.Get(), ambient, sizeof ambient) == sizeof ambient)
+            if (auto *shown = ground::around(g_device, g_context, game.shown.Get(), ambient[23], turn)) g_context->PSSetShaderResources(pixel.of[SURROUNDINGS], 1, &shown);
+        game.soft = instead(soft, pixel.of[AMBIENT], 96, {0, 4, 8});
+    }
+    return game;
+}
+
 template <class Draw> static void onDraw(ID3D11DeviceContext *context, UINT count, Draw draw, const Indexed *indexed = nullptr) {
     if (context != g_context) return draw();
     ComPtr<ID3D11VertexShader> v; ComPtr<ID3D11PixelShader> p;
@@ -723,12 +786,13 @@ template <class Draw> static void onDraw(ID3D11DeviceContext *context, UINT coun
             context->PSSetShaderResources(pixel.of[GLOSSY], 1, found.mirror ? &found.mirror : mirror.GetAddressOf());
             if (pixel.of[GROUND] != NONE) context->PSSetShaderResources(pixel.of[GROUND], 1, &found.light);
         }
-        draw();
+        drawTimed(draw);
         game.set();
         g_done = true; g_water = 60;
         return;
     }
     if (pixel.of[TYPES] != NONE) lightSkin(context, pixel.of[TYPES]);
+    auto turned = followed(vertex, pixel);
     ComPtr<ID3D11ShaderResourceView> occlusion;
     if (g_rays & LIGHTING) {
         if (vertex.of[JOINTS] != NONE) keepScenery();
@@ -750,6 +814,7 @@ template <class Draw> static void onDraw(ID3D11DeviceContext *context, UINT coun
     }
     if (occlusion) context->PSSetShaderResources(pixel.of[OCCLUSION], 1, occlusion.GetAddressOf());
     if (shows) show(nullptr);
+    turned.back(pixel);
 }
 
 using DrawIndexed = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, UINT, UINT, INT);

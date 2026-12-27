@@ -138,17 +138,33 @@ static class GearTables
     static IEnumerable<(string Slot, JsonNode Edit)> Of(IEnumerable<JsonNode> edits, int set, string type) =>
         edits.Where(e => (string?)e["Type"] == type && e["Manipulation"]!["SetId"]?.ToString() == set.ToString()).Select(e => ((string)e["Manipulation"]!["Slot"]!, e["Manipulation"]!));
 
+    /// <summary>What a set shows and hides of the other parts, from the game's equipmentparameter.</summary>
+    static ulong Shows(int set, IEnumerable<JsonNode> edits)
+    {
+        ulong value = 0;
+        byte[] eqp = GameFiles.Read("chara/xls/equipmentparameter/equipmentparameter.eqp")!;
+        ulong blocks = U64(eqp, 0);
+        if ((blocks >> set / 160 & 1) != 0)
+            value = U64(eqp, 8 * (BitOperations.PopCount(blocks & (1ul << set / 160) - 1) * 160 + set % 160));
+        foreach (var (slot, e) in Of(edits, set, "Eqp"))
+            value = value & ~(slot switch { "Body" => 0xFFFFul, "Legs" => 0xFFul << 16, "Hands" => 0xFFul << 24, "Feet" => 0xFFul << 32, _ => 0xFFFFFFul << 40 }) | (ulong)e["Entry"]!;
+        return value;
+    }
+
+    /// <summary>Whether a suit or trousers with feet of their own hide what is worn on the feet.</summary>
+    internal static bool HidesFeet(ulong[] gear, IEnumerable<JsonNode> edits)
+    {
+        const ulong ShowLegs = 0x100, ShowFeet = 0x20ul << 16;
+        int body = (int)(gear[1] & 0xFFFF), legs = (int)(gear[3] & 0xFFFF);
+        int decides = body > 0 && (Shows(body, edits) & ShowLegs) == 0 ? body : legs;
+        return decides > 0 && (Shows(decides, edits) & ShowFeet) == 0;
+    }
+
     public static IEnumerable<string> Commands(bool accessory, int set, IEnumerable<JsonNode> edits, int wearer = 801, bool hideTail = false)
     {
         if (!accessory)
         {
-            ulong value = 0;
-            byte[] eqp = GameFiles.Read("chara/xls/equipmentparameter/equipmentparameter.eqp")!;
-            ulong blocks = U64(eqp, 0);
-            if ((blocks >> set / 160 & 1) != 0)
-                value = U64(eqp, 8 * (BitOperations.PopCount(blocks & (1ul << set / 160) - 1) * 160 + set % 160));
-            foreach (var (slot, e) in Of(edits, set, "Eqp"))
-                value = value & ~(slot switch { "Body" => 0xFFFFul, "Legs" => 0xFFul << 16, "Hands" => 0xFFul << 24, "Feet" => 0xFFul << 32, _ => 0xFFFFFFul << 40 }) | (ulong)e["Entry"]!;
+            ulong value = Shows(set, edits);
             const ulong BodyShowTail = 0x2000;
             if (hideTail) value &= ~BodyShowTail;
             yield return $"eqp {set} {value:x}";

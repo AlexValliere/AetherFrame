@@ -4,11 +4,11 @@
 //   lens     depth of field: every point spreads over its own disc
 //   fewer, together    in a large picture, what is far out of focus gets its discs in one with fewer points
 //   smaller, larger    the glow around bright things, from seven smaller and smaller pictures
-//   finish   exposure, the film's curve, colours, darker corners and grain
+//   finish   rain, exposure, the film's curve, colours, darker corners and grain
 cbuffer Numbers : register(b0) {
     float2 Size, Small; float Focus, Band, Aperture, Most;      // Size: of the picture. Small: of what this step writes. Focus: metres to the character. Band: how far before and behind them all stays sharp. Aperture: the blur's radius far away, in points. Most: the largest
     float Exposure, Glow, Contrast, Saturation; float3 Tint; float Corners; float3 Lift; float Grain;
-    float Spread, Frame, Own, Stage; float Taps, First; float2 Unused;                      // Own: the exposure is this one alone, without the game's. First: the row where this part of the picture begins
+    float Spread, Frame, Own, Stage; float Taps, First, Rain, Time;                      // Own: the exposure is this one alone, without the game's. First: the row where this part of the picture begins
 };
 cbuffer Camera : register(b1) { row_major float3x4 View, InvView; row_major float4x4 ViewProj, InvViewProj, InvProj, Proj; }
 cbuffer ToneMap : register(b2) { float4 Tone[2]; }                 // the game's, as its own shader has them here
@@ -23,6 +23,7 @@ RWTexture2D<float4> Out : register(u0);
 RWTexture2D<float> OutTile : register(u1);
 
 static const float PI = 3.14159265;
+// Jorge Jimenez's interleaved gradient noise
 float noise(float2 p) { return frac(52.9829189 * frac(dot(p, float2(.06711056, .00583715)))); }
 
 float away(int2 p) {
@@ -140,6 +141,7 @@ float3 wild(float3 c) { return c / max(1 - max(c.r, max(c.g, c.b)), .004); }
 
 float4 whole(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? -3 : 1, 0, 1); }
 
+// Krzysztof Narkowicz's fit of the film curve ACES
 float3 curve(float3 v) { return saturate(v * (2.51 * v + .03) / (v * (2.43 * v + .59) + .14)); }
 
 // Each colour on its own turns pale as it gets brighter, as on film. All three together keep their hue. This takes some of both.
@@ -148,9 +150,31 @@ float3 film(float3 c) {
     return .65 * curve(c * .6) + .35 * c / most * curve(most * .6);
 }
 
+// hash33 of "Hash without Sine" by David Hoskins (NOTICE.txt)
+float3 dice(float3 p) { p = frac(p * float3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return frac((p.xxy + p.yxx) * p.zyx); }
+
+// Rain, on walls around the camera at some distances. A drop is a thin line of light, bright from the lamps around it. Out of focus it is as wide as its disc and that much darker.
+// Drops very near the camera would be wide pale stripes across the clothes: those fade out.
+float3 raining(int2 p, float3 lamps) {
+    float3 v = mul(InvProj, float4((p + .5) / Size * float2(2, -2) + float2(-1, 1), .5, 1)).xyz, way = mul((float3x3)InvView, normalize(v)), from = InvView._m03_m13_m23, all = 0;
+    float across = max(length(way.xz), .05), turn = atan2(way.x, way.z) / (2 * PI) + .5, gone = away(p) / max(-normalize(v).z, .05), point_ = 2 / (Proj._m11 * Size.y);       // of the picture, for each metre
+    for (int i = 0; i < 9; i++) {
+        float far = 1.6 * pow(1.34, i) / across; if (far > gone) break;
+        float side = .11 + .035 * i, many = floor(2 * PI * far * across / side), high = from.y + way.y * far;
+        float x = turn * many + high * .045 / side, column = floor(x); column -= many * floor(column / many); float3 own = dice(float3(column, i * 17 + 5, 3)); float tall = 1.1 + own.y, y = high / tall + (Time * (7 + own.x)) / tall + own.z * 57;
+        float3 drop = dice(float3(column + i * 61, floor(y), 11 + i)); if (drop.z > .75) continue;
+        float soft = blur(far), seen = saturate(2 + soft / (Size.y * .0015)), disc = max(abs(soft), .45) * point_ * far, thin = .00045, half_ = length(float2(disc, thin)), long = lerp(.028, .065, drop.y);
+        float off = (frac(x) - lerp(.2, .8, drop.x)) * side, up = (frac(y) - .5) * tall, reach = long + disc;
+        if (abs(off) > half_ * 1.5) continue;
+        all += saturate(1.5 - abs(off) / half_) * thin / half_ * smoothstep(reach, max(reach - 2 * disc, long * .3), abs(up)) * lerp(.35, 1, drop.z / .75) * seen;
+    }
+    return all * lamps;
+}
+
 float4 finish(float4 at : SV_Position) : SV_Target {
     int2 p = at.xy; float2 uv = at.xy / Size, side = (uv - .5) * float2(2, 1.8);
-    float3 c = In[p].rgb + Glow * .25 * More.SampleLevel(Smooth, uv, 0).rgb;
+    float3 around = More.SampleLevel(Smooth, uv, 0).rgb, c = In[p].rgb + Glow * .25 * around;
+    if (Rain > 0) c += raining(p, Rain * (around + .05));
     c *= Exposure * Tint * (1 - Corners * pow(saturate(length(side) - .35), 1.6));
     c = film(c);
     float grey = dot(c, float3(.2126, .7152, .0722));

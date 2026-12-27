@@ -216,6 +216,33 @@ internal sealed class MeshParts
         }
     }
 
+    /// <summary>
+    /// How high the lowest corner is, and what can touch the ground first when the foot turns: the lowest corner of each few centimetres
+    /// of the sole, with the bone that it goes along with.
+    /// </summary>
+    /// <param name="fit">Where a bone takes a corner when the game fits the model onto another people.</param>
+    public (float Low, List<(string Bone, Vector3 At)> Points) Soles(Func<string, Vector3, Vector3> fit)
+    {
+        const float Stretch = .03f, Curve = .02f;       // the heel and the toes curve up from the sole
+        Dictionary<(string, int, int), Vector3> lowest = [];
+        for (int i = 0; i < parts.Count; ++i)
+        {
+            var layout = layouts[i];
+            if (layout.Lod != 0) continue;
+            foreach (int v in triangles[i].SelectMany(at => new[] { U16(at), U16(at + 2), U16(at + 4) }).Distinct())
+            {
+                var at = Bind(layout.Position, v);
+                var weights = Corner(layout, v).Weights;
+                if (weights.Length == 0) continue;
+                at = weights.Aggregate(Vector3.Zero, (sum, w) => sum + w.Packed * fit(w.Bone, at)) / weights.Sum(w => w.Packed);
+                var key = (weights.MaxBy(w => w.Packed).Bone, (int)MathF.Floor(at.X / Stretch), (int)MathF.Floor(at.Z / Stretch));
+                if (!lowest.TryGetValue(key, out var known) || at.Y < known.Y) lowest[key] = at;
+            }
+        }
+        float low = lowest.Count == 0 ? 0 : lowest.Values.Min(p => p.Y);
+        return (low, [.. lowest.Where(p => p.Value.Y < low + Curve).OrderBy(p => p.Value.Y).Select(p => (p.Key.Item1, p.Value))]);
+    }
+
     sealed class Island
     {
         public readonly List<int> Faces = [];

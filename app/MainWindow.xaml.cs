@@ -1052,7 +1052,7 @@ public partial class MainWindow : Window
 
     // ---- scene ----------------------------------------------------------------------
 
-    static readonly string[] Favourites = ["Winter Garden", "Eclipse", "Sun Court", "Lake", "Studio", "Salon", "New Gridania", "Tuliyollal", "Old Sharlayan", "Urqopacha", "Yak T'el", "Kozama'uka"];
+    static readonly string[] Favourites = ["Winter Garden", "Eclipse", "Sun Court", "Neon Rain", "Lake", "Studio", "Salon", "New Gridania", "Tuliyollal", "Old Sharlayan", "Urqopacha", "Yak T'el", "Kozama'uka"];
     bool pictured;              // the places' pictures are being read, or have been
 
     /// <summary>Six places in sight: the favourites, and where she is.</summary>

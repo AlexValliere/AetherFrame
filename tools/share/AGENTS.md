@@ -69,6 +69,8 @@ moment and the view, such as `Sprint 14, front hips.png`.
 | What did my change do? | `--before old.pmp` |
 | Can I reuse earlier pictures? | `--compare-with out\earlier` |
 | Does skin come through the cloth? | `--materials Real Clipping` |
+| Does it at any moment of a whole movement, however far? | `--through Run Sprint "Run left"` |
+| How do clothes with physics hang at 60, 90 or 144 pictures a second? | `--rate 144` |
 | Does skin show between two sewn edges? | `--materials Real Gaps` |
 | Does one layer of the clothes come through another? | `--materials Real Cloth` |
 | Is a piece inside out, or is there a hole? | `--materials Real Backs` |
@@ -124,7 +126,11 @@ Mesh listings leave the file alone. If an editor prevents saving, read the conso
 If the length couldn't be checked beforehand, a frame past the end still stops the capture with
 `--source`, `--openings`, `--layers`, `--bend`, or Clipping and Clearance pictures kept with `--keep-fit`.
 `--moments Sprint --frames 10 15` takes every frame from 10 to 15 and writes their exact
-times in `timeline.json`.
+times in `timeline.json`. Clothes with bones and physics of their own need `--rate` with it.
+
+**Rate.** `--rate 60`, `90` or `144` moves the character as the game does at that many pictures a second. Loose clothes and hair hang
+differently at each. Without it a step is 1/30 s and the physics take a rate that is too high, which matters for skirts with
+bones of their own. Compare only pictures of the same rate. `run.json` names it.
 
 **Views.** `front`, `left`, `back`, `right` or an angle such as `45` or `320`. Add `Face`,
 `Shoulders`, `Chest`, `Hips` or `Feet` to come closer, as in `--views "front hips" "320 hips"`, `Wide` to see more of
@@ -168,6 +174,10 @@ Viera. `--haircut 1` gives short hair that leaves straps and collars free. `--hi
 view of the back while a Body item is worn. With `--every-option`, a combination without a
 Body item on either side keeps the tail visible and gets a note. `--wet Rain`, `Waist-deep` or `Soaked` makes the character wet.
 
+**Feet.** Shoes raise the character as far as their `heels_offset` says. A foot model without one whose sole ends 15 to 35 mm above the
+ground at rest counts as bare feet or socks: the character comes down until the sole touches the ground. In the game such feet
+hover there without SimpleHeels. A shoe that hovers or sinks by another amount shows as in the game, so look at the ground under new shoes.
+
 **Design.** `--design "Evening"` shows a look that the user saved in the window: its character, gear,
 outfits, options and dyes. It reads each package again from where it was, so name no package if
 you want to see a new build with the user's own choices. A package that you name takes the place
@@ -178,7 +188,7 @@ never the design's own outfits.
 compare in. Outdoors, `Savanna`, `Meadow`, `Forest` and `"New Gridania"` show an outfit as
 players see it. `Lake` and `Salon` are for beautiful pictures. `Stripes` shows the shape of
 shiny surfaces. `--light 90` turns the light. For pictures to show, `--render-scale 2` or `3`
-takes them larger and `--landscape` takes 16:9. In the Winter Garden, under the Eclipse and in the Sun Court, `--showcase` needs about 5 GB of
+takes them larger and `--landscape` takes 16:9. In the Winter Garden, under the Eclipse, in the Sun Court and in Neon Rain, `--showcase` needs about 5 GB of
 graphics memory, and about 10 GB with `--render-scale 3`.
 
 **To show a finished outfit.** `--showcase` takes pictures for its release: in the
@@ -193,6 +203,11 @@ It suits light, coloured and warm outfits as much as black ones. Two more pictur
 opening, and the low one shows it a second time in the water. With `--light 180` the character's shadow falls on the wall behind.
 `--light 342` has the sun itself in the opening, best with `front wide` or `front low`, `--light 90` the stair and `--light 270` the desert.
 With `--full-body` or `--bodies`, give `--lens` 16 or more there: through a longer lens the camera stands in the wall behind it.
+`--showcase "Neon Rain"` does it at night: a small square in a neon street in light rain, with the signs in the puddles. A nearly white
+light from the front keeps the outfit's own colours, and pink and blue light from behind draws its edges. It suits black, white, shiny and see-through
+outfits. `front wide` and `front low` are there as well. `--light 90` has the noodle bar behind the outfit, `--light 180` the bright tea bar and
+`--light 270` the big screen. Rain, steam and the rings on the puddles stand still in a picture, and the same view always has the same.
+With `--full-body` or `--bodies`, give `--lens` 18 or more there, for the same reason as in the Sun Court.
 `--showcase` is only the usual choice of `--place`, `--moments`, `--views`, `--lens` and
 `--render-scale`: give one of them to change it, as in
 `--showcase --moments Idle "Pose 1" --views front "40 chest"`. `--views left right` shows the
@@ -254,7 +269,8 @@ part of the body isn't noticed: look at the photographs. Two runs of the same fi
 such differences read **Nearly the same**, and the limits stand under the list. **Partly compared** is not a pass. One side couldn't check what the line names,
 such as shoes that are see-through or a cuff that became open work.
 Take new pictures of the old build before you compare with a folder from AetherFrame 1.6 or earlier: Cloth finds more since 1.7,
-and eyes no longer blink. A fault in a mesh that the
+and eyes no longer blink. The same goes for bare feet and feet in socks from 1.9 or earlier: the character stood 2 cm higher.
+A fault in a mesh that the
 current picture lacks reads **Not compared** too: see in the photograph whether it is gone. "Only the current check looked at
 the tail" means that an earlier version didn't look, so take the old build again before judging. Parts
 is left out: compare the photographs of the same views.
@@ -269,6 +285,34 @@ counts changes on the character and in the background apart: those on the charac
 lamps or leaves count in the second number. Without masks the whole picture counts.
 Check for movement on each unmasked side, and inspect cutouts in the originals. Replacing a
 picture clears its old mask, `.fit` and `.bones.json` files.
+
+### A whole movement: --through
+
+`--through Run Sprint "Run left"` reads every frame, each with a lead-in of its own, and takes Real and Clipping pictures of
+the three worst frames of each movement, from the side that shows most. A movement without any skin in sight gets numbers and
+no pictures: take some yourself then, such as `--rate 60 --moments "Run 3" "Run 8"`. Use it on every skirt and every loose garment: a foot
+can come through in a third of a stride and in none of the frames you chose. It takes 3 to 4 seconds a frame at `--rate 60`,
+its default, and about 8 at 144. A fault can be there at one rate only.
+
+Skin counts if the way over it from the trunk passes a piece of the clothes that goes on behind it. So it is found however far it
+is out, and a leg in a slit, a foot under a hem or a hand beside a skirt doesn't count. An edge that cuts into a leg from the side
+counts little until it is in the middle of it: look at Clipping for that. Skin `through an edge of` a piece came through as far as
+its hem or slit: a thigh through a short skirt, but also a hem that sinks into a heel, which can look harmless.
+
+Skin that was cut away under the clothes is bridged by straight lines, which are a guess. `Not known for left foot` in the console,
+and `Alone` in `through.json`, mean that no line leads there: "No skin came through" says nothing about that foot. Look at Real.
+
+`through.json` has all frames. `SeenCm2` is what one sees from the best side, and `BeyondCm2` the share of it more than 20 mm from
+all cloth. `OutsideCm2` is all skin beyond closed cloth, seen or not, and `AtEdgeCm2` what is reached round an edge, rather too small
+than too large. `null` with a reason under `NotMeasured` means that nothing was checked, and `NotChecked`
+names pieces without any opaque cloth, such as a see-through skirt. A see-through part beside opaque ones in the same piece isn't
+named: look at Real. A few square millimetres at an edge or a seam are usual on tight clothes.
+In these Clipping pictures blue marks what came through without cloth straight behind it. Look at them before you act.
+
+The numbers find the faults of one build. Don't call one build better than another by them: on one gown a similar count said seven
+times better, and six blind critics saw no gain. Take the same frames of both with `--before old.pmp --rate 60 --moments "Run 3" "Run 8"`,
+the worst of each and some spread evenly over the stride, and judge the pictures without knowing which is which.
+`--through` itself takes no `--before`. With `--frames 100 160` it reads that part of the movement.
 
 ### Clipping: skin through the cloth
 
@@ -667,7 +711,7 @@ copyright line, so whoever shares them should credit Square Enix.
 
 | Message | What to do |
 |---|---|
-| The game engine stopped | The PC may have too little memory: each engine takes about 5 GB. In the Winter Garden, under the Eclipse and in the Sun Court, a lower `--render-scale` needs less graphics memory. If another run is working, wait until it ends, then try once more. If it stops again, tell the user what you ran, with the log that the message names. |
+| The game engine stopped | The PC may have too little memory: each engine takes about 5 GB. In the Winter Garden, under the Eclipse, in the Sun Court and in Neon Rain, a lower `--render-scale` needs less graphics memory. If another run is working, wait until it ends, then try once more. If it stops again, tell the user what you ran, with the log that the message names. |
 | "not all of the character fits in the rays" in `engine.log` | The outfit has more triangles or meshes than ray-traced light can take, so some of its shadows and reflections are missing. Leave out what isn't needed, or tell the user. |
 | Another picture run is working in ... | Give this run another folder. |
 | There is not enough space on the disk | Packages are unpacked in the TEMP folder of Windows, usually on `C:`, until the command ends. A long list of large packages can need 20 GB there. Make room on that drive, or split the list with `--only`. |
@@ -683,7 +727,7 @@ copyright line, so whoever shares them should credit Square Enix.
 | "Not measured: ... not in this picture" or "Not measured: ... hidden in this picture" | Nothing was checked, so this says nothing about the fit. The camera doesn't see those clothes: choose another view. |
 | "not in this picture" or "hidden in this picture" beside a measurement | Those clothes weren't checked in this picture: choose another view for them. The others were, and overlap that is listed is real. A piece that is all under the skin is hidden too. |
 | "..." isn't one of: ... | Take a name from that list. |
-| A place such as Winter Garden, Eclipse, Sun Court, Lake or Salon isn't in the list | Its files are missing. `pictures.cmd --version` says how to bring them back. |
+| A place such as Winter Garden, Eclipse, Sun Court, Neon Rain, Lake or Salon isn't in the list | Its files are missing. `pictures.cmd --version` says how to bring them back. |
 | 2 other picture runs are working | Wait. This run starts when it is its turn. Others may be waiting too. |
 
 When the user reports a problem, include the exact command and what the engine said last. That
@@ -713,8 +757,9 @@ Tell them about these when it helps. Some have no counterpart in `pictures.cmd`.
 - **Check fit** looks for skin that shows through in five poses from four sides, and brings the
   user to the worst spots. **Look closer** has most measurements above, to point at with
   the mouse, and compares two packages: **This picture only** is Clipping with tail and hair, **Gap between two pieces** is
-  `--layers`, and **Gaps between pieces** is Gaps. Only `pictures.cmd` has `--bend`, `--bones`, `--what`, `--one-cloth`, Parts with its
-  key, the comparison of saved pictures and lists of jobs. **Around an opening** marks each collar, armhole or hem on the picture. **This
+  `--layers`, and **Gaps between pieces** is Gaps. Only `pictures.cmd` has `--through`, `--rate`, `--bend`, `--bones`, `--what`, `--one-cloth`, Parts with its
+  key, the comparison of saved pictures and lists of jobs. **Around an opening** marks each collar, armhole or hem on the picture. **Through
+  a whole motion** is Clipping along the animation that plays, up to 20 mm deep and from the view on screen, so it isn't `--through`. **This
   picture only** has **Save every spot…**, which is `--source all-spots`.
 - **My views** has **Left foot** and **Right foot**, which stay on that foot in every pose, and **Long lens**, which
   shows as much from further away. **Wide** has more of the place, and **Low** looks from near the ground. Those two keep
@@ -722,7 +767,7 @@ Tell them about these when it helps. Some have no counterpart in `pictures.cmd`.
 - **Check fit, Hide parts** hides parts of the clothes and of the skin. **Hide left side** and **Hide right side** leave
   one shoe of a pair.
 - **Save picture** saves what the picture shows, up to three times larger, in the user's Pictures folder.
-  In the Winter Garden, under the Eclipse and in the Sun Court the largest size depends on the memory of the graphics card.
+  In the Winter Garden, under the Eclipse, in the Sun Court and in Neon Rain the largest size depends on the memory of the graphics card.
 - **Ctrl+Z** undoes what the user changed in the window, up to 100 steps back, and **Ctrl+Y** redoes it.
 
 ## In a project of your own

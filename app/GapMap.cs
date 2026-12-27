@@ -8,7 +8,7 @@ namespace AetherFrame;
 internal sealed class GapMap
 {
     public const float CoverMm = 15, SamePlaceMm = 30;
-    public const int Sides = 36, OpenWorkLimit = 10;
+    public const int Sides = AllRound.Sides, OpenWorkLimit = 10;
     public sealed record Direction(int Yaw, int Pitch);
     /// <param name="Pieces">The pieces round it, the one with the longest share of its edge first.</param>
     public sealed record Patch(int X, int Y, int Pixels, int CoveredPixels, double AreaMm2, string Region,
@@ -138,7 +138,7 @@ internal sealed class GapMap
     /// when the original shot followed the neck or a foot.</summary>
     public static string Aim(Patch patch, CameraPose camera)
     {
-        var offset = Vector3.Transform(patch.PosedMm + (float)camera.Distance * Vector3.UnitZ, ToCharacter(camera));
+        var offset = Vector3.Transform(patch.PosedMm + (float)camera.Distance * Vector3.UnitZ, AllRound.ToCharacter(camera));
         var (yaw, pitch) = patch.Direction is { } d ? (d.Yaw, d.Pitch) : (Math.Round((camera.Yaw + 360) % 360), Math.Round(camera.Pitch));
         return FormattableString.Invariant($"--camera {yaw} {pitch} 650 {camera.X + offset.X:F1} {camera.Y + offset.Y:F1} {camera.Z + offset.Z:F1}{(camera.Follow ? " follow" : "")}");
     }
@@ -193,7 +193,7 @@ internal sealed class GapMap
     }
 
     // At rest we only have positions. Use the posed normals to choose the sign of the winding.
-    static Vector3 RestNormal(Piece piece, int i)
+    internal static Vector3 RestNormal(Piece piece, int i)
     {
         var p = piece.Bind!;
         var v = piece.Vertices;
@@ -372,69 +372,18 @@ internal sealed class GapMap
     public static bool Same(Patch a, Patch b) => Near(a, b) || a.Skin.Intersect(b.Skin).Any();
     public static bool Near(Patch a, Patch b) => Vector3.DistanceSquared(a.RestMm, b.RestMm) <= SamePlaceMm * SamePlaceMm;
 
-    const float Rad = MathF.PI / 180;
-    static Matrix4x4 ToCharacter(CameraPose camera) =>
-        Matrix4x4.CreateRotationX((float)-camera.Pitch * Rad) * Matrix4x4.CreateRotationY((float)camera.Yaw * Rad);
-
     public Survey Scan(CameraPose camera)
     {
         if (Worn.Length == 0) return new(camera, [], "no matching opaque clothes");
         if (!pieces.Any(p => p is { Kind: Surface.Body, Bind: not null })) return new(camera, [], "no body skin recorded");
-        const float far = 20000;
-        // Place is in the recorded camera's axes. Restore the character's axes, including
-        // the pitch of the original camera, before choosing a fixed grid of --views angles.
-        var restore = ToCharacter(camera);
-        Vector3 low = new(float.PositiveInfinity), high = new(float.NegativeInfinity);
-        var points = new Vector3[pieces.Length][];
-        for (int d = 0; d < pieces.Length; ++d)
-        {
-            var v = pieces[d].Vertices;
-            // Screen-only draws (irises) have clips but no positions.
-            if (pieces[d].Kind == Surface.Other && v.All(a => a.Place == default)) { points[d] = []; continue; }
-            var p = points[d] = new Vector3[v.Length];
-            for (int i = 0; i < v.Length; ++i)
-            {
-                p[i] = Vector3.Transform(v[i].Place, restore);
-                if (pieces[d].Kind == Surface.Other) continue;
-                low = Vector3.Min(low, p[i]);
-                high = Vector3.Max(high, p[i]);
-            }
-        }
-        var mid = (low + high) / 2;
-        var size = high - low;
-        float across = new Vector2(size.X, size.Z).Length();
-        float margin = far / (far - size.Length() / 2);
-        // A stray corner can put the bounds metres outside the character. Avoid
-        // allocating an unbounded raster or silently changing the 1 mm sampling.
-        const int pixelBudget = 16_000_000;
-        if (!(margin >= 1 && (across * margin + 6) * (size.Length() * margin + 6) <= pixelBudget))
-            return new(camera, [], "model too large for the 1 mm views");
-        // Centre on a pixel boundary for every recording, with a little room for perspective.
-        int width = 2 * (int)Math.Ceiling(across * margin / 2) + 4;
-        int height = 2 * (int)Math.Ceiling(size.Length() * margin / 2) + 4;
+        var round = new AllRound(pieces, camera);
+        if (round.TooLarge) return new(camera, [], "model too large for the 1 mm views");
         View[] views = new View[Sides];
-        int workers = Math.Min(4, pixelBudget / (width * height));
-        Parallel.For(0, Sides, new ParallelOptions { MaxDegreeOfParallelism = workers },
-            () => new Pixel[checked(width * height)], (side, _, seen) =>
+        Parallel.For(0, Sides, new ParallelOptions { MaxDegreeOfParallelism = round.Workers }, round.Buffer, (side, _, seen) =>
         {
-            Array.Clear(seen);
-            var direction = new Direction(15 + side % 18 * 20, side < 18 ? 0 : 20);
-            var (sy, cy) = MathF.SinCos(direction.Yaw * Rad);
-            var (sp, cp) = MathF.SinCos(direction.Pitch * Rad);
-            Vector3 back = new(sy * cp, sp, cy * cp), right = new(cy, 0, -sy), up = Vector3.Cross(back, right);
-            Vertex Turn(Vector3 p)
-            {
-                var q = p - mid;
-                return new(new(2 * far * Vector3.Dot(q, right) / width, 2 * far * Vector3.Dot(q, up) / height,
-                    0, far - Vector3.Dot(q, back)), default, default);
-            }
-            for (int d = 0; d < points.Length; ++d)
-            {
-                var p = points[d];
-                for (int i = 0; i < p.Length; i += 3)
-                    Raster(Turn(p[i]), Turn(p[i + 1]), Turn(p[i + 2]), d, i / 3, width, height, seen, shown: pieces[d].Shown);
-            }
-            views[side] = Measure(width, height, seen, direction);
+            var direction = AllRound.Side(side);
+            round.See(direction, seen);
+            views[side] = Measure(round.Width, round.Height, seen, direction);
             return seen;
         }, _ => { });
         return new(camera, views) { Meshes = parts.Parts.DistinctBy(p => p.Layer).ToDictionary(p => p.Layer, p => DrawnParts.MaterialName(p.Material)) };

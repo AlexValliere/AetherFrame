@@ -43,7 +43,7 @@ internal sealed class FitOverlay
     /// <param name="pieces">The slots of the clothes that are checked, as in sho. The report then says when they aren't in the picture.</param>
     /// <param name="leftOut">The pieces that the engine couldn't show.</param>
     public FitOverlay(string path, bool clearance = false, SkinSections? sections = null, (SkinSections Sections, SourceLookup? Sources)? names = null,
-        string[]? pieces = null, string[]? leftOut = null, FitMap.Piece[]? captured = null, DrawNames? draws = null)
+        string[]? pieces = null, string[]? leftOut = null, FitMap.Piece[]? captured = null, DrawNames? draws = null, ThroughMap? through = null)
     {
         LeftOut = leftOut ?? [];
         this.draws = draws;
@@ -59,7 +59,32 @@ internal sealed class FitOverlay
             if (n.Sources != null) Map.Find(n.Sources);
         }
         sight = new(Map, pieces ?? [], LeftOut.Length > 0);
+        if (through != null) (further, furtherAt) = FindFurther(Map, through);
         Image = Paint();
+    }
+
+    /// <summary>Skin that came through where the ray finds no cloth behind it. Only looked for in --through.</summary>
+    internal sealed record Further(int Pixels, float FurthestMm, Dictionary<string, int> Regions);
+    readonly Further? further;
+    readonly bool[] furtherAt = [];
+    const uint FurtherColour = 0x3F6BFF;
+    /// <summary>What to say of it, if there is any.</summary>
+    public string BeyondRay => further is not { Pixels: > 0 } f ? "" : $"no cloth straight behind {f.Pixels:N0} px more, up to {f.FurthestMm:F0} mm out: " +
+        string.Join(", ", f.Regions.OrderByDescending(r => r.Value).Select(r => $"{r.Key.Replace('-', ' ')} {r.Value:N0}"));
+
+    static (Further, bool[]) FindFurther(FitMap map, ThroughMap through)
+    {
+        var at = new bool[map.Visible.Length];
+        var faces = new Dictionary<int, int>();
+        float furthest = 0;
+        for (int i = 0; i < at.Length; i++)
+        {
+            if (map.Target[i] >= 0 || through.At(map.Visible[i]) is not { Through: true } spot) continue;
+            at[i] = true;
+            faces[spot.Skin] = faces.GetValueOrDefault(spot.Skin) + 1;
+            furthest = MathF.Max(furthest, spot.Millimetres);
+        }
+        return (new(faces.Values.Sum(), furthest, faces.GroupBy(f => through.RegionOf(f.Key)).ToDictionary(g => g.Key, g => g.Sum(f => f.Value))), at);
     }
 
     readonly (float At, uint Rgb)[] Stops;
@@ -93,6 +118,7 @@ internal sealed class FitOverlay
             uint grey = Dim(pixels[i]);
             if (Map.Regions?[i] is { } region) pixels[i] = SkinSections.Colour(region);
             else if (Map.Target[i] >= 0) pixels[i] = Colour(Map.Depth[i], Stops);
+            else if (further != null && furtherAt[i]) pixels[i] = FurtherColour;
             else if (Map.Contacts?.ColourAt(i) is > 0 and var colour) pixels[i] = colour;
             else if (Map.Clearance != null && Map.GarmentAt(i))
                 pixels[i] = ((i / w + i % w) % 12 < 3) ? 0x646A79u : 0x353943u;
@@ -139,7 +165,7 @@ internal sealed class FitOverlay
             else
             {
                 string[] where = [.. Where.Length == 0 ? [] : Where.Split("   ·   "), .. Incomplete ? new[] { "parts are missing" } : []];
-                var contacts = Map.Contacts?.Brief.Take(6).ToArray() ?? [];
+                (uint Colour, string Text)[] contacts = [.. BeyondRay == "" ? [] : new[] { (FurtherColour, BeyondRay) }, .. Map.Contacts?.Brief.Take(6) ?? []];
                 double room = (where.Length + contacts.Length) * 20, left = 20, top = h - 135 - room;
                 if (Map.Spots.Any(s => s.Y > top - 48 && s.X < 500)) left = w - 504;
                 d.DrawRoundedRectangle(ink, null, new Rect(left, top, 484, 115 + room), 10, 10);
@@ -213,6 +239,7 @@ internal sealed class FitOverlay
             return;
         }
         var json = JsonSerializer.SerializeToNode(report)!.AsObject();
+        if (further != null) json["Further"] = JsonSerializer.SerializeToNode(further);
         json["Notes"] = JsonSerializer.SerializeToNode(draws.Notes);
         if (Map.Contacts is { } contacts)
         {

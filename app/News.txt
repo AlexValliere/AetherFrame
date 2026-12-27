@@ -1,3 +1,11 @@
+1.10
+Neon Rain, a new place under Scene: a neon street at night in light rain, with the signs in the puddles.
+The light there goes with the camera, so pink and blue stay on the character's edges from every side.
+Bare feet and feet in socks now stand on the ground. Before, they hovered 2 cm above it.
+pictures.cmd: --showcase "Neon Rain" takes the pictures of a finished outfit there.
+pictures.cmd: --through Run reads every frame of a movement for skin that comes through the clothes.
+pictures.cmd: --rate 60, 90 or 144 lets loose clothes hang as in the game at that many pictures a second.
+
 1.9
 Sun Court, a new place under Scene: a desert court at sunset, with a round opening and still water.
 Low, in My views, looks at the whole character from near the ground.

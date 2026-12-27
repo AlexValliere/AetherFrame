@@ -42,6 +42,9 @@ internal sealed class PictureRun(string folder, string name, PictureNotes notes)
     public int Width { get; private set; }
     public int Height { get; private set; }
     public int RenderScale { get; private set; }
+    /// <summary>Pictures a second, if the run was told how many. Without it she moved in steps of a frame.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Rate { get; set; }
     public List<string> Inputs { get; private set; } = [];
     public string? Fingerprint { get; private set; }
     public void Identify(PictureInputs inputs) => (Inputs, Fingerprint) = (inputs.Lines, inputs.Fingerprint);

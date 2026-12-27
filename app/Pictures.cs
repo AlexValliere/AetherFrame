@@ -23,11 +23,12 @@ static class Pictures
         old pictures. --list-meshes leaves pictures alone.
 
           --showcase [<place>]       pictures to show a finished outfit with: in the Winter Garden, under the Eclipse
-                                     with --showcase Eclipse, or in the Sun Court with --showcase "Sun Court",
+                                     with --showcase Eclipse, or in the Sun Court or Neon Rain with --showcase "Sun Court"
+                                     or "Neon Rain",
                                      through a camera's lens, at twice the size, standing,
                                      from the front, half from each side, from the back, and closer.
                                      The Eclipse has one more, from further away, with the whole ring. The Sun Court
-                                     has that and one from near the ground, with the round opening twice.
+                                     and Neon Rain have that and one from near the ground, with the place twice, in its water.
                                      --place, --moments, --views, --lens, --render-scale and --landscape still choose something else.
           --design <name>            also wears a design saved in the studio
           --character <name>         a character from the studio's Character list, or a saved file, as in FFXIV_CHARA_07
@@ -66,6 +67,14 @@ static class Pictures
                                      Frames are checked for each wearer, including loops. --check lists their ranges.
                                      Sheets say which frame each picture shows.
           --frames <first> <last>    inspect consecutive frames, inclusive, of each named animation in --moments
+          --through <movement>...    read every frame of each movement, as in --through Run Sprint "Run left", for skin that
+                                     comes through the clothes, however far, and photograph the three worst frames of each
+                                     in Real and Clipping, from the side that shows most. All numbers are in through.json.
+                                     Every frame has a lead-in of its own, at --rate 60 unless you give another rate.
+                                     --frames reads a part of a long movement. --views and --materials choose other pictures.
+          --rate <60|90|144>         move as at that many pictures a second, with a new pose in every step. Clothes with physics
+                                     of their own hang differently at each. Without it a step is 1/30 s, and the physics
+                                     take a rate from the time between pictures, which is too high after one is held.
           --views <view>...          front, left, back, right or an angle,
                                      with Face, Shoulders, Chest, Hips or Feet to come closer, as in "back hips",
                                      with Wide to see the place around, as in "front wide", with Low for a camera
@@ -167,7 +176,7 @@ static class Pictures
 
     static Dictionary<string, string[]> Unspoken() => new()
     {
-        ["bend"] = [], ["openings"] = [], ["full-wait"] = [], ["showcase"] = [], ["every-option"] = [], ["what"] = [],
+        ["bend"] = [], ["openings"] = [], ["full-wait"] = [], ["rate"] = [], ["through"] = [], ["showcase"] = [], ["every-option"] = [], ["what"] = [],
         ["light-steps"] = [], ["render-scale"] = ["1"], ["bones"] = [], ["comparison-masks"] = [], ["one-cloth"] = [],
         ["lens"] = [], ["landscape"] = [], ["regression"] = [], ["repeat"] = [], ["layers"] = [], ["before-layers"] = [], ["source"] = [], ["keep-fit"] = [], ["sweep"] = [], ["camera"] = [], ["frames"] = [], ["list-meshes"] = [], ["hide"] = [], ["before-hide"] = [],
         ["faces"] = [], ["bodies"] = [], ["full-body"] = [], ["head-only"] = [], ["hide-tail"] = [], ["before-options"] = [], ["only-set"] = [],
@@ -578,6 +587,17 @@ static class Pictures
                 throw new ArgumentException($"Give --{option} once, with everything for it behind it.{(option is "options" or "before-options" ? $" Several checkboxes go together, as in --{option} \"Extras=Bow\" \"Extras=Belt\"." : "")}");
         }
         if (Given[""].Length == 0) throw new ArgumentException(Help);
+        bool through = said.Contains("through");
+        if (through)
+        {
+            if (Given["through"].Length == 0) throw new ArgumentException("Give --through one or more movements, as in --through Run Sprint \"Run left\".");
+            if (said.FirstOrDefault(new[] { "moments", "before", "regression", "sweep", "light-steps", "list-meshes", "pose", "faces", "bodies", "head-only", "comparison-masks", "layers", "bend" }.Contains) is { } other)
+                throw new ArgumentException($"--through does not take --{other}. It chooses the frames by itself, for one outfit on one character. Use a run or a job line of its own for that.");
+            if (comparison != null) throw new ArgumentException("--through chooses its frames anew for every outfit, so its pictures have no partners for --compare-with. To compare two builds, take the same --moments of both with --before.");
+            Given["moments"] = Given["through"];
+            if (!said.Contains("materials")) Given["materials"] = ["Real", "Clipping"];
+            if (!said.Contains("rate")) Given["rate"] = [$"{PictureRate.All[0]}"];
+        }
         foreach (string key in new[] { "moments", "views", "materials" })
             if (Given[key].Length == 0) throw new ArgumentException($"Give --{key} at least one name.");
         foreach (string key in new[] { "skin", "hair" })
@@ -591,7 +611,7 @@ static class Pictures
         if (Given["showcase"].Length > 0)
         {
             foreach (var (name, usual) in Showcase)
-                if (!said.Contains(name) && !(name == "place" && said.Contains("sweep"))) Given[name] = usual;       // a sweep has a place of its own
+                if (!said.Contains(name) && !(name == "place" && said.Contains("sweep")) && !(name == "moments" && through)) Given[name] = usual;       // a sweep has a place of its own
             var shown = Scenes.Places.FirstOrDefault(s => Given["place"].Contains(s.Name, StringComparer.OrdinalIgnoreCase));
             if (!said.Contains("views") && shown?.Set is { } set) Given["views"] = [.. set.Wide ? ["front wide"] : Array.Empty<string>(), .. set.Low ? ["front low"] : Array.Empty<string>(), .. Given["views"]];
         }
@@ -634,7 +654,7 @@ static class Pictures
             if (words.Count(w => w.Equals("--openings", StringComparison.OrdinalIgnoreCase)) > 1) OpeningReport.Parse(["", "."]);
             OpeningReport.Parse(Given["openings"]);
             if (Given["list-meshes"].Length > 0) throw new ArgumentException("Run --list-meshes separately before --openings.");
-            if (!words.Contains("--materials", StringComparer.OrdinalIgnoreCase))
+            if (!words.Contains("--materials", StringComparer.OrdinalIgnoreCase) && !Given["materials"].Contains("Clipping", StringComparer.OrdinalIgnoreCase))
                 Given["materials"] = [.. Given["materials"], "Clipping"];
         }
         if (Given["keep-fit"].Length > 1) throw new ArgumentException("--keep-fit takes no arguments.");
@@ -675,8 +695,13 @@ static class Pictures
         if (words.Contains("--frames", StringComparer.OrdinalIgnoreCase))
         {
             MotionSample.Range(Given["frames"]);
-            if (!words.Contains("--moments", StringComparer.OrdinalIgnoreCase) || Given["moments"].Length == 0)
+            if (!through && !words.Contains("--moments", StringComparer.OrdinalIgnoreCase) || Given["moments"].Length == 0)
                 throw new ArgumentException("Give --frames the animation by name, e.g. --moments Sprint.");
+        }
+        if (said.Contains("rate"))
+        {
+            PictureRate.Parse(Given["rate"]);
+            if (Given["list-meshes"].Length > 0) throw new ArgumentException("--rate needs a picture. Run --list-meshes separately.");
         }
         RegressionSuite? suite = null;
         int repeats = 1;
@@ -685,7 +710,7 @@ static class Pictures
             if (Given["before"].Length == 0 || Given[""].Length < 2)
                 throw new ArgumentException("Regression needs a candidate package and --before <package>.");
             foreach (string flag in new[] { "moments", "frames", "views", "camera", "lens", "materials", "pose", "sweep",
-                "source", "what", "keep-fit", "layers", "bend", "openings", "faces", "bodies", "haircut", "list-meshes", "one-cloth", "showcase" })
+                "source", "what", "keep-fit", "layers", "bend", "openings", "faces", "bodies", "haircut", "list-meshes", "one-cloth", "showcase", "through" })
                 if (words.Contains("--" + flag, StringComparer.OrdinalIgnoreCase))
                     throw new ArgumentException($"--regression does not take --{flag}. Each case defines its own clipping views.");
             suite = RegressionSuite.Parse(Given["regression"] switch
@@ -916,11 +941,14 @@ static class Pictures
         double[] lightSteps, (int X, int Y)[] pixels, PictureRun run, PictureComparison? comparison, List<Action> outputs)
     {
         Action<string> report = run.Report;
-        bool scan = Given["frames"].Length != 0;
+        // Every frame of a movement, or a part of it. These frames aren't pictures.
+        bool through = Given["through"].Length != 0;
+        (int First, int Last)? part = through && Given["frames"].Length != 0 ? MotionSample.Range(Given["frames"]) : null;
+        bool scan = !through && Given["frames"].Length != 0;
         List<(string Name, int Motion, int Frame, bool Exact)> moments = [];
         List<string> errors = [];
         foreach (string text in Given["moments"])
-            try { moments.Add(Motion.MomentOf(text, scan)); }
+            try { moments.Add(Motion.MomentOf(text, scan || through)); }
             catch (ArgumentException e) { errors.Add(e.Message); }
         if (moments.Count == 0) throw new ArgumentException(string.Join(" ", errors.Distinct()));
         var saved = batch.Saved;
@@ -949,17 +977,30 @@ static class Pictures
         var sessions = wearers.Select(w => (w.Name, Look: w.Bytes, Cuts: HaircutsOf(Given["haircut"], w.Bytes[4], w.Bytes[1]))).ToList();
         bool HeadOnly(string name, byte[] bytes) => !full && (name != "" || Given["head-only"].Length > 0 || GearTables.RaceCode(bytes) != 801);
         var tests = suite == null ? null : RegressionRun.Prepare(suite, batch.Cameras, HeadOnly("", look) ? 0 : GearTables.RaceCode(look));
+        if (through)
+        {
+            if (sessions.Count * sessions[0].Cuts.Count > 1) throw new ArgumentException("--through needs one character with one --haircut.");
+            if (HeadOnly("", look)) throw new ArgumentException("--through needs a whole outfit. " + (RacePreview.Supports(look) ? "Add --full-body." : "Those need a female Hyur, Elezen, Miqo'te, Au Ra or Viera."));
+            moments = [.. moments.DistinctBy(m => m.Motion)];
+        }
+        // As far as anyone knows without the engine
+        int? Length(int motion) => batch.Clips.Frames(motion, GearTables.RaceCode(look));
+        (int First, int Last) Part(int motion) => part ?? (0, (Length(motion) ?? 1) - 1);
+        long Read(int motion) => (long)Part(motion).Last - Part(motion).First + 1;
         var (start, end) = scan ? MotionSample.Range(Given["frames"]) : (0, 0);
         var ranges = tests != null
             ? tests.Select(t => (t.Id, $"{t.Case.Motion} {t.Case.First}-{t.Case.Last}", t.Case.First, t.Case.Last))
+            : through ? moments.Select(m => (m.Motion, part is var (a, b) ? $"{m.Name} {a}-{b}" : m.Name, Part(m.Motion).First, Part(m.Motion).Last))
             : moments.Select(m => scan ? (m.Motion, $"{m.Name} {start}-{end}", start, end) : (m.Motion, m.Name, m.Frame, m.Frame));
         string frameList = Given["list-meshes"].Length > 0 ? "" : batch.Clips.Check(ranges,
             [.. sessions.Select(s => (s.Name, GearTables.RaceCode(s.Look)))], errors, report);
         if (errors.Count != 0) throw new ArgumentException(string.Join(" ", errors.Distinct()));
+        if (through) frameList = $"at most, of the worst of {Count(moments.Sum(m => Read(m.Motion)), "frame")} in {frameList}";
         bool hideTail = Given["hide-tail"].Length > 0;
         if (hideTail && (Given["head-only"].Length > 0 || sessions.Any(s => (!bodies && s.Name != "") || GearTables.RaceCode(s.Look) != 801)))
             throw new ArgumentException("--hide-tail requires a full outfit on a female Miqo'te.");
         var poses = Given["pose"].Select(p => (Name: p, Turns: Poses.Parse(p))).DefaultIfEmpty(("", [])).ToList();
+        int? rate = Given["rate"].Length == 0 ? null : PictureRate.Parse(Given["rate"]);
         var wet = Given["wet"].Length == 0 ? null : Wetness.Parse(string.Join(' ', Given["wet"]));
         var displays = Given["materials"].Select(m => Enum.Parse<Display>(Pick(Enum.GetNames<Display>(), m, n => n))).ToList();
         bool keepFit = Given["keep-fit"].Length > 0;
@@ -979,8 +1020,15 @@ static class Pictures
             throw new ArgumentException("Use --bend with strap IDs from --list-meshes.");
         if ((source || keepFit && !displays.Any(d => d is Display.Layers or Display.Bend or Display.Backs or Display.Cloth or Display.Gaps)) && !displays.Any(d => d is Display.Clipping or Display.Clearance))
             throw new ArgumentException("Choose --materials Clipping or Clearance for source inspection.");
+        // The frames that --through photographs. The engine has to read the movements first.
+        List<(string Name, int Motion, ThroughScan.Frame Frame)> worst = [];
         IEnumerable<(string Name, int Motion, int Frame, bool Exact, bool First)> Sequence()
         {
+            if (through)
+            {
+                foreach (var m in worst) yield return (m.Name, m.Motion, m.Frame.Number, true, true);
+                yield break;
+            }
             foreach (var m in moments)
                 for (int i = start; i <= end; ++i)
                     yield return (scan ? $"{m.Name} {i:D4}" : m.Name, m.Motion, scan ? i : m.Frame, m.Exact, i == start);
@@ -1001,6 +1049,7 @@ static class Pictures
                 yield return (d, steps > 1 ? FormattableString.Invariant($", stripe {i + 1:D3} ({d:0.##} deg)") : "");
             }
         }
+        bool worstSide = through && Given["camera"].Length == 0 && !job.Words.Contains("--views", StringComparer.OrdinalIgnoreCase);
         double? lens = Lens.Parse(Given["lens"]), usualLens = Given["showcase"].Length > 0 ? ShowcaseLens : null;
         IEnumerable<PictureView> Views(int code, bool headOnly)
         {
@@ -1008,6 +1057,11 @@ static class Pictures
             {
                 var pose = CameraPose.Parse(Given["camera"]).Through(lens);
                 yield return new("Custom camera", pose.Command(), pose);
+                yield break;
+            }
+            if (worstSide)
+            {
+                yield return new("worst side", ViewOf("front", full ? code : 0, lens, usualLens));      // until the movements are read
                 yield break;
             }
             foreach (string view in Given["views"])
@@ -1143,18 +1197,19 @@ static class Pictures
         if (hideTail && displays.Contains(Display.Clipping)) report("Note: The tail is hidden, so nothing was checked against it.");
 
         long changes = tests != null ? (long)tests.Length * repeats * 2 :
-            checked(sessions.Sum(s => (long)s.Cuts.Count) * versions.Count * poses.Count * moments.Count);
+            checked(sessions.Sum(s => (long)s.Cuts.Count) * versions.Count * poses.Count * (through ? moments.Sum(m => Math.Min(ThroughScan.Worst, Read(m.Motion))) : moments.Count));
         int frameCount = end - start + 1;
         long perMaterial = tests != null ? RegressionRun.PictureCount(tests, repeats) :
             checked(changes * views.First().Value.Count * frameCount * steps);
         long pictures = checked(perMaterial * displays.Count);
         double seconds = PictureTiming.Estimate(place == Scenes.Default, changes, perMaterial, frameCount,
-            tests == null ? displays : [Display.Clipping], withBones);
+            tests == null ? displays : [Display.Clipping], withBones, rate);
+        if (through) seconds += PictureTiming.Through(moments.Sum(m => Read(m.Motion)), rate!.Value);
         bool posed = Given["pose"].Length > 0 || tests?.Any(t => t.Case.Pose != null) == true;
         bool hat = versions.SelectMany(v => v.Outfits).Where(o => design?.Outfits.Any(d => d.Name == o.Name) != true).SelectMany(o => o.Dyes).Any(d => d.Piece is "Head" or "Earrings" or "Necklace");
         string[] floor = place.Set is { } set ? [set.Ground] : [];
         string[] setup = ["eyes still", "rays 0", "photo off", .. floor, "time 12", $"skin {skin}", $"hair {hair}", "scene " + place.Place,
-            FormattableString.Invariant($"turn {light}"), wet?.Command ?? "wet off", Given["full-wait"].Length > 0 ? "wait full" : "wait ready"];
+            FormattableString.Invariant($"turn {light}"), wet?.Command ?? "wet off", PictureRate.Command(rate), Given["full-wait"].Length > 0 ? "wait full" : "wait ready"];
 
         static byte[] WithHair(byte[] person, int haircut)
         {
@@ -1182,6 +1237,7 @@ static class Pictures
             run.Describe(machine, job.Words, versions[^1].Outfits, versions.Count > 1 ? versions[0].Outfits : [],
                 [.. sessions.Select(s => new PictureRun.Person(s.Name == "" ? who : s.Name, s.Name == "" ? from : "sample", Convert.ToHexString(s.Look)))],
                 place.Name, Width, Height, RenderScale);
+            run.Rate = rate;
             if (suite == null)
             {
                 var inputs = new PictureInputs(machine, Width, Height, Given, withMasks);
@@ -1202,6 +1258,8 @@ static class Pictures
                         inputs.Wear(person, Dress(version, display, person, head, selection, []));
                     }
                 foreach (var pose in poses) inputs.Add(Pose.Command(pose.Turns));
+                if (through)
+                    foreach (var m in moments) inputs.Add($"through {Lists.Play(m.Motion)}");
                 foreach (var moment in Sequence())
                 {
                     if (moment.First) inputs.Add(Lists.Play(moment.Motion));
@@ -1263,7 +1321,66 @@ static class Pictures
             Dictionary<string, string> frames = [];         // which frame of the animation each picture shows
             // Keep the first package's angles for the same frame in all materials and both halves of --before.
             var measured = new Dictionary<(string Character, int Haircut, string Pose, int Motion, int Frame), Dictionary<string, double>>();
-            foreach (var version in versions)
+
+            void Wear((string Name, List<Outfit> Outfits) version, Display display, string character, string haircut, bool headOnly, MeshVisibility? selection, List<Need> needs)
+            {
+                foreach (string line in Dress(version, display, look, headOnly, selection, needs)) Ask(line);
+                Poses.Check(poses.SelectMany(p => p.Turns), string.Join(", ", new[] { character, haircut, version.Name.TrimStart(',', ' ') }.Where(n => n != "")), line => Task.FromResult(Ask(line))).GetAwaiter().GetResult();
+                // While clothes load, the lead-in to a moment is cut short. That happens in an idle frame here, so that the
+                // first moment doesn't depend on what she wore and did before.
+                Ask("pose clear");
+                Ask("play 3");
+                Ask(MotionSample.Seek(0, true));
+                Ask("settle");
+            }
+
+            ThroughScan? movements = null;
+            ThroughMap Skin(FitMap.Piece[] pieces, MeshVisibility worn) =>
+                new(pieces, new DrawnParts(pieces, worn.Sources), worn.Sections, worn.Equipped, worn.Races, movements!.Resting);
+            if (through)
+            {
+                var (character, _, cuts) = sessions[0];
+                look = WithHair(sessions[0].Look, cuts[0].Value);
+                var worn = selections.GetValueOrDefault((versions[0].Name, character)) ?? new MeshVisibility();
+                (worn.TraceSources, worn.TraceNames) = (true, false);
+                List<Need> needs = [];
+                Wear(versions[0], Display.Clipping, character, cuts[0].Name, false, worn, needs);
+                worst.Clear();
+                Ask("wait none");       // only the pose counts, not the picture
+                Ask("view " + RacePreview.FullView("0", GearTables.RaceCode(look)));      // goes along with her, in a dance too
+                movements = new(Checked(versions[0], false), [.. needs.SelectMany(n => n.Pieces).Distinct()], CameraPose.Read(Ask("camera")));
+                string recording = Shot("through");
+                run.Claim(ThroughScan.FileName);
+                foreach (var m in moments)
+                {
+                    var movement = movements.Read(m.Name, m.Motion, part?.First ?? 0, part?.Last, frame =>
+                    {
+                        Ask(Lists.Play(m.Motion));
+                        Ask(MotionSample.Seek(frame, true));
+                        bool gone = false;
+                        Task<string> Record(string line)
+                        {
+                            try { return Task.FromResult(Ask(line)); }
+                            catch (IOException e) when (e.Message == NobodyThere)
+                            {
+                                gone = true;
+                                return Task.FromResult(Ask($"picture {recording}"));
+                            }
+                        }
+                        var (_, time, _) = Capture(Record, $"surfaces {recording}", false).GetAwaiter().GetResult();
+                        var pieces = gone ? [] : FitMap.Read(recording + ".fit");
+                        File.Delete(recording + ".fit");
+                        return (time, CameraPose.Read(Ask("camera now")), pieces);
+                    }, pieces => Skin(pieces, worn));
+                    foreach (string line in ThroughScan.Say(movement)) Console.WriteLine(line);
+                    if (ThroughScan.Unknown(movement) is { } unknown) report(unknown);
+                    if (ThroughScan.Unsure(movement) is { } unsure) report(unsure);
+                    worst.AddRange(movement.Pick.Select(f => ($"{m.Name} {f.Number}", m.Motion, f)));
+                    movements.Save(folder, rate!.Value);    // a later movement or picture can fail. If someone reads it just now, it waits for the next one
+                }
+                Ask(setup[^1]);
+            }
+            foreach (var version in through && worst.Count == 0 ? [] : versions)
                 foreach (var display in displays)
                     foreach (var session in sessions)
                     foreach (var haircut in session.Cuts)
@@ -1285,7 +1402,7 @@ static class Pictures
                             selection.TraceNames = every;
                         }
                         List<Need> needs = [];
-                        foreach (string line in Dress(version, display, look, headOnly, selection, needs)) Ask(line);
+                        Wear(version, display, session.Name, haircut.Name, headOnly, selection, needs);
                         string[] leftOut = [.. needs.SelectMany(n => n.Pieces).Distinct()];
                         string[] hidden = [], choices = [];
                         if (pixels.Length > 0)
@@ -1296,16 +1413,9 @@ static class Pictures
                             choices = [.. version.Outfits.SelectMany(o => o.Groups).Select(g =>
                                 g.Name + "=" + string.Join(" + ", g.Options.Where(o => o.On).Select(o => o.Name).DefaultIfEmpty("off")))];
                         }
-                        Poses.Check(poses.SelectMany(p => p.Turns), string.Join(", ", new[] { session.Name, haircut.Name, version.Name.TrimStart(',', ' ') }.Where(n => n != "")), line => Task.FromResult(Ask(line))).GetAwaiter().GetResult();
                         var pair = layers ? LayerCheck.Select(selection!.Parts,
                             Given[version.Name == ", before" ? "before-layers" : "layers"]) : null;
                         var straps = bend ? BendCheck.Select(selection!.Parts, Given["bend"]) : null;
-                        // While clothes load, the lead-in to a moment is cut short. That happens in an idle frame here, so that the
-                        // first moment doesn't depend on what she wore and did before.
-                        Ask("pose clear");
-                        Ask("play 3");
-                        Ask(MotionSample.Seek(0, true));
-                        Ask("settle");
                         foreach (var pose in poses)
                         {
                             Ask(Pose.Command(pose.Turns));
@@ -1314,6 +1424,9 @@ static class Pictures
                                 if (moment.First) Ask(Lists.Play(moment.Motion));
                                 Ask(MotionSample.Seek(moment.Frame, moment.First));
                                 IEnumerable<PictureView> shots = views[GearTables.RaceCode(look)];
+                                var fault = through ? worst.First(w => w.Motion == moment.Motion && w.Frame.Number == moment.Frame).Frame : null;
+                                if (worstSide && fault?.From is { } side)
+                                    shots = [new($"from {side.Yaw}{(side.Pitch > 0 ? " above" : "")}", side.Through(lens ?? usualLens).Command())];
                                 if (headings.Length > 0)
                                 {
                                     Ask("settle");    // Seek pauses playback before the skeleton catches up.
@@ -1360,7 +1473,7 @@ static class Pictures
                                     Task<string> TakePicture(string line)
                                     {
                                         try { return Task.FromResult(Ask(line)); }
-                                        catch (IOException e) when (!layers && !bend && (inspect || withMasks || pixels.Length > 0) && e.Message == "error No character surfaces in this frame.")
+                                        catch (IOException e) when (!layers && !bend && (inspect || withMasks || pixels.Length > 0) && e.Message == NobodyThere)
                                         {
                                             // With the whole character out of frame the engine saves neither file.
                                             // Retake the picture alone. An empty set of draws makes an all-background mask.
@@ -1451,10 +1564,12 @@ static class Pictures
                                         else
                                         {
                                             overlay = new FitOverlay(Shot(shot), display == Display.Clearance, display == Display.Sections ? selection!.Sections : null,
-                                                fit ? (selection!.Sections, selection.Sources) : null, pieces: pieces, leftOut: leftOut, captured: captured, draws: draws);
+                                                fit ? (selection!.Sections, selection.Sources) : null, pieces: pieces, leftOut: leftOut, captured: captured, draws: draws,
+                                                through: display == Display.Clipping && !empty && movements != null ? Skin(captured!, selection!) : null);
                                             overlay.Save(Path.Combine(folder, shot + ".png"));
                                             Measurement(overlay.Summary, overlay.Unmeasured || leftOut.Length > 0);
                                             if (overlay.Where != "") Console.WriteLine("      " + overlay.Where);
+                                            if (overlay.BeyondRay != "") Console.WriteLine("      " + overlay.BeyondRay);
                                             if (overlay.Map.Contacts is { } contacts)
                                                 foreach (var (_, text) in contacts.Lines) Console.WriteLine("      " + text);
                                             if (taken != "") Console.WriteLine("      " + taken);
@@ -1507,6 +1622,7 @@ static class Pictures
                                         File.WriteAllBytes(Path.Combine(boneFolder, shot + ".bones.json"), bones);
                                         if (original) File.WriteAllBytes(destination + ", original.bones.json", bones);
                                     }
+                                    fault?.Pictures.Add(shot + ".png");
                                     if (gaps == null && (inspect || versions.Count == 1)) run.Complete(shot);
                                     else run.Select(null);
                                 }
@@ -1516,11 +1632,16 @@ static class Pictures
                     }
 
             run.Claim([.. new[] { ("layers.json", layerShots.Count > 0), ("bend.json", bendShots.Count > 0), ("gaps.json", gapShots.Count > 0), ("cloth.json", clothShots.Count > 0),
-                ("timeline.json", scan), (lightSteps.Length > 0 ? "light-steps.html" : "stripes.html", sweeps.Count > 0) }.Where(f => f.Item2).Select(f => f.Item1)]);
+                (ThroughScan.FileName, through), ("timeline.json", scan), (lightSteps.Length > 0 ? "light-steps.html" : "stripes.html", sweeps.Count > 0) }.Where(f => f.Item2).Select(f => f.Item1)]);
             if (layerShots.Count > 0) LayerShot.Report(folder, layerShots);
             if (bendShots.Count > 0) BendShot.Report(folder, bendShots);
             if (gapShots.Count > 0) GapReport.Write(folder, gapShots, report);
             if (clothShots.Count > 0) ClothReport.Write(folder, clothShots, scan, Console.WriteLine);
+            if (movements != null)
+            {
+                if (!movements.Save(folder, rate!.Value)) throw new IOException($"Couldn't write {ThroughScan.FileName}. Another program may have it open.");
+                Console.WriteLine(Path.Combine(folder, ThroughScan.FileName));
+            }
             if (scan)
             {
                 string log = Path.Combine(folder, "timeline.json");
@@ -1669,6 +1790,8 @@ static class Pictures
         return (reply[..cut], snapshot.Time, snapshot.Json(clip));
     }
 
+    /// <summary>What the engine says when the whole character is out of the picture.</summary>
+    const string NobodyThere = "error No character surfaces in this frame.";
     static string Shot(string name) => Path.Combine(Wardrobe.Library, name + ".bmp");
 
     // Black cloth that moves over black cloth hardly changes the photograph. A pair of Parts is told apart by its colours.

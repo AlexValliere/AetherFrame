@@ -3,11 +3,12 @@
 //   mirror    what the floor reflects, from the picture with everything upside down under it
 //   joined    the same without noise. darker: the same for the character's shadow, from light.hlsl
 //   sunny     where scenery with light of its own has some that comes from the sun. shaded: that scenery with the character's shadow
-cbuffer Numbers : register(b0) { float2 Size; float Height, Half; float4 Middle; float Taps, Lit, Open, Water; float4 Sun; }      // Taps: how many directions a point looks in. Lit: whether the scenery has light of its own. Height: the floor's. Half: of the width of the floor's picture. Open: over 0 if that picture holds the whole floor: as far as this from the middle as it is, and coarser and coarser from there. Middle: where the character stands, and how far around the shadow is looked for. Sun: its red, green and blue, compared with those of all other light
+cbuffer Numbers : register(b0) { float2 Size; float Height, Half; float4 Middle; float Taps, Lit, Open, Water; float4 Sun; float Focus, Band, Aperture, Most; }      // Taps: how many directions a point looks in. Lit: whether the scenery has light of its own. Height: the floor's. Half: of the width of the floor's picture. Open: over 0 if that picture holds the whole floor: as far as this from the middle as it is, and coarser and coarser from there. Middle: where the character stands, and how far around the shadow is looked for. Sun: its red, green and blue, compared with those of all other light
 cbuffer Camera : register(b1) { row_major float3x4 View, InvView; row_major float4x4 ViewProj, InvViewProj, InvProj, Proj; }
 Texture2D<float4> A : register(t0), B : register(t1), C : register(t2), Place : register(t5);         // Place: the light of the scenery alone, where it has its own. Not flipped
 Texture2D<float> Depth : register(t3); Texture2D<uint2> Marks : register(t4);           // of the picture with the character upside down. It is flipped left to right
 SamplerState Smooth : register(s0), Again : register(s1);
+TextureCubeArray<float4> Cubes : register(t6); RWTexture2DArray<float4> Faces : register(u2);
 RWTexture2D<float4> Out : register(u0), Out2 : register(u1);
 
 cbuffer Common : register(b2) { float4 Target, Viewport, Misc, Misc2; }                 // the game stores the square root of light, times the last one's first number
@@ -62,6 +63,9 @@ float4 shaded(float4 p : SV_Position) : SV_Target {
     float3 sun = (c.a - 1) * Sun.rgb; return float4(c.rgb * (1 + sun * B[p.xy].a) / (1 + sun), 1);
 }
 
+// How far out of focus, in points of the picture, as in photo.hlsl. Without a lens the last two numbers are 0.
+float blurred(float away) { return min(Aperture * max(0, abs(away - Focus) - Band) / max(away, .01), Most); }
+
 // The k-th of a point's places on a disc. Blocks of 4 x 4 points share theirs.
 float2 disc(uint2 p, uint k, uint count) {
     uint i = ((p.x & 3) * 5 + (p.y & 3) * 4 & 15) + 16 * k;
@@ -93,7 +97,7 @@ bool body_(float2 uv) { return Marks[int2((1 - uv.x) * Size.x, uv.y * Size.y)].g
         float rise = dot(r, u), share = saturate(dot(r, n.xyz)); if (rise < .004 || share <= 0) continue;       // into the floor: a rough surface hides that from the eye
         float3 m = r - 2 * rise * u;                // as it goes on under the floor
         // Along the way under the floor, until the character is there or nothing is.
-        float reach = 0; bool body = false; float2 uv = 0;
+        float reach = 0, out_ = 0; bool body = false; float2 uv = 0;
         for (uint j = 0; j < STEPS; j++) {
             float s = (j + dither) / STEPS, t = most * s * s + .004; float3 q = at.xyz + m * t; uv = seen(q);
             if (any(uv < 0) || any(uv >= 1)) break;
@@ -112,11 +116,14 @@ bool body_(float2 uv) { return Marks[int2((1 - uv.x) * Size.x, uv.y * Size.y)].g
             uv = clamp(1 - abs(1 - abs(uv)), .5 / Size, 1 - .5 / Size);         // past the picture's border it goes on backwards: only what is right at the border would become stripes
             float3 v = through(uv); float level_ = under / min(dot(v, u), -1e-4) * -v.z;                    // what stands on the floor there hides what is under it
             if (!body_(uv) && far(uv) < level_ - .02) continue;
+            // What is seen in the floor is as far away as the way there and on to it. The lens blurs the picture by how far the floor is, so the rest is done here.
+            // With an offset of its own: that of the rough floor leans the other way up and down, and both together would leave lines sharp.
+            if (Most > 0) { out_ = max(0, blurred(far(uv)) - blurred(-at.z)); uv = clamp(uv + disc(p.yx + 1, (k * 7 + 3) % taps, taps) * out_ / Size, .5 / Size, 1 - .5 / Size); }
         }
         // Each direction stands for all up to the next one. Without that, a small lamp is hit from one point of the floor and missed from the next, which looks like golden dust.
-        float apart = 2 * a * sqrt(PI / taps * abs(dot(view, n.xyz))) / (1 - r2) * reach / (own + reach) * focal;
+        float apart = 2 * a * sqrt(PI / taps * abs(dot(view, n.xyz))) / (1 - r2) * reach / (own + reach) * focal + 2 * out_ / sqrt(taps);
         float4 found = body ? float4(under_(uv), 1) : behind(uv, apart);
-        share *= found.w; sum += found.rgb * share; count += share; spread += share * a * reach / (own + reach);
+        share *= found.w; sum += found.rgb * share; count += share; spread += share * (a * reach / (own + reach) + out_ / focal);
     }
     Out[p] = count ? float4(sum / count, spread / count * focal) : float4(behind((p + .5) / Size).rgb, 0);
 }
@@ -140,4 +147,11 @@ bool body_(float2 uv) { return Marks[int2((1 - uv.x) * Size.x, uv.y * Size.y)].g
         float w = 1 / (1 + 400 * dot(B[q].xyz - at, B[q].xyz - at)); sum += A[q] * w; all += w;
     }
     Out[p] = sum / max(all, 1e-4);
+}
+
+// What glossy clothes show of the place, turned around the upright axis: for a place whose light on the character goes with the camera. Size: of a side, and which level
+[numthreads(8, 8, 6)] void around(uint3 p : SV_DispatchThreadID) {
+    float2 a = (p.xy + .5) / Size.x * 2 - 1;
+    float3 d = p.z == 0 ? float3(1, -a.y, -a.x) : p.z == 1 ? float3(-1, -a.y, a.x) : p.z == 2 ? float3(a.x, 1, a.y) : p.z == 3 ? float3(a.x, -1, -a.y) : p.z == 4 ? float3(a.x, -a.y, 1) : float3(-a.x, -a.y, -1);
+    Faces[p] = Cubes.SampleLevel(Smooth, float4(d.x * Middle.x - d.z * Middle.y, d.y, d.z * Middle.x + d.x * Middle.y, Middle.z), Size.y);
 }

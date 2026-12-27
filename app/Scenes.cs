@@ -64,7 +64,11 @@ static class Scenes
             new("Sun Court", "0 0 0 0 ffxiv/zon_z1/chr/sunc/level/sunc", new(15,
                 "ground water 5 0.35 0.28 0.44 sun -0.10385 0.1132 -0.98812 0.00785 0.97 1 0.52",
                 "photo 2.8 0.55 0 0.03 1.1 1.02 0.985 1 1.03 0 0 0 0.22 0 1",
-                (0, "Opening"), (342, "Sun"), (90, "Stair"), (180, "Shadow"), (270, "Desert")) { Wide = true, Low = true })),
+                (0, "Opening"), (342, "Sun"), (90, "Stair"), (180, "Shadow"), (270, "Desert")) { Wide = true, Low = true }),
+            new("Neon Rain", "0 0 0 0 ffxiv/zon_z1/chr/neon/level/neon", new(15,
+                "ground open 5 0.35 0.3 0.4 0 -1.835 3.4 2.621 0.41 0 0.287 0.209 0.343 -0.298 12 10.6 9.6 lens lamps 15",
+                "photo 1.8 0.55 0.2 0.055 1.07 1.06 1 1 1 0.002 0.004 0.009 0.24 0 1 4",
+                (0, "Street"), (90, "Noodle bar"), (180, "Tea bar"), (270, "Screen")) { Wide = true, Low = true })),
         new("Studio", "0 0 0 0 ffxiv/zon_z1/chr/room/level/room"),
         new("Stripes", "0 0 0 0 ffxiv/zon_z1/chr/bars/level/room"),
         .. Shipped(
