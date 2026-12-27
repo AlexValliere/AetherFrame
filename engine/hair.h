@@ -23,7 +23,7 @@ Grown grow(const std::vector<Corner> &corners, const std::vector<bool> &fur, con
 struct Seen { ID3D11Buffer *camera, *customize; const float *ambient; float zoom; ID3D11ShaderResourceView *normal, *mask; float lamp, gloss, dry, fluff; };       // gloss, dry: how much stronger or softer the shine is than natural hair's, 0 to 1
 // Draws this piece of the character instead of the game. False if it isn't hair, or if that isn't ready yet. part draws some corners of it: how many, and the first.
 bool draw(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11VertexShader *vertex, uint32_t count, uint32_t first, const Seen &seen, const std::function<void(uint32_t, uint32_t)> &part);
-void shadow(const std::function<void()> &draw);            // another solid piece of the character
+void shadow(uint32_t count, const std::function<void()> &draw);            // another solid piece of the character. count: its corners
 bool growing();
 void frame();
 

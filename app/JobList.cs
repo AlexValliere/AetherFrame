@@ -52,7 +52,7 @@ internal sealed class JobList
 
     public CameraPose Through(string name, CameraPose camera, double? lens, double? usualLens)
     {
-        if (Cameras.ContainsKey(name) && camera.Lens != null) return camera;
+        if (Cameras.ContainsKey(name) && camera.Lens != null || Lens.Stays(camera.Lens)) return camera;
         return camera.Through(lens ?? (camera.Lens == null ? usualLens : null));
     }
 

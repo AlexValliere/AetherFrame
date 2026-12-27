@@ -31,6 +31,8 @@ ComPtr<ID3D12Resource> buffer(u64 size, D3D12_HEAP_TYPE heap, D3D12_RESOURCE_STA
 void build(ID3D12GraphicsCommandList4 *list);       // what rays can hit: the character's pieces drawn so far
 bool ready(ID3D11Device *device);
 bool drawn();                                       // whether the character was, in this frame
+void showTiles(ID3D12DescriptorHeap *views, u32 at);      // where the character's colours and surfaces are
+void newTiles();                                    // light.cpp: when they are elsewhere
 
 // scenery.cpp
 void place(ID3D12GraphicsCommandList4 *list, u64 turn, Frame &frame, u32 first);        // first: of the three things rays.hlsl reads about the place

@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace AetherFrame;
 
 /// <summary>
-/// The Salon, the Lake, the Winter Garden and the Eclipse: loose files in runtime/rooms, which come with a release and which the engine reads as if they were in the
+/// The Salon, the Lake, the Winter Garden, the Eclipse and the Sun Court: loose files in runtime/rooms, which come with a release and which the engine reads as if they were in the
 /// benchmark's archives. The few that come from the game's own files, such as shaders, are made here, from this copy's benchmark, at each start.
 /// </summary>
 public sealed class Rooms(string root)
@@ -14,7 +14,7 @@ public sealed class Rooms(string root)
     sealed record Made(string Path, string Template, string Sha256, ShareScenes.Part[] Parts);
 
     /// <summary>The rooms of this version. An update leaves the folders of rooms that it no longer has. The last one's water has the floors of all before it, see tools/showcase/place.py.</summary>
-    static readonly string[] Names = ["salon", "lake", "winter-garden", "eclipse"];
+    static readonly string[] Names = ["salon", "lake", "winter-garden", "eclipse", "sun-court"];
 
     /// <summary>Those of this copy.</summary>
     public static readonly Rooms Here = new(AppContext.BaseDirectory);

@@ -1052,7 +1052,7 @@ public partial class MainWindow : Window
 
     // ---- scene ----------------------------------------------------------------------
 
-    static readonly string[] Favourites = ["Winter Garden", "Eclipse", "Lake", "Salon", "Studio", "New Gridania", "Tuliyollal", "Old Sharlayan", "Urqopacha", "Yak T'el", "Kozama'uka"];
+    static readonly string[] Favourites = ["Winter Garden", "Eclipse", "Sun Court", "Lake", "Studio", "Salon", "New Gridania", "Tuliyollal", "Old Sharlayan", "Urqopacha", "Yak T'el", "Kozama'uka"];
     bool pictured;              // the places' pictures are being read, or have been
 
     /// <summary>Six places in sight: the favourites, and where she is.</summary>
@@ -1140,7 +1140,7 @@ public partial class MainWindow : Window
         if (next.Name != "Stripes") PauseSweep();
         if (!ready) return false;
         int mine = ++going, start = starts;
-        if (there) Message.Text = $"Loading {(next.Name is "Studio" or "Salon" or "Lake" or "Winter Garden" or "Eclipse" ? "the " : "")}{next.Name}…";
+        if (there) Message.Text = $"Loading {(next.Name is "Studio" or "Salon" or "Lake" or "Winter Garden" or "Eclipse" or "Sun Court" ? "the " : "")}{next.Name}…";
         if (next.Set is { } set) engine.Send(set.Ground);
         SendExtras();
         await engine.Ask("scene " + (spot == "" ? next.Place : $"{spot} {next.Place.Split(' ', 5)[4]}"));

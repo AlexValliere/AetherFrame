@@ -179,6 +179,8 @@ static bool resize(Layer &l, u32 width, u32 height, bool before) {
     return true;
 }
 
+void newTiles() { for (auto &l : g_layers) if (l.width) showTiles(g_views.Get(), static_cast<u32>(&l - g_layers) * SHOWN); }
+
 void sky(const float *ambient) { memcpy(g_ambient, ambient, sizeof g_ambient); }
 
 static void run() {

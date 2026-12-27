@@ -1,3 +1,11 @@
+1.9
+Sun Court, a new place under Scene: a desert court at sunset, with a round opening and still water.
+Low, in My views, looks at the whole character from near the ground.
+Buttons, cords and small trims now cast shadows in ray-traced light. Outfits can have 256 meshes, not 128.
+The Miqo'te haircut 182, Scion Special Issue IV, is no longer bald with Washed, Natural and the like.
+Separate hairs no longer sink into the neck beside very detailed outfits.
+pictures.cmd: --showcase "Sun Court" takes the pictures of a finished outfit there. Low works with --views.
+
 1.8
 Eclipse, a new place under Scene: a black, wet stage under a ring of light, with petals and mist.
 Wide, in My views, looks from further away, with more of the place around the character.

@@ -149,13 +149,24 @@ void light(uint2 p : SV_DispatchThreadID) {
 }
 
 // How much of the light of a place still arrives on its floor, with the character there. The place's lights are sheets, discs and rings: fade says which. Their sides are direction and inside[0].
-// Seen: places on the floor. ground.cpp takes away the noise.
+// The last one can be the sun (fade 3): direction is the way to it, and outer how far it reaches on each side. Its share is apart, in the last number, and goes as far as the shadow does.
+// Seen: places on the floor, or on what the sun shines on. ground.cpp takes away the noise.
 [numthreads(8, 8, 1)]
 void ground(uint2 p : SV_DispatchThreadID) {
     float4 at = Seen[p]; Kept[p] = 1; Thrown[p] = 0;
-    if (at.w < .75) return;
+    if (at.w < 0) return;
     float3 up = mul(transpose((float3x3)ToWorld), float3(0, 1, 0)), place = at.xyz + up * .001; float3x3 round = across(up);
     static const uint AROUND = 10, EACH = 6;
+    float sun = 1;
+    if (Lights && Light_[Lights - 1].fade > 2.5) {
+        Light l = Light_[Lights - 1]; float3x3 wide = across(l.direction); sun = 0;
+        for (uint k = 0; k < EACH; k++) {
+            RayDesc r = { place, 0, mul(transpose((float3x3)ToWorld), normalize(mul(float3(l.outer * disc(p, k, EACH), 1), wide))), SHADOW }; RayQuery<RAY_FLAG_NONE> q;
+            if (!hit(q, r, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, true)) sun += 1. / EACH;
+        }
+        Kept[p] = float4(1, 1, 1, sun);
+    }
+    if (at.w < .75) return;
     float3 all = 0, kept = 0;
     for (uint j = 0; j < AROUND; j++) {
         float2 u = disc(p, j, AROUND);
@@ -164,7 +175,8 @@ void ground(uint2 p : SV_DispatchThreadID) {
     }
     float3 world = mul(ToWorld, float4(at.xyz, 1));
     for (uint i = 0; i < Lights; i++) {
-        Light l = Light_[i]; float3 other = l.inside[0].xyz, side = normalize(cross(l.direction, other));
+        Light l = Light_[i]; if (l.fade > 2.5) break;
+        float3 other = l.inside[0].xyz, side = normalize(cross(l.direction, other));
         for (uint k = 0; k < EACH; k++) {
             float2 u = disc(p, k, EACH);
             if (l.fade < .5) { uint n = ((p.x & 3) * 5 + (p.y & 3) * 4 & 15) + 16 * k; u = float2((n + .5) / (16 * EACH), frac(n * .61803399)) * 2 - 1; }
@@ -176,5 +188,5 @@ void ground(uint2 p : SV_DispatchThreadID) {
             all += light / EACH; if (!hit(q, r, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, true)) kept += light / EACH;
         }
     }
-    Kept[p] = float4(kept / max(all, 1e-6), 1);
+    Kept[p] = float4(kept / max(all, 1e-6), sun);
 }

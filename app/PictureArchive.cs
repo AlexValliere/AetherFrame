@@ -74,7 +74,12 @@ internal sealed partial class PictureArchive(string common) : IDisposable
 
     static bool Delete(string empty)
     {
-        try { Directory.Delete(empty); return true; }
+        try
+        {
+            if (Directory.EnumerateFileSystemEntries(empty).Any()) return false;
+            Patience.Try(() => Directory.Delete(empty));        // a virus scanner may be looking into it
+            return true;
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 

@@ -72,17 +72,18 @@ agent should ask you before it updates. These commands are for that.
   pictures.cmd --update skip    no more word of that version
   pictures.cmd --version        this version, and whether there is a newer one
 
-For beautiful pictures, choose the Winter Garden, the Eclipse, the Lake or the
-Salon under Scene. In the first three you also choose what is behind the
-character, such as the long garden, the eclipse or the moon. The Winter Garden
-and the Eclipse are seen through a camera's lens, which you can turn off under
-Scene. The shadow on their floors needs a graphics card with ray tracing. With
-pictures.cmd, add --place Lake.
+For beautiful pictures, choose the Winter Garden, the Eclipse, the Sun Court,
+the Lake or the Salon under Scene. In the first four you also choose what is
+behind the character, such as the long garden, the eclipse, the round opening
+or the moon. The first three are seen through a camera's lens, which you can
+turn off under Scene. The shadow on their floors needs a graphics card with ray
+tracing. With pictures.cmd, add --place Lake.
 When an outfit is finished, --showcase takes the pictures for its release, in
-the Winter Garden or under the Eclipse:
+the Winter Garden, under the Eclipse or in the Sun Court:
 
   pictures.cmd "release" "my-outfit.pmp" --showcase
   pictures.cmd "release" "my-outfit.pmp" --showcase Eclipse
+  pictures.cmd "release" "my-outfit.pmp" --showcase "Sun Court"
 
 Smooth surface, under Check fit, runs stripes over an outfit to show dents.
 New Gridania and the benchmark's own places are under All places.

@@ -37,10 +37,12 @@ struct Cut {                                    // a haircut the game has drawn
 };
 static std::list<Cut> g_cuts;
 static Cut *g_worn; static bool g_drawn, g_dark;            // this frame
+static u32 g_main, g_largest;           // corners of the largest grown piece of hair in the last frame, and so far in this one. A few haircuts have a second, small piece
 static bool g_placed;                           // the lights that cast shadows on the hair are known
 // A new haircut waits for a frame in which the rest of the character is kept, so that its hairs grow clear of her skin and of what she wears.
-static constexpr u32 SOLID = 1000000;           // corners at most
+static constexpr u32 ROOM = 1000000, MOST = 12000000;           // corners there is room for, which is enough for most outfits, and at most when an outfit has more
 static Cut *g_waiting; static u32 g_now = 1, g_keptIn; static ComPtr<ID3D11Buffer> g_solid; static bool g_some, g_own;       // g_own: the next piece is the haircut itself
+static u32 g_rest, g_need, g_room; static bool g_lacks, g_poor;         // corners of the rest in this frame, the most in a frame since the haircut waits, and those there is room for. Whether some had none, and whether there is no memory for more
 
 static ID3D11Device *g_device; static ID3D11DeviceContext *g_context;
 static ComPtr<ID3D11DeviceContext> g_apart;     // keeps the game's own settings apart
@@ -139,7 +141,8 @@ static void keep(ID3D11GeometryShader *keeper, ID3D11Buffer *in, const std::func
 
 template <class T> static std::vector<T> read(ID3D11Buffer *from) {
     D3D11_BUFFER_DESC d; from->GetDesc(&d); std::vector<T> out(d.ByteWidth / sizeof(T));
-    d = {d.ByteWidth, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ}; ComPtr<ID3D11Buffer> copy; g_device->CreateBuffer(&d, nullptr, &copy);
+    d = {d.ByteWidth, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ}; ComPtr<ID3D11Buffer> copy;
+    if (FAILED(g_device->CreateBuffer(&d, nullptr, &copy))) { rays::say("hair: no memory to read what was kept"); return out; }
     g_context->CopyResource(copy.Get(), from);
     if (D3D11_MAPPED_SUBRESOURCE m; SUCCEEDED(g_context->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &m))) { memcpy(out.data(), m.pData, d.ByteWidth); g_context->Unmap(copy.Get(), 0); }
     return out;
@@ -175,23 +178,26 @@ static Cut &meet(ID3D11Buffer *indices, u32 start, u32 count, ID3D11VertexShader
 static bool keeping() {                         // whether the character is kept in this frame, for the haircut that waits
     if (!g_waiting || g_now <= g_waiting->met) return false;
     if (!g_keptIn) {
-        std::vector<float> none(SOLID * 3, 1e30f);
-        g_keptIn = g_now; g_some = false; g_solid = buffer(none.size() * 4, D3D11_BIND_STREAM_OUTPUT, none.data());
+        auto room = [](u32 corners) { std::vector<float> none(corners * size_t(3), 1e30f); g_room = corners; g_solid = buffer(none.size() * 4, D3D11_BIND_STREAM_OUTPUT, none.data()); return g_solid != nullptr; };
+        g_keptIn = g_now; g_some = false;
+        if (!room(g_poor ? ROOM : std::clamp(g_need, ROOM, MOST))) { g_poor = true; room(ROOM); }
     }
     return g_keptIn == g_now;
 }
 
 static void wait(Cut &cut, bool solid, const std::function<void()> &whole) {
-    if (!g_waiting) { g_waiting = &cut; cut.met = g_now; g_keptIn = 0; }
+    if (!g_waiting) { g_waiting = &cut; cut.met = g_now; g_keptIn = g_need = 0; g_poor = false; }
     if (g_waiting != &cut) return;
     if (g_keptIn && g_now > g_keptIn) {
-        if (cut.kept == g_keptIn) {
-            auto kept = read<float>(g_solid.Get()); size_t some = 0;
+        if (cut.kept == g_keptIn && (!g_lacks || g_poor || g_room == MOST)) {
+            if (g_lacks) { char text[200]; wsprintfA(text, "hair: not all of the character fits, so hairs may pass through some of it: %u corners, room for %u", g_need, g_room); rays::say(text); }
+            auto kept = g_solid ? read<float>(g_solid.Get()) : std::vector<float>(); size_t some = 0;
+            if (!g_solid) rays::say("hair: no memory to keep the character, so hairs may pass through it");
             while (some + 9 <= kept.size() && kept[some] < 1e29f) some += 9;
             kept.resize(some); cut.begin(std::move(kept)); cut.begin = nullptr; g_waiting = nullptr; g_solid.Reset();
             return;
         }
-        g_keptIn = 0;                           // the haircut wasn't drawn in that frame
+        g_keptIn = 0; cut.met = g_now;          // the haircut wasn't drawn in that frame, or there was too little room. The next frame is kept, from its first piece on
     }
     if (solid && cut.kept != g_now && keeping()) { keep(cut.keeper.Get(), cut.corners.Get(), whole); cut.kept = g_now; }
 }
@@ -231,8 +237,9 @@ static void pose(Cut &cut) {
 }
 
 // What the rest of the character hides from the lights. It's drawn before the hair, so it uses the last frame's lights and place.
-void shadow(const std::function<void()> &draw) {
+void shadow(u32 count, const std::function<void()> &draw) {
     if (std::exchange(g_own, false)) return;
+    g_rest += count;
     if (keeping()) {
         static auto keeper_ = keeper(hair_solid, sizeof hair_solid, {{0, "PLACE", 0, 0, 3, 0}}, 12);
         keep(keeper_.Get(), g_solid.Get(), draw, std::exchange(g_some, true) ? ~0u : 0u);        // after the pieces before it
@@ -329,8 +336,9 @@ bool draw(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11VertexShader
     }
     Cut &cut = *asked; g_own = false;
 
-    if (targets[1] && g_worn != &cut) { g_worn = &cut; keep(cut.keeper.Get(), cut.corners.Get(), whole); pose(cut); }
-    if (g_worn != &cut) return false;
+    if (targets[1]) g_largest = std::max(g_largest, count);
+    if (targets[1] && !g_worn && count >= g_main) { g_worn = &cut; keep(cut.keeper.Get(), cut.corners.Get(), whole); pose(cut); }
+    if (g_worn != &cut) { g_own = targets[1]; return false; }          // a second piece stays as the game draws it, in every pass
     ComPtr<ID3D11BlendState> blend; float factor[4]; UINT mask; D3D11_BLEND_DESC b{}; context->OMGetBlendState(&blend, factor, &mask); if (blend) blend->GetDesc(&b);
     if (!targets[1] && b.RenderTarget[0].BlendEnable && !g_drawn && seen.ambient) { g_drawn = true; show(cut, seen, targets[0].Get(), depth.Get()); }
     for (auto [some, from] : cut.fur) part(some, from);
@@ -338,7 +346,10 @@ bool draw(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11VertexShader
 }
 
 void frame() {
+    if (g_keptIn == g_now) g_lacks = g_rest > g_room;
+    g_need = std::max(g_need, g_rest); g_rest = 0;
     g_worn = nullptr; g_drawn = g_dark = g_own = false; g_now++;
+    g_main = std::exchange(g_largest, 0);
     if (g_waiting && g_now > g_waiting->seen + 60) { g_waiting = nullptr; g_solid.Reset(); }      // it's gone
 }
 

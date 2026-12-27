@@ -9,7 +9,7 @@ public record Weather(string Name, int Id) { public sealed override string ToStr
 public record Dye(string Name, int Id, Brush Color) { public sealed override string ToString() => Name; }
 /// <param name="Lens">An angle of view, for a shot that needs a longer lens. The distance is as with the usual one.</param>
 /// <param name="Along">What the camera goes along with in any pose, as the engine calls it, if that isn't the hips.</param>
-/// <param name="Stays">It shows the place as much as the character, so the camera doesn't sink with the hips of someone who sits down.</param>
+/// <param name="Stays">It shows the place as much as the character, so the camera doesn't sink with the hips of someone who sits down, and has this lens alone.</param>
 public record Shot(string Name, string View, double? Lens = null, string Along = "", bool Stays = false);
 /// <summary>A character: her name, her 26 appearance bytes, and her voice when it is known (0 when it isn't).</summary>
 public record Appearance(string Name, byte[] Bytes, int Voice = 0)
@@ -30,7 +30,7 @@ static class Lists
         new("Chest", "0.25 0.05 0.95 0 1.15 0"), new("Hips", "0.25 0.05 1.1 0 0.8 0"), new("Feet", "0.6 0.2 0.9 0 0.12 0"),
         new("Shoulders", "0.25 0.12 0.62 0 1.27 0", Along: "neck"),
         new("Left foot", "0.6 0.12 0.9 0.095 0.07 0.03", Lens.Long, "left"), new("Right foot", "-0.6 0.12 0.9 -0.095 0.07 0.03", Lens.Long, "right"),
-        new("Wide", "0.25 -0.094 4.06 0 1.22 0", Lens.Around, Stays: true),
+        new("Wide", "0.25 -0.094 4.06 0 1.22 0", Lens.Around, Stays: true), new("Low", "0.25 -0.133 4.35 0 0.86 0", Lens.Around, Stays: true),
     ];
 
     public static Motion[] Motions => Motion.All;

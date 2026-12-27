@@ -2,7 +2,8 @@
 //   floor     where each point of the picture meets the floor, which way the floor faces there, and how rough it is
 //   mirror    what the floor reflects, from the picture with everything upside down under it
 //   joined    the same without noise. darker: the same for the character's shadow, from light.hlsl
-cbuffer Numbers : register(b0) { float2 Size; float Height, Half; float4 Middle; float Taps, Lit, Open, Unused; }      // Taps: how many directions a point looks in. Lit: whether the scenery has light of its own. Height: the floor's. Half: of the width of the floor's picture. Open: over 0 if that picture holds the whole floor: as far as this from the middle as it is, and coarser and coarser from there. Middle: where the character stands, and how far around the shadow is looked for
+//   sunny     where scenery with light of its own has some that comes from the sun. shaded: that scenery with the character's shadow
+cbuffer Numbers : register(b0) { float2 Size; float Height, Half; float4 Middle; float Taps, Lit, Open, Water; float4 Sun; }      // Taps: how many directions a point looks in. Lit: whether the scenery has light of its own. Height: the floor's. Half: of the width of the floor's picture. Open: over 0 if that picture holds the whole floor: as far as this from the middle as it is, and coarser and coarser from there. Middle: where the character stands, and how far around the shadow is looked for. Sun: its red, green and blue, compared with those of all other light
 cbuffer Camera : register(b1) { row_major float3x4 View, InvView; row_major float4x4 ViewProj, InvViewProj, InvProj, Proj; }
 Texture2D<float4> A : register(t0), B : register(t1), C : register(t2), Place : register(t5);         // Place: the light of the scenery alone, where it has its own. Not flipped
 Texture2D<float> Depth : register(t3); Texture2D<uint2> Marks : register(t4);           // of the picture with the character upside down. It is flipped left to right
@@ -34,8 +35,8 @@ float2 seen(float3 p) { float4 c = mul(Proj, float4(p, 1)); return c.w > .01 ? c
         if (abs(on.y) > Open) on.y = sign(on.y) * Open * (2 - part.y);
         wide *= max(part.x, part.y) * max(part.x, part.y);
     } else if (any(abs(on) > Half)) on.x += Half * 7 / 9;
-    float4 s = C.SampleLevel(Again, on / (2 * Half) + .5, max(0, log2(wide * tw / (2 * Half))));
-    float2 lean = (s.xy * 2 - 1) / 16;                                                      // a floor leans so little that the picture's steps would be too coarse
+    float2 uv = on / (2 * Half) + .5; float mip = max(0, log2(wide * tw / (2 * Half))); float4 s = C.SampleLevel(Again, uv, mip);
+    float2 lean = Water > 0 ? (C.SampleLevel(Again, uv, mip + 2).xy * 2 - 1) / 64 : (s.xy * 2 - 1) / 16;      // a floor leans so little that the picture's steps would be too coarse. Water even less, and it has no fine grain
     Out[p] = float4(at, distance(w.xz, Middle.xz) < Middle.w ? 1 : .5);
     Out2[p] = float4(mul((float3x3)View, normalize(float3(lean.x, 1, lean.y))), s.z);
 }
@@ -46,6 +47,19 @@ float4 whole(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1
 float4 stored(float4 p : SV_Position) : SV_Target {
     float4 c = A[p.xy]; if (c.a == 0) discard;
     return float4(sqrt(max(c.rgb, 0)) * Misc2.x, .02);
+}
+
+// Scenery that the sun shines on says so with the last number: 1, and how much of its light comes from there compared with all other light. Under the floor is the same
+// scenery upside down, which is what the floor reflects: the place over the floor counts there, too.
+[numthreads(8, 8, 1)] void sunny(uint2 p : SV_DispatchThreadID) {
+    Out[p] = float4(0, 0, 0, -1); if (A[p].a < 1.01) return;
+    float4 v = mul(InvProj, float4((p + .5) / Size * float2(2, -2) + float2(-1, 1), max(Depth[p], 1e-6), 1)); float3 at = v.xyz / v.w;
+    Out[p] = float4(at + 2 * max(0, Height - mul(InvView, float4(at, 1)).y) * up(), .5);
+}
+
+float4 shaded(float4 p : SV_Position) : SV_Target {
+    float4 c = A[p.xy]; if (c.a <= 1) discard;
+    float3 sun = (c.a - 1) * Sun.rgb; return float4(c.rgb * (1 + sun * B[p.xy].a) / (1 + sun), 1);
 }
 
 // The k-th of a point's places on a disc. Blocks of 4 x 4 points share theirs.
@@ -71,6 +85,7 @@ bool body_(float2 uv) { return Marks[int2((1 - uv.x) * Size.x, uv.y * Size.y)].g
     float3 u = up(), view = normalize(at.xyz), t0 = normalize(cross(u, abs(u.z) < .9 ? float3(0, 0, 1) : float3(1, 0, 0))), t1 = cross(u, t0);
     float a = max(n.w * n.w, .0004), under = dot(at.xyz, u), dither = frac(52.9829189 * frac(dot(p, float2(.06711056, .00583715))));
     float own = max(length(at.xyz), .01), focal = Proj[1][1] * Size.y * .5; float3 sum = 0; float count = 0, spread = 0;
+    float most = max(3.2, length(float2(length(mul(InvView, float4(at.xyz, 1)).xz - Middle.xz), 1.9)) + .3);        // the way to the character's head, or a little further
     uint taps = Taps;
     for (uint k = 0; k < taps; k++) {
         float2 d = disc(p, k, taps); float r2 = min(dot(d, d), .985);
@@ -80,11 +95,11 @@ bool body_(float2 uv) { return Marks[int2((1 - uv.x) * Size.x, uv.y * Size.y)].g
         // Along the way under the floor, until the character is there or nothing is.
         float reach = 0; bool body = false; float2 uv = 0;
         for (uint j = 0; j < STEPS; j++) {
-            float s = (j + dither) / STEPS, t = 3.2 * s * s + .004; float3 q = at.xyz + m * t; uv = seen(q);
+            float s = (j + dither) / STEPS, t = most * s * s + .004; float3 q = at.xyz + m * t; uv = seen(q);
             if (any(uv < 0) || any(uv >= 1)) break;
             if (!body_(uv)) continue;
             float in_ = -q.z - far(uv);
-            if (in_ > -.01 && in_ < .06 + 7 * s / STEPS) { reach = t; body = true; break; }
+            if (in_ > -.01 && in_ < .06 + 2.1875 * most * s / STEPS) { reach = t; body = true; break; }
         }
         if (!body) {
             float t = 30;
@@ -119,10 +134,10 @@ bool body_(float2 uv) { return Marks[int2((1 - uv.x) * Size.x, uv.y * Size.y)].g
 
 [numthreads(8, 8, 1)] void darker(uint2 p : SV_DispatchThreadID) {
     Out[p] = 1; if (B[p].w < 0) return;
-    float3 sum = 0; float all = 0; float3 u = up(), at = B[p].xyz;
+    float4 sum = 0; float all = 0; float3 at = B[p].xyz;
     for (int y = -3; y <= 4; y++) for (int x = -3; x <= 4; x++) {                       // 8 x 8 points: each ray of a block of 4 x 4 counts the same
         int2 q = p + int2(x, y); if (any(q < 0) || any(q >= int2(Size)) || B[q].w < 0) continue;
-        float w = 1 / (1 + 400 * dot(B[q].xyz - at, B[q].xyz - at)); sum += A[q].rgb * w; all += w;
+        float w = 1 / (1 + 400 * dot(B[q].xyz - at, B[q].xyz - at)); sum += A[q] * w; all += w;
     }
-    Out[p] = float4(sum / max(all, 1e-4), 1);
+    Out[p] = sum / max(all, 1e-4);
 }

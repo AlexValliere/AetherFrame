@@ -127,8 +127,8 @@ If the length couldn't be checked beforehand, a frame past the end still stops t
 times in `timeline.json`.
 
 **Views.** `front`, `left`, `back`, `right` or an angle such as `45` or `320`. Add `Face`,
-`Shoulders`, `Chest`, `Hips` or `Feet` to come closer, as in `--views "front hips" "320 hips"`, or `Wide` to see more of
-the place from further away.
+`Shoulders`, `Chest`, `Hips` or `Feet` to come closer, as in `--views "front hips" "320 hips"`, `Wide` to see more of
+the place from further away, or `Low` for a camera near the ground.
 In dances, in "Run left" and "Run right", or when judging a strap or neckline, add `with chest` or `with hips`
 to turn with the character, as in `--views "front Shoulders with chest" "back hips with hips"`.
 The camera stays upright. `front` is 15° off the front of the chosen part, and `"90 with chest"` sees its left side.
@@ -142,7 +142,7 @@ the hips and often holds no shoe when the character sits or runs.
 feet, points anywhere: `--camera 0 2 230 0 1098 95` is close to the waist, from the front. With `follow left foot`
 or `follow right foot` at the end, `x y z` is a point of the resting model instead: to the character's left, up and
 forward, in millimetres. For the right foot `x` is negative. The camera looks at that point wherever the foot takes it. Blender's (x, y, z) in metres is 1000x 1000z -1000y.
-`--lens 14` looks through a longer lens from further away and shows as much. Use it to compare
+`--lens 14` looks through a longer lens from further away and shows as much (`Wide`, `Low` and views kept from them keep their own). Use it to compare
 proportions with a product photograph: up close, the near end of a boot is drawn a third larger than the far end.
 
 **Poses.** `--pose "Left knee up" "Arms up" "Bend forward"`, or turns of single bones in
@@ -178,7 +178,7 @@ never the design's own outfits.
 compare in. Outdoors, `Savanna`, `Meadow`, `Forest` and `"New Gridania"` show an outfit as
 players see it. `Lake` and `Salon` are for beautiful pictures. `Stripes` shows the shape of
 shiny surfaces. `--light 90` turns the light. For pictures to show, `--render-scale 2` or `3`
-takes them larger and `--landscape` takes 16:9. In the Winter Garden and under the Eclipse, `--showcase` needs about 5 GB of
+takes them larger and `--landscape` takes 16:9. In the Winter Garden, under the Eclipse and in the Sun Court, `--showcase` needs about 5 GB of
 graphics memory, and about 10 GB with `--render-scale 3`.
 
 **To show a finished outfit.** `--showcase` takes pictures for its release: in the
@@ -188,11 +188,16 @@ character turns there and the camera stays, so the best side of the place is alw
 outfit. `--showcase Eclipse` does this in a darker place: a black, wet stage under an eclipse that fills the
 sky, with petals and mist. It suits black, metallic and shiny outfits, as their edges catch the ring's light. One more
 picture, `front wide`, has the whole ring.
+`--showcase "Sun Court"` does it in warm light: a desert court at sunset, with a round opening behind the outfit and a pool around it.
+It suits light, coloured and warm outfits as much as black ones. Two more pictures, `front wide` and `front low`, have the whole
+opening, and the low one shows it a second time in the water. With `--light 180` the character's shadow falls on the wall behind.
+`--light 342` has the sun itself in the opening, best with `front wide` or `front low`, `--light 90` the stair and `--light 270` the desert.
+With `--full-body` or `--bodies`, give `--lens` 16 or more there: through a longer lens the camera stands in the wall behind it.
 `--showcase` is only the usual choice of `--place`, `--moments`, `--views`, `--lens` and
 `--render-scale`: give one of them to change it, as in
 `--showcase --moments Idle "Pose 1" --views front "40 chest"`. `--views left right` shows the
 profiles, and `--landscape` makes a banner. Light and lens are made to please, so check the fit in
-the Studio first. The character's shadow on the floor of both places needs a graphics card with ray tracing (DXR 1.1).
+the Studio first. The character's shadow on the floor and the walls of these places needs a graphics card with ray tracing (DXR 1.1).
 
 **Materials.** `Real` is the outfit as it is. `Parts` gives each outfit mesh its own colour. `Grey`
 shows the shape alone, `Mirror` shows dents. `Clipping`, `Gaps`, `Cloth`, `Backs`, `Clearance` and `Sections` measure.
@@ -649,8 +654,10 @@ with that option requires masks, so an earlier unmasked set will be taken again.
 5. Show the user the pictures, with what is still open.
 
 The game's physics move hair and skirts, and the wind moves leaves. Compare versions in the
-Studio, and repeat before you believe a small difference. In pictures of the Winter Garden from AetherFrame 1.7, very
-detailed outfits can lack some shadows and reflections. Take those of an old build again before you compare them.
+Studio, and repeat before you believe a small difference. In pictures of the Winter Garden and the Eclipse from
+AetherFrame 1.8 or earlier, small buttons, cords and trims can lack their shadow, and outfits of more than 128 meshes can lack
+other shadows and reflections. From 1.7, so can very detailed outfits. With `--hair` other than `Game`, the hair can differ too, in every place.
+Take those of an old build again before you compare them.
 
 Outfits have authors. Keep pictures and `--keep-fit` files of somebody's mod private unless the
 user says otherwise. The pictures also show Square Enix's work, without the benchmark's logo and
@@ -660,7 +667,7 @@ copyright line, so whoever shares them should credit Square Enix.
 
 | Message | What to do |
 |---|---|
-| The game engine stopped | The PC may have too little memory: each engine takes about 5 GB. In the Winter Garden and under the Eclipse, a lower `--render-scale` needs less graphics memory. If another run is working, wait until it ends, then try once more. If it stops again, tell the user what you ran, with the log that the message names. |
+| The game engine stopped | The PC may have too little memory: each engine takes about 5 GB. In the Winter Garden, under the Eclipse and in the Sun Court, a lower `--render-scale` needs less graphics memory. If another run is working, wait until it ends, then try once more. If it stops again, tell the user what you ran, with the log that the message names. |
 | "not all of the character fits in the rays" in `engine.log` | The outfit has more triangles or meshes than ray-traced light can take, so some of its shadows and reflections are missing. Leave out what isn't needed, or tell the user. |
 | Another picture run is working in ... | Give this run another folder. |
 | There is not enough space on the disk | Packages are unpacked in the TEMP folder of Windows, usually on `C:`, until the command ends. A long list of large packages can need 20 GB there. Make room on that drive, or split the list with `--only`. |
@@ -676,7 +683,7 @@ copyright line, so whoever shares them should credit Square Enix.
 | "Not measured: ... not in this picture" or "Not measured: ... hidden in this picture" | Nothing was checked, so this says nothing about the fit. The camera doesn't see those clothes: choose another view. |
 | "not in this picture" or "hidden in this picture" beside a measurement | Those clothes weren't checked in this picture: choose another view for them. The others were, and overlap that is listed is real. A piece that is all under the skin is hidden too. |
 | "..." isn't one of: ... | Take a name from that list. |
-| A place such as Winter Garden, Eclipse, Lake or Salon isn't in the list | Its files are missing. `pictures.cmd --version` says how to bring them back. |
+| A place such as Winter Garden, Eclipse, Sun Court, Lake or Salon isn't in the list | Its files are missing. `pictures.cmd --version` says how to bring them back. |
 | 2 other picture runs are working | Wait. This run starts when it is its turn. Others may be waiting too. |
 
 When the user reports a problem, include the exact command and what the engine said last. That
@@ -710,12 +717,12 @@ Tell them about these when it helps. Some have no counterpart in `pictures.cmd`.
   key, the comparison of saved pictures and lists of jobs. **Around an opening** marks each collar, armhole or hem on the picture. **This
   picture only** has **Save every spot…**, which is `--source all-spots`.
 - **My views** has **Left foot** and **Right foot**, which stay on that foot in every pose, and **Long lens**, which
-  shows as much from further away. **Wide** has more of the place. **Keep this view** saves a view by name, with its foot and its lens. Use it
-  with `--views "@Name"`.
+  shows as much from further away. **Wide** has more of the place, and **Low** looks from near the ground. Those two keep
+  their own lens. **Keep this view** saves a view by name, with its foot and its lens. Use it with `--views "@Name"`.
 - **Check fit, Hide parts** hides parts of the clothes and of the skin. **Hide left side** and **Hide right side** leave
   one shoe of a pair.
 - **Save picture** saves what the picture shows, up to three times larger, in the user's Pictures folder.
-  In the Winter Garden and under the Eclipse the largest size depends on the memory of the graphics card.
+  In the Winter Garden, under the Eclipse and in the Sun Court the largest size depends on the memory of the graphics card.
 - **Ctrl+Z** undoes what the user changed in the window, up to 100 steps back, and **Ctrl+Y** redoes it.
 
 ## In a project of your own

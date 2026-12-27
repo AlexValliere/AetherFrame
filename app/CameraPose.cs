@@ -13,6 +13,8 @@ internal static class Lens
     public const double Long = 14;
     /// <summary>For the whole character with the place around. What is far behind has room in the picture, and is still large.</summary>
     public const double Around = 33;
+    /// <summary>Wide and Low keep that one, and a view kept from them does, too: from as far away as a long lens needs, the camera of Low is under the floor, and that of Wide behind the wall of the Sun Court.</summary>
+    public static bool Stays(double? angle) => angle is { } lens && Math.Abs(lens - Around) <= .1;
     static double Half(double angle) => Math.Tan(angle * Math.PI / 360);
     /// <summary>How many times further away it stands.</summary>
     public static double Further(double angle) => Half(Usual) / Half(angle);

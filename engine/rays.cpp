@@ -17,7 +17,7 @@
 
 namespace rays {
 
-static constexpr u32 ROOM = 1500000, MOST = 12000000, PIECES = 128, TILE = 512, TILES = 8, AGAIN = 64, FRAMES = 3;       // ROOM: corners there is room for at first, which is enough for most outfits. MOST: when an outfit has more. AGAIN: frames until a tile is drawn anew, no more than the shortest picture takes
+static constexpr u32 ROOM = 1500000, MOST = 12000000, FEW = 128, PIECES = 256, TILE = 512, TILES = 8, AGAIN = 64, FRAMES = 3;       // ROOM: corners there is room for at first, which is enough for most outfits. MOST: when an outfit has more. FEW, PIECES: the same for pieces, which are what the game draws one by one. AGAIN: frames until a tile is drawn anew, no more than the shortest picture takes
 struct Corner { float place[3], normal[3], uv[2]; };
 static_assert(sizeof Frame::first == PIECES * sizeof(u32));
 
@@ -27,13 +27,14 @@ bool g_broken;
 
 // ---- Direct3D 11: keeping the character's pieces --------------------------------------------
 
-static ComPtr<ID3D11Buffer> g_corners; static ComPtr<ID3D11GeometryShader> g_unwrap;
+static ComPtr<ID3D11Buffer> g_corners; static ComPtr<ID3D11GeometryShader> g_unwrap, g_touched; static ComPtr<ID3D11PixelShader> g_empty;
 static ComPtr<ID3D11Texture2D> g_tiles[2]; static ComPtr<ID3D11RenderTargetView> g_tilesTarget[2];           // each piece's surface and colours, flat
 static u64 g_drawn[PIECES]; static u32 g_next;          // what is in each tile, and the next to refresh
 static ComPtr<ID3D11RasterizerState> g_bothSides;
 static std::vector<u32> g_first;                // of each piece this frame
 static u32 g_used; static size_t g_built = ~size_t(0);          // pieces the rays can hit, if they were asked in this frame
 static u32 g_room, g_limit = MOST;              // corners there is room for, and can be at most
+static u32 g_pieces, g_pieceLimit = PIECES;    // the same for pieces
 static u32 g_met, g_metPieces; static bool g_left, g_told;          // corners and pieces the character has in this frame, whether one had no room, and whether the log says so
 
 static constexpr char UNWRAP[] = R"(
@@ -44,7 +45,20 @@ static constexpr char UNWRAP[] = R"(
     [maxvertexcount(3)] void main(triangle Corner c[3], inout TriangleStream<Corner> o) {
         float2 tile = floor((c[0].t0.xy + c[1].t0.xy + c[2].t0.xy) / 3);
         for (int i = 0; i < 3; i++) { c[i].at = float4((c[i].t0.xy - tile) * float2(2, -2) + float2(-1, 1), .5, 1); o.Append(c[i]); }
-    })";
+    }
+    // Every point that a triangle only touches: around each side, what a point's square sweeps over from one end to the other. Such a point has the colours of the nearest place on the side.
+    [maxvertexcount(18)] void touched(triangle Corner c[3], inout TriangleStream<Corner> o) {
+        float2 tile = floor((c[0].t0.xy + c[1].t0.xy + c[2].t0.xy) / 3);
+        for (int i = 0; i < 3; i++) c[i].at = float4((c[i].t0.xy - tile) * float2(2, -2) + float2(-1, 1), .5, 1);
+        for (int k = 0; k < 3; k++) {
+            Corner a = c[k], b = c[(k + 1) % 3]; float2 from = a.at.xy, to = b.at.xy, half_ = 1.02 / 512 * (to >= from ? 1 : -1);        // a little more than half a point
+            a.at.xy = from - half_; o.Append(a); a.at.xy = from + half_ * float2(-1, 1); o.Append(a); a.at.xy = from + half_ * float2(1, -1); o.Append(a);
+            b.at.xy = to + half_ * float2(-1, 1); o.Append(b); b.at.xy = to + half_ * float2(1, -1); o.Append(b); b.at.xy = to + half_; o.Append(b);
+            o.RestartStrip();
+        }
+    }
+    void empty(out float4 surface : SV_Target1, out float4 colour : SV_Target2) { surface = colour = 0; }
+    )";
 
 static constexpr char GATHER[] = R"(
     Texture2D<float> Depth : register(t0); Texture2D<uint2> Marks : register(t1); Texture2D<float4> Normal : register(t2), Surface : register(t3);
@@ -163,6 +177,18 @@ static bool room(u32 corners) {
     return true;
 }
 
+// Makes room for the flat drawings of this many pieces. The card must be done with the old ones, which stay if there is no memory for the new ones.
+static bool tiles(u32 pieces) {
+    ComPtr<ID3D11Texture2D> flat[2]; ComPtr<ID3D11RenderTargetView> target[2]; ComPtr<ID3D12Resource> flat12[2];
+    for (int i : {0, 1}) {
+        flat[i] = sharedPicture(TILE * TILES, pieces / TILES * TILE, DXGI_FORMAT_B8G8R8A8_UNORM);
+        if (FAILED(opened(flat[i].Get(), flat12[i])) || FAILED(g_11->CreateRenderTargetView(flat[i].Get(), nullptr, &target[i]))) return false;
+    }
+    for (int i : {0, 1}) { g_tiles[i] = flat[i]; g_tilesTarget[i] = target[i]; g_tiles12[i] = flat12[i]; }
+    memset(g_drawn, 0, sizeof g_drawn); g_pieces = pieces;
+    return true;
+}
+
 static bool start() {
     ComPtr<ID3D11Device5> device; TRY(g_11->QueryInterface(IID_PPV_ARGS(&device)));
     ComPtr<ID3D11DeviceContext> context; g_11->GetImmediateContext(&context); TRY(context.As(&g_11context));
@@ -175,16 +201,14 @@ static bool start() {
     HANDLE handle; TRY(g_fence11->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, &handle));
     TRY(g_12->OpenSharedHandle(handle, IID_PPV_ARGS(&g_fence12))); CloseHandle(handle);
 
-    for (int i : {0, 1}) {
-        g_tiles[i] = sharedPicture(TILE * TILES, PIECES / TILES * TILE, DXGI_FORMAT_B8G8R8A8_UNORM);
-        TRY(g_11->CreateRenderTargetView(g_tiles[i].Get(), nullptr, &g_tilesTarget[i]));
-        TRY(g_12->OpenSharedHandle(shared(g_tiles[i].Get()), IID_PPV_ARGS(&g_tiles12[i])));
-    }
+    if (!tiles(FEW)) return report("room for the character's colours", E_OUTOFMEMORY);
     g_around = sharedPicture(512, 256 * 7, DXGI_FORMAT_R16G16B16A16_FLOAT);
     TRY(g_11->CreateUnorderedAccessView(g_around.Get(), nullptr, &g_aroundWrite));
     TRY(g_12->OpenSharedHandle(shared(g_around.Get()), IID_PPV_ARGS(&g_around12)));
     auto unwrap = compile(UNWRAP, "gs_5_0");
     TRY(g_11->CreateGeometryShader(unwrap->GetBufferPointer(), unwrap->GetBufferSize(), nullptr, &g_unwrap));
+    unwrap = compile(UNWRAP, "gs_5_0", "touched"); TRY(g_11->CreateGeometryShader(unwrap->GetBufferPointer(), unwrap->GetBufferSize(), nullptr, &g_touched));
+    unwrap = compile(UNWRAP, "ps_5_0", "empty"); TRY(g_11->CreatePixelShader(unwrap->GetBufferPointer(), unwrap->GetBufferSize(), nullptr, &g_empty));
     D3D11_RASTERIZER_DESC r{D3D11_FILL_SOLID, D3D11_CULL_NONE}; r.DepthClipEnable = TRUE; TRY(g_11->CreateRasterizerState(&r, &g_bothSides));
 
     D3D12_COMMAND_QUEUE_DESC q{D3D12_COMMAND_LIST_TYPE_COMPUTE}; TRY(g_12->CreateCommandQueue(&q, IID_PPV_ARGS(&g_queue)));
@@ -213,6 +237,11 @@ static bool start() {
     return true;
 }
 
+void showTiles(ID3D12DescriptorHeap *views, u32 at) {
+    auto view = views->GetCPUDescriptorHandleForHeapStart(); UINT step = g_12->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV); view.ptr += at * step;
+    for (int i : {1, 0}) { g_12->CreateShaderResourceView(g_tiles12[i].Get(), nullptr, view); view.ptr += step; }
+}
+
 static bool resize(View &v, u32 width, u32 height) {
     if (v.width == width && v.height == height) return true;
     for (u64 done : g_done) g_fence12->SetEventOnCompletion(done, nullptr);       // waits until the card is done
@@ -225,7 +254,7 @@ static bool resize(View &v, u32 width, u32 height) {
         if (i < 2) TRY(g_11->CreateUnorderedAccessView(v.all[i].Get(), nullptr, &v.write[i]));
     }
     TRY(g_11->CreateShaderResourceView(v.all[2].Get(), nullptr, &v.found));
-    for (auto *picture : {v.all12[0].Get(), v.all12[1].Get(), g_tiles12[1].Get(), g_tiles12[0].Get(), g_around12.Get()}) { g_12->CreateShaderResourceView(picture, nullptr, view); view.ptr += step; }
+    for (auto *picture : {v.all12[0].Get(), v.all12[1].Get(), g_tiles12[1].Get(), g_tiles12[0].Get(), g_around12.Get()}) { g_12->CreateShaderResourceView(picture, nullptr, view); view.ptr += step; }       // the tiles are where grow puts new ones
     g_12->CreateUnorderedAccessView(v.all12[2].Get(), nullptr, nullptr, view);
     return true;
 }
@@ -246,7 +275,7 @@ bool drawn() { return !g_first.empty(); }
 bool piece(ID3D11Device *device, ID3D11DeviceContext *c, ID3D11VertexShader *vertex, u32 count, bool garment, bool clear, const std::function<void()> &draw) {
     if (!ready(device)) return false;
     g_met += count; g_metPieces++;
-    if (g_first.size() == PIECES || g_used + count > g_room) { g_left = true; return false; }
+    if (g_first.size() == g_pieces || g_used + count > g_room) { g_left = true; return false; }
 
     static constexpr GUID KEEP{0xae7e4f4a, 4, 1, {}};
     ComPtr<ID3D11GeometryShader> keep; UINT size = sizeof(void *);
@@ -273,8 +302,12 @@ bool piece(ID3D11Device *device, ID3D11DeviceContext *c, ID3D11VertexShader *ver
         ID3D11RenderTargetView *tiles[3] = {nullptr, g_tilesTarget[0].Get(), g_tilesTarget[1].Get()};
         D3D11_VIEWPORT port{static_cast<float>(x), static_cast<float>(y), TILE, TILE, 0, 1};
         c->OMSetRenderTargets(3, tiles, nullptr); c->RSSetState(g_bothSides.Get()); c->RSSetViewports(1, &port); c->OMSetBlendState(nullptr, nullptr, ~0u);
-        c->GSSetShader(g_unwrap.Get(), nullptr, 0);
-        draw();
+        // A point left empty counts as a hole. Cords, buttons and trims can be so small on their picture that they lie between the middles of the points, and rays would pass through them.
+        // So first every point is drawn that they touch, then those whose middle is on the cloth are emptied again, and only these get what the cloth has there: a colour, or a real hole.
+        ComPtr<ID3D11PixelShader> own; c->PSGetShader(&own, nullptr, nullptr);
+        c->GSSetShader(g_touched.Get(), nullptr, 0); draw();
+        c->GSSetShader(g_unwrap.Get(), nullptr, 0); c->PSSetShader(g_empty.Get(), nullptr, 0); draw();
+        c->PSSetShader(own.Get(), nullptr, 0); draw();
         c->OMSetRenderTargets(8, targets[0].GetAddressOf(), depth.Get()); c->RSSetState(sides.Get()); c->RSSetViewports(portCount, ports); c->OMSetBlendState(blend.Get(), factor, mask);
         g_drawn[tile] = known;
     }
@@ -383,14 +416,19 @@ static void grow() {
         g_fence12->SetEventOnCompletion(2 * g_turn, nullptr);       // waits until the card is done with the old room
         if (!room(wanted)) g_limit = g_room;
     }
-    if ((g_met > g_room || g_metPieces > PIECES) && !std::exchange(g_told, true)) {
-        char text[200]; wsprintfA(text, "not all of the character fits in the rays, so some of its shadows and reflections are missing: %u corners in %u pieces, room for %u in %u", g_met, g_metPieces, g_room, PIECES); say(text);
+    if (g_metPieces > g_pieces && g_pieces < g_pieceLimit) {
+        g_fence12->SetEventOnCompletion(2 * g_turn, nullptr);
+        if (tiles(PIECES)) { for (auto &v : g_seen) if (v.width) showTiles(g_views.Get(), static_cast<u32>(&v - g_seen) * SHOWN + 2); newTiles(); }
+        else g_pieceLimit = g_pieces;
+    }
+    if ((g_met > g_room || g_metPieces > g_pieces) && !std::exchange(g_told, true)) {
+        char text[200]; wsprintfA(text, "not all of the character fits in the rays, so some of its shadows and reflections are missing: %u corners in %u pieces, room for %u in %u", g_met, g_metPieces, g_room, g_pieces); say(text);
     }
 }
 
 void frame(bool place) {
     if (g_left && !g_broken) grow();
-    if (!g_met) { g_limit = MOST; g_told = false; }                     // nobody is there between two outfits: the next may fit
+    if (!g_met) { g_limit = MOST; g_pieceLimit = PIECES; g_told = false; }                     // nobody is there between two outfits: the next may fit
     if (!g_first.empty()) g_next = (g_next + 1) % AGAIN;
     g_first.clear(); g_used = 0; g_built = ~size_t(0); g_met = g_metPieces = 0; g_left = false; g_frame = {};
     sceneryFrame(place);

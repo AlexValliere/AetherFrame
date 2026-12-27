@@ -424,9 +424,12 @@ static bool begin(const State &game, const Slots &vertex) {
     return g_begun = true;
 }
 
-static void colour(ID3D11RenderTargetView *target, ID3D11Buffer *common = nullptr) {
+static void colour(ID3D11RenderTargetView *target, ID3D11Buffer *common, ID3D11Buffer *camera) {
     ComPtr<ID3D11Resource> picture; target->GetResource(&picture);
-    if (common) ground::spread(g_device, g_context, target, common);
+    if (common) {
+        std::optional<std::vector<u8>> numbers; if (camera) numbers = sent(camera);
+        ground::spread(g_device, g_context, target, common, {static_cast<ID3D11Texture2D *>(g_depth.Get()), camera, numbers ? reinterpret_cast<const float *>(numbers->data()) : nullptr});
+    }
     copyScenery(static_cast<ID3D11Texture2D *>(picture.Get()));
     g_coloured = true;
 }
@@ -446,7 +449,7 @@ template <class Draw> static void repeat(UINT count, const Slots &vertex, const 
     if (character && (!game.targets[0] || !game.depth)) return;
     if (character && !g_begun && !begin(game, vertex)) return;
     if (game.depth ? !full(game.depth) : !game.targets[0] || !full(game.targets[0])) return;
-    if (character && !game.targets[1] && !g_coloured) colour(game.targets[0], pixel.of[COMMON] == NONE ? nullptr : game.buffers[1][pixel.of[COMMON]]);
+    if (character && !game.targets[1] && !g_coloured) colour(game.targets[0], pixel.of[COMMON] == NONE ? nullptr : game.buffers[1][pixel.of[COMMON]], pixel.of[CAMERA] == NONE ? nullptr : game.buffers[1][pixel.of[CAMERA]]);
 
     State own;
     for (auto &target : own.targets) if (target) State::swap(target, twinView(target, &ID3D11Device::CreateRenderTargetView));
@@ -708,7 +711,7 @@ template <class Draw> static void onDraw(ID3D11DeviceContext *context, UINT coun
         State game; ID3D11Buffer *common = pixel.of[COMMON] == NONE ? nullptr : game.buffers[1][pixel.of[COMMON]];
         // While clothes load nobody is there, and the place alone is in the floor.
         if (!g_begun && pixel.of[GLOSSY] != NONE && vertex.of[CAMERA] != NONE && game.depth) begin(game, vertex);
-        if (!g_coloured) colour(game.targets[0], common);
+        if (!g_coloured) colour(game.targets[0], common, pixel.of[CAMERA] == NONE ? nullptr : game.buffers[1][pixel.of[CAMERA]]);
         ComPtr<ID3D11Resource> picture; game.targets[0]->GetResource(&picture);
         ComPtr<ID3D11ShaderResourceView> mirror; g_device->CreateShaderResourceView(twinPicture(picture.Get()).Get(), nullptr, &mirror);
         context->PSSetShaderResources(slot, 1, mirror.GetAddressOf());
@@ -740,7 +743,7 @@ template <class Draw> static void onDraw(ID3D11DeviceContext *context, UINT coun
     auto whole = [&] { draw(); detailSkin(context, pixel.skin, pixel.of[BUMPS], draw); };
     if (g_water && !g_done) repeat(count, vertex, pixel, whole);
     if (!g_hair || !drawHair(count, indexed ? indexed->start : 0, indexed ? indexed->base : 0, v.Get(), vertex, pixel)) {
-        if (g_hair && vertex.of[JOINTS] != NONE && pixel.of[LIGHT] == NONE) { State game; if (game.targets[4] && game.depth && !g_lit) hair::shadow(draw); }
+        if (g_hair && vertex.of[JOINTS] != NONE && pixel.of[LIGHT] == NONE) { State game; if (game.targets[4] && game.depth && !g_lit) hair::shadow(count, draw); }
         auto ambient = salonLight(vertex, pixel);
         whole();
         if (ambient) context->PSSetConstantBuffers(pixel.of[AMBIENT], 1, ambient.GetAddressOf());

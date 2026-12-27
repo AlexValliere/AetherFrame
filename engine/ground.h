@@ -13,7 +13,8 @@ struct Found { ID3D11ShaderResourceView *mirror = nullptr, *light = nullptr; }; 
 Found find(ID3D11Device *device, ID3D11DeviceContext *context, const Under &under, const float *camera);
 ID3D11RenderTargetView *wide(ID3D11Device *device, ID3D11DeviceContext *context, UINT width, UINT height);        // a picture for scenery whose light is brighter than white, empty at the first use in a frame
 ID3D11ShaderResourceView *lit();        // that picture
-void spread(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *target, ID3D11Buffer *common);       // puts it into the game's picture of all light, before the character is coloured
+struct Look { ID3D11Texture2D *depth; ID3D11Buffer *camera; const float *numbers; };       // what the game's camera sees: the depth with all scenery in it, and the camera, also as numbers
+void spread(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *target, ID3D11Buffer *common, const Look &look);       // puts it into the game's picture of all light, before the character is coloured
 extern bool careful;             // a picture is being made: more rays than while someone moves the camera
 void frame();
 void left();                     // the place is no longer there

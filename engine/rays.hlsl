@@ -18,7 +18,7 @@ SamplerState Smooth : register(s0);
 cbuffer Frame : register(b0) {
     float4 Ambient[3]; float3 AmbientColour; uint Lights;
     Light Light_[64];
-    uint4 First[32];                                // each piece's first corner, and whether it is a garment (top bit) or see-through (next)
+    uint4 First[64];                                // each piece's first corner, and whether it is a garment (top bit) or see-through (next)
     row_major float3x4 ToWorld; uint Placed, Tick; float Narrow;       // from places as the camera sees them to places in the world, whether rays can hit the place there (2: its shadows on the place are wanted too), the frame's number, and how much of its width the sun keeps for the place's shadows
 }
 
@@ -110,10 +110,8 @@ float3 lit(float3 place, float3 n, float3 albedo) {
             if (l.inner > l.outer) facing *= saturate((-dot(to, l.direction) - l.outer) / (l.inner - l.outer));
         }
         if (facing <= 0 || stopped(place + n * .004, to, l.fade > 0 ? far - LAMP : FAR, l.fade > 0)) continue;
-        if (l.shadow > 0) {
-            RayDesc r = { place + n * .004, 0, to, l.fade > 0 ? min(far, 4) : 4 }; RayQuery<RAY_FLAG_NONE> q;
-            if (hit(q, r, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, true)) continue;
-        }
+        RayDesc r = { place + n * .004, 0, to, l.fade > 0 ? min(far, 4) : 4 }; RayQuery<RAY_FLAG_NONE> q;      // also for a light without shadows in the game: it would light what is under the clothes and inside a button
+        if (hit(q, r, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, true)) continue;
         sum += facing * l.colour;
     }
     return albedo * (sum + .6 * ambient * AmbientColour);
