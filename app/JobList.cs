@@ -9,7 +9,8 @@ namespace AetherFrame;
 /// <summary>Several picture runs in one start of the engine: a text file with a folder name and options on each line.</summary>
 internal sealed class JobList
 {
-    internal sealed record Job(string Name, string[] Words, int Line, bool First = false);
+    /// <param name="Elsewhere">The line chose its own place, but not the time of day that stands before --jobs. That counts only if the place has times.</param>
+    internal sealed record Job(string Name, string[] Words, int Line, bool First = false, bool Elsewhere = false);
     internal sealed record Source(string File, string SHA256, string[] Lines);
     public Source? Input { get; private set; }
     internal sealed record Mistake(int Line, string Name, string Text)
@@ -135,7 +136,7 @@ internal sealed class JobList
     {
         int at = Array.FindIndex(words, w => w.Equals("--showcase", StringComparison.OrdinalIgnoreCase)) + 1;
         if (at == 0 || at == words.Length || words[at].StartsWith("--")) return words;
-        if (at + 1 < words.Length && !words[at + 1].StartsWith("--")) throw new ArgumentException("--showcase takes one place. Put a name of several words in quotes, as in --showcase \"Winter Garden\".");
+        if (at + 1 < words.Length && !words[at + 1].StartsWith("--")) throw new ArgumentException("--showcase takes one place. Put a name of several words in quotes, as in --showcase \"Winter Garden\". A time of day goes behind --time, as in --showcase Lake --time Night.");
         return place ? [.. words[..at], "--place", .. words[at..]] : [.. words[..at], .. words[(at + 1)..]];
     }
 
@@ -177,9 +178,10 @@ internal sealed class JobList
                 bool first = Flag(ref line, "--first");
                 line = Placed(line);
                 // An option that the line gives again is left out of the common ones, with its values.
+                bool Said(string option) => line.Contains(option, StringComparer.OrdinalIgnoreCase);
                 bool kept = true;
                 string[] rest = [.. Placed(common, !line.Contains("--sweep", StringComparer.OrdinalIgnoreCase))[cut..].Where(w => w.StartsWith("--") ? kept = !line.Skip(own).Contains(w, StringComparer.OrdinalIgnoreCase) : kept)];
-                list.Jobs.Add(new(name, [Path.Combine(common[0], name), .. own > 1 ? line[1..own] : common[1..cut], .. rest, .. line[own..]], i + 1, first));
+                list.Jobs.Add(new(name, [Path.Combine(common[0], name), .. own > 1 ? line[1..own] : common[1..cut], .. rest, .. line[own..]], i + 1, first, !Said("--time") && (Said("--place") || Said("--showcase") || Said("--sweep"))));
             }
             catch (ArgumentException e)
             {

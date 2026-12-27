@@ -1,3 +1,4 @@
+using System.IO;
 using System.Numerics;
 using System.Text.RegularExpressions;
 using static AetherFrame.FitMap;
@@ -28,13 +29,60 @@ internal sealed partial class DrawnParts
 
     public IReadOnlyList<Part> Parts => parts;
     readonly List<Part> parts = [];
-    /// <summary>The meshes of solid cloth with their materials. One that is see-through or hidden isn't drawn as such, and a later comparison has to know.</summary>
+    /// <summary>The meshes of solid cloth with their materials. One that is glass or hidden isn't drawn as such, and a later comparison has to know.</summary>
     public SortedDictionary<string, string> Garments => new(parts.Where(p => p.Garment && p.Slot != "").DistinctBy(p => p.Layer)
         .ToDictionary(p => p.Layer, p => MaterialName(p.Material)), StringComparer.Ordinal);
     /// <summary>For each piece, a number for its mesh, below the number of pieces.</summary>
     public int[] Layers { get; }
     readonly Dictionary<string, int> layers = [];
     public int LayerOf(string layer) => layers[layer];
+    readonly HashSet<string> solid, skin = [];
+    // Meshes with triangles that are in another mesh too, and whether those are among the pieces, under whichever name.
+    readonly Dictionary<string, bool> shared = [];
+    // Meshes with triangles that were drawn, but that two slots have, so that they are in none.
+    readonly HashSet<string> torn = [];
+    /// <summary>A mesh of the clothes as the model has it, or a whole piece without any, as in top.</summary>
+    /// <param name="Kind">What the game draws it as, if that isn't cloth, as in "drawn as glass". A recording never has it as cloth then.</param>
+    /// <param name="Otherwise">Why a recording doesn't have it, if it is drawn as cloth.</param>
+    public sealed record Cloth(string Id, string Material, string Kind, string Otherwise)
+    {
+        public string Slot => Id.Split('.')[0];
+        /// <summary>As in "top.3 (lace)".</summary>
+        public string Name => Material == "" ? Id : $"{Id} ({MaterialName(Material)})";
+        /// <param name="shader">As in characterglass, or nothing if it isn't known.</param>
+        public static Cloth By(string shader, string id, string material) => new(id, material,
+            shader switch { "characterglass" => "drawn as glass", "skin" => AsSkin, "hair" => "drawn as hair", _ => "" },
+            shader switch { "character" or "characterlegacy" => "hidden", "skin" => "hidden or drawn as skin", "" => "hidden or not drawn as cloth", _ => $"hidden or drawn by {shader}" });
+        /// <summary>A piece whose model can't be read.</summary>
+        public static Cloth Unread(string slot) => new(slot, "", "", "not readable");
+        /// <summary>A piece that the engine doesn't draw (see <see cref="Need"/>). Some it draws all the same, and then this says nothing.</summary>
+        public static Cloth LeftOut(string slot) => new(slot, "", "left out (its skin is missing)", "");
+
+        /// <summary>All meshes of a piece, or the piece itself if it has none but skin.</summary>
+        /// <param name="model">Its path in the game, which says where its materials are.</param>
+        /// <param name="hidden">Parts that were taken away on purpose.</param>
+        /// <param name="read">Reads a file of the game, or returns nothing if it isn't there.</param>
+        public static Cloth[] Of(string slot, string model, int variant, IEnumerable<MeshParts.Part> parts, IReadOnlySet<string> hidden, Func<string, byte[]?> read)
+        {
+            var shaders = new Dictionary<string, string>();
+            string Shader(string material)
+            {
+                if (shaders.TryGetValue(material, out string? known)) return known;
+                try { return shaders[material] = read(DrawNames.MaterialFile(model, slot, variant, material)) is { } data ? DrawNames.ShaderName(data) : ""; }
+                catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { return shaders[material] = ""; }
+            }
+            Cloth[] meshes = [.. parts.Where(p => p.Region == "" && !DrawNames.Catalogue.IsFar(p)).GroupBy(p => p.Group)
+                .Select(m => m.All(p => hidden.Contains(p.Id)) ? new Cloth(m.Key, m.First().Material, "", "hidden") : By(Shader(m.First().Material), m.Key, m.First().Material))];
+            return meshes.Length > 0 ? meshes : [new(slot, "", "", "only skin")];
+        }
+    }
+    const string AsSkin = "drawn and counted as skin";
+    public const string Doubled = "not told apart from another piece in the same place";
+    /// <summary>Why a mesh of the clothes isn't among the pieces of solid cloth, or nothing if it is.</summary>
+    public string Lacks(Cloth cloth) =>
+        solid.Contains(cloth.Id) ? torn.Contains(cloth.Id) ? "partly " + Doubled : "" :
+        cloth.Kind != "" && (cloth.Kind != AsSkin || skin.Contains(cloth.Id)) ? cloth.Kind :             // glass can lie on cloth, triangle for triangle
+        shared.TryGetValue(cloth.Id, out bool there) && !sources!.HasOwn(cloth.Id) ? !there ? Doubled : torn.Contains(cloth.Id) ? "partly " + Doubled : "" : cloth.Otherwise;
     readonly int[][] of;
     readonly Vector3[]?[] bind;
     readonly SourceLookup? sources;
@@ -118,6 +166,7 @@ internal sealed partial class DrawnParts
             return numbers[id] = parts.Count - 1;
         }
         int unnamed = 0;
+        var placed = new Dictionary<MeshParts.Part[], bool>(new SameIslands());        // triangles that several meshes have, and whether any draw of cloth gives them to one
         for (int d = 0; d < pieces.Length; d++)
         {
             of[d] = [];
@@ -192,7 +241,18 @@ internal sealed partial class DrawnParts
                 }
                 own[t] = number;
             }
+            foreach (var (claims, node) in islands)
+                if (pieces[d].Kind == Surface.Garment) placed[claims] = placed.GetValueOrDefault(claims) || touched.GetValueOrDefault(node, -1) >= 0 || made.GetValueOrDefault(node, -1) >= 0;
+                else skin.UnionWith(claims.Select(c => c.Group));
         }
+        foreach (var (claims, there) in placed)
+            foreach (var claim in claims)
+            {
+                shared[claim.Group] = shared.GetValueOrDefault(claim.Group) || there;
+                if (!there) torn.Add(claim.Group);
+            }
+        solid = [.. parts.Where(p => p.Garment && p.Slot != "").Select(p => p.Layer)];
+        skin.UnionWith(parts.Where(p => !p.Garment && p.Slot != "").Select(p => p.Layer));
         foreach (var part in parts) layers.TryAdd(part.Layer, layers.Count);
         Layers = [.. parts.Select(p => layers[p.Layer])];
     }

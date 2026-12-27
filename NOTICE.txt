@@ -14,17 +14,46 @@ others:
   through surfaces (engine/light.cpp, engine/light.hlsl) and leaves in the wind
   (engine/scenery.cpp). Walking and jumping use the game's own numbers
   (engine/aetherframe.cpp). No right is claimed in what is Square Enix's.
-- The random numbers of the rain (`dice` in engine/photo.hlsl, and a variant in
-  the shaders of Neon Rain) come from "Hash without Sine" by David Hoskins,
+- The random numbers of the rain (`dice` in engine/photo.hlsl, and variants in
+  the shaders of Neon Rain and the Lake) come from "Hash without Sine" by David Hoskins,
   https://www.shadertoy.com/view/4djSRW, whose notice is below.
+- The random numbers of the rings that rain makes on the ground of Neon Rain,
+  which other places bring along, come from "Voronoise" by Inigo Quilez,
+  https://www.shadertoy.com/view/Xd23Dh, whose notice is below.
+- The random numbers of the Eclipse's mist, which other places bring along,
+  begin as in "Hash without Sine 2" by David Hoskins, changed, under CC BY-SA
+  4.0, https://www.shadertoy.com/view/XdGfRR and
+  https://creativecommons.org/licenses/by-sa/4.0/, and end as in xxHash by Yann
+  Collet, whose notice is below.
+- The random numbers of the separate hairs (`random` in engine/hair.hlsl) are
+  those of noise3.c in Graphics Gems II, from the Radiance renderer.
 - The brightness curve of the places for pictures (`curve` in engine/photo.hlsl)
   is Krzysztof Narkowicz's, free to use under CC0. The fine noise that hides
   steps between brightnesses is Jorge Jimenez's interleaved gradient noise.
+- The shaders of the Lake follow published formulas: how much water in waves
+  reflects, after Bruneton, Neyret and Holzschuch, how much polish reflects,
+  after Brian Karis, how a picture's lean turns with its surface, after
+  Christian Schueler, and colours of a screen, after Ian Taylor.
+- The scripts that make the Lake follow published methods too. The sky: light
+  scattered many times after Sebastien Hillaire, numbers of the air by Eric
+  Bruneton, colours of light after Wyman, Sloan and Shirley, and the random
+  numbers pcg3d of Jarzynski and Olano. The land: valleys after Braun and
+  Willett, and Schott and others, and gullies after an idea of Clay John and
+  Fewes. The trees: space colonization after Runions, Lane and Prusinkiewicz,
+  lines after Catmull and Rom, and skins after S. F. Gibson. Their pictures at
+  small sizes: Ignacio Castano. The rocks with fewer corners: Garland and
+  Heckbert. Noise: Ken Perlin and Steven Worley.
 - FINAL FANTASY XIV, the benchmark and the outfits belong to their owners.
 
 Hash without Sine
 
 Copyright (c) 2014 David Hoskins.
+
+Voronoise
+
+Copyright (c) 2014 Inigo Quilez.
+
+For both:
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -43,3 +72,30 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+xxHash Library
+Copyright (c) 2012-2021 Yann Collet
+All rights reserved.
+
+BSD 2-Clause License (https://www.opensource.org/licenses/bsd-license.php)
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice, this
+  list of conditions and the following disclaimer in the documentation and/or
+  other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

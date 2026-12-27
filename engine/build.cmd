@@ -25,7 +25,7 @@ for %%s in (cs:light cs:widest cs:lens cs:fewer cs:together cs:smaller cs:larger
   type ..\build\engine\part.h >> ..\build\engine\photo.hlsl.h
 )
 type nul > ..\build\engine\ground.hlsl.h
-for %%s in (cs:floor_ cs:mirror cs:joined cs:darker cs:sunny cs:around vs:whole ps:stored ps:shaded) do for /f "tokens=1,2 delims=:" %%a in ("%%s") do (
+for %%s in (cs:floor_ cs:mirror cs:joined cs:darker cs:sunny cs:around cs:lake vs:whole ps:stored ps:shaded) do for /f "tokens=1,2 delims=:" %%a in ("%%s") do (
   fxc /nologo /T %%a_5_0 /E %%b /O3 /Vn ground_%%b /Fh ..\build\engine\part.h ground.hlsl >nul || exit /b 1
   type ..\build\engine\part.h >> ..\build\engine\ground.hlsl.h
 )

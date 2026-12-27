@@ -19,20 +19,21 @@
 
 namespace ground {
 
-static std::mutex g_lock; static float g_at[3]{}; static float g_half = 8, g_open = 0, g_water = 0; static bool g_lens, g_told; static std::optional<float> g_lamps; static rays::Frame g_lights;         // the sun is the last of them, if there is one
+static std::mutex g_lock; static float g_at[3]{}; static float g_half = 8, g_open = 0, g_water = 0, g_deck = 0, g_hour = 0, g_next = 0; static bool g_lens, g_told; static std::optional<float> g_lamps; static rays::Frame g_lights;         // the sun is the last of them, if there is one
 void standing(float x, float y, float z) { std::lock_guard l(g_lock); g_at[0] = x; g_at[1] = y; g_at[2] = z; }
 std::optional<float> lamps() { std::lock_guard l(g_lock); return g_lamps; }
-void arrives(bool another) { std::lock_guard l(g_lock); if (!std::exchange(g_told, false) && another) g_lamps.reset(); }
+void arrives(bool another) { std::lock_guard l(g_lock); g_hour = g_next; if (!std::exchange(g_told, false) && another) g_lamps.reset(); }
 
 struct Picture { ComPtr<ID3D11Texture2D> all; ComPtr<ID3D11ShaderResourceView> read; ComPtr<ID3D11UnorderedAccessView> write; };
-static Picture make(ID3D11Device *device, u32 width, u32 height, DXGI_FORMAT format) {
-    Picture p; D3D11_TEXTURE2D_DESC d{width, height, 1, 1, format, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS};
+static Picture make(ID3D11Device *device, u32 width, u32 height, DXGI_FORMAT format, u32 sizes = 1) {
+    Picture p; D3D11_TEXTURE2D_DESC d{width, height, sizes, 1, format, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS};
+    if (sizes > 1) { d.BindFlags |= D3D11_BIND_RENDER_TARGET; d.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS; }
     if (FAILED(device->CreateTexture2D(&d, nullptr, &p.all))) return {};
     device->CreateShaderResourceView(p.all.Get(), nullptr, &p.read); device->CreateUnorderedAccessView(p.all.Get(), nullptr, &p.write);
     return p;
 }
 
-struct Numbers { float size[2], height, half, middle[3], shadow, taps, lit, open, water, sun[4], focus, band, disc, most; };       // as in ground.hlsl
+struct Numbers { float size[2], height, half, middle[3], shadow, taps, lit, open, water, sun[4], focus, band, disc, most, deck, unused[3]; };       // as in ground.hlsl
 static constexpr float SUN = 3;                     // the kind of light that light.hlsl takes for the sun
 
 // Scenery with light of its own.
@@ -61,18 +62,21 @@ void frame() {
 }
 
 ID3D11Buffer *clock(ID3D11Device *device, ID3D11DeviceContext *context) {
-    static ComPtr<ID3D11Buffer> buffer; static float last;
+    static ComPtr<ID3D11Buffer> buffer; static float last[8]; float hour; { std::lock_guard l(g_lock); hour = g_hour; }
+    auto lens = photo::lens(static_cast<float>(g_wide.height)); float next[8]{g_now, hour, careful ? 1.f : 0.f, 0, lens.focus, lens.band, lens.disc, lens.disc > 0 ? g_wide.height * .025f : 0.f};
     if (!buffer) {
-        float first[4]{last = g_now}; D3D11_SUBRESOURCE_DATA data{first}; D3D11_BUFFER_DESC d{16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER};
+        D3D11_SUBRESOURCE_DATA data{next}; D3D11_BUFFER_DESC d{sizeof next, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER};
         device->CreateBuffer(&d, &data, &buffer);
-    } else if (last != g_now) { float next[4]{last = g_now}; context->UpdateSubresource(buffer.Get(), 0, nullptr, next, 0, 0); }
+    } else if (memcmp(last, next, sizeof next)) context->UpdateSubresource(buffer.Get(), 0, nullptr, next, 0, 0);
+    memcpy(last, next, sizeof next);
     return buffer.Get();
 }
 
 static struct { Picture places, facing, once, all, light; u32 width = 0, height = 0; } g_own;          // as big as the game's picture
-void left() { g_wide = {}; g_own = {}; g_around = {}; }
+static struct { Picture shown, reach; u32 width = 0, height = 0; } g_lake;
+void left() { g_wide = {}; g_own = {}; g_around = {}; g_lake = {}; }
 
-static ComPtr<ID3D11DeviceContext> g_apart; static ComPtr<ID3D11ComputeShader> g_floor, g_mirror, g_joined, g_darker, g_sunny, g_turner; static ComPtr<ID3D11VertexShader> g_whole; static ComPtr<ID3D11PixelShader> g_stored, g_shaded;
+static ComPtr<ID3D11DeviceContext> g_apart; static ComPtr<ID3D11ComputeShader> g_flat, g_floor, g_mirror, g_joined, g_darker, g_sunny, g_turner; static ComPtr<ID3D11VertexShader> g_whole; static ComPtr<ID3D11PixelShader> g_stored, g_shaded;
 static ComPtr<ID3D11SamplerState> g_smooth, g_again; static ComPtr<ID3D11Buffer> g_numbers;
 
 static void ready(ID3D11Device *device) {
@@ -80,7 +84,7 @@ static void ready(ID3D11Device *device) {
     device->CreateDeferredContext(0, &g_apart);
     auto compute = [&](const BYTE *code, size_t size, ComPtr<ID3D11ComputeShader> &out) { device->CreateComputeShader(code, size, nullptr, &out); };
     compute(ground_floor_, sizeof ground_floor_, g_floor); compute(ground_mirror, sizeof ground_mirror, g_mirror); compute(ground_joined, sizeof ground_joined, g_joined);
-    compute(ground_darker, sizeof ground_darker, g_darker); compute(ground_sunny, sizeof ground_sunny, g_sunny); compute(ground_around, sizeof ground_around, g_turner);
+    compute(ground_darker, sizeof ground_darker, g_darker); compute(ground_sunny, sizeof ground_sunny, g_sunny); compute(ground_around, sizeof ground_around, g_turner); compute(ground_lake, sizeof ground_lake, g_flat);
     device->CreateVertexShader(ground_whole, sizeof ground_whole, nullptr, &g_whole);
     device->CreatePixelShader(ground_stored, sizeof ground_stored, nullptr, &g_stored); device->CreatePixelShader(ground_shaded, sizeof ground_shaded, nullptr, &g_shaded);
     D3D11_SAMPLER_DESC s{D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP}; s.MaxLOD = 99; device->CreateSamplerState(&s, &g_smooth);
@@ -136,12 +140,13 @@ static void paint(ID3D11RenderTargetView *target, ID3D11PixelShader *shader, ID3
 
 // The character's shadow on scenery that the sun shines on. Also on what the floor reflects of it.
 static void shade(ID3D11Device *device, ID3D11DeviceContext *context, const Look &look) {
-    rays::Frame lights; float height; { std::lock_guard l(g_lock); height = g_at[1]; lights = g_lights; }
-    if (!lights.lights || lights.light[lights.lights - 1].fade != SUN || !sized(device, g_wide.width, g_wide.height)) return;
-    auto &sun = lights.light[0] = lights.light[lights.lights - 1]; lights.lights = 1;
+    rays::Frame lights; float at[3], deck; { std::lock_guard l(g_lock); memcpy(at, g_at, sizeof at); deck = g_deck; lights = g_lights; }
+    bool sunny = lights.lights && lights.light[lights.lights - 1].fade == SUN; if (!sunny && deck <= 0 || !sized(device, g_wide.width, g_wide.height)) return;
+    if (deck <= 0) { lights.light[0] = lights.light[lights.lights - 1]; lights.lights = 1; }         // a polished floor has the other lights' shadows, see find()
+    float colour[3]{}; if (sunny) memcpy(colour, lights.light[lights.lights - 1].colour, sizeof colour);
     auto *c = g_apart.Get(); ID3D11UnorderedAccessView *none = nullptr; ID3D11ShaderResourceView *nothing[4]{};
     auto begin = [&] {
-        number({.size = {static_cast<float>(g_wide.width), static_cast<float>(g_wide.height)}, .height = height, .sun = {sun.colour[0], sun.colour[1], sun.colour[2]}});
+        number({.size = {static_cast<float>(g_wide.width), static_cast<float>(g_wide.height)}, .height = at[1], .middle = {at[0], at[1], at[2]}, .shadow = 3, .sun = {colour[0], colour[1], colour[2]}, .deck = deck});
         ID3D11Buffer *constants[2] = {g_numbers.Get(), look.camera}; c->CSSetConstantBuffers(0, 2, constants); c->PSSetConstantBuffers(0, 1, g_numbers.GetAddressOf());
     };
     auto run = [&](ID3D11ComputeShader *shader, std::initializer_list<ID3D11ShaderResourceView *> from, ID3D11UnorderedAccessView *to) {
@@ -175,6 +180,7 @@ void spread(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTarg
 }
 
 Found find(ID3D11Device *device, ID3D11DeviceContext *context, const Under &under, const float *camera) {
+    if (g_lake.width) g_lake = {};              // a place has a floor or a lake
     auto &[places, facing, once, all, light, width, height] = g_own;
     if (!under.picture || !under.depth || !under.camera || !under.floor) return {};
     ready(device);
@@ -213,15 +219,39 @@ Found find(ID3D11Device *device, ID3D11DeviceContext *context, const Under &unde
     return found;
 }
 
-// ground [open or water] <half the width of the floor's picture> <light from all around: r g b> then for each light: <0 a sheet, 1 a disc, 2 a ring> <middle: x y z> <one side: x y z> <the other: x y z> <r g b>
-//   [lens] [lamps <degrees>] [sun <the way to it: x y z> <how far it reaches on each side, as a part of the way> <r g b, compared with all other light where it shines, by its green>]
+Found lake(ID3D11Device *device, ID3D11DeviceContext *context, const Under &under) {
+    if (!under.picture || !under.depth || !under.camera || !under.place || !under.common) return {};
+    ready(device);
+    D3D11_TEXTURE2D_DESC d; under.depth->GetDesc(&d); auto &[shown, reach, width, height] = g_lake;
+    if (width != d.Width || height != d.Height) {
+        width = d.Width; height = d.Height;
+        shown = make(device, width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 8); reach = make(device, width, height, DXGI_FORMAT_R16G16_FLOAT);
+    }
+    if (!shown.write || !reach.write) { width = 0; return {}; }
+    ComPtr<ID3D11ShaderResourceView> depth, marks; D3D11_SHADER_RESOURCE_VIEW_DESC v{DXGI_FORMAT_R24_UNORM_X8_TYPELESS, D3D11_SRV_DIMENSION_TEXTURE2D}; v.Texture2D.MipLevels = 1;
+    device->CreateShaderResourceView(under.depth, &v, &depth); v.Format = DXGI_FORMAT_X24_TYPELESS_G8_UINT; device->CreateShaderResourceView(under.depth, &v, &marks);
+    Numbers n{.size = {static_cast<float>(width), static_cast<float>(height)}, .lit = 1};                               // the water is at 0, however high the character stands over it
+    { std::lock_guard l(g_lock); memcpy(n.middle, g_at, sizeof n.middle); if (g_lights.lights && g_lights.light[g_lights.lights - 1].fade == SUN) memcpy(n.sun, g_lights.light[g_lights.lights - 1].direction, 12); }
+    auto *c = g_apart.Get(); number(n);
+    ID3D11Buffer *constants[3] = {g_numbers.Get(), under.camera, under.common}; ID3D11ShaderResourceView *from[6] = {under.picture, nullptr, nullptr, depth.Get(), marks.Get(), under.place}; ID3D11UnorderedAccessView *write[2] = {shown.write.Get(), reach.write.Get()};
+    c->CSSetConstantBuffers(0, 3, constants); c->CSSetSamplers(0, 1, g_smooth.GetAddressOf()); c->CSSetShaderResources(0, 6, from); c->CSSetUnorderedAccessViews(0, 2, write, nullptr);
+    c->CSSetShader(g_flat.Get(), nullptr, 0); c->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
+    ID3D11UnorderedAccessView *none[2]{}; c->CSSetUnorderedAccessViews(0, 2, none, nullptr); c->GenerateMips(shown.read.Get());
+    finish(context);
+    return {.mirror = shown.read.Get(), .reach = reach.read.Get()};
+}
+
+// ground pool <how high the character stands over the water> <which time of day it is there, from 0>, or: ground [open or water] <half the width of the floor's picture> <light from all around: r g b> then for each light: <0 a sheet, 1 a disc, 2 a ring> <middle: x y z> <one side: x y z> <the other: x y z> <r g b>
+//   [lens] [lamps <degrees>] [sun <the way to it: x y z> <how far it reaches on each side, as a part of the way> <r g b, compared with all other light where it shines, by what the place's shader measures that with: its green, or for a pool .2 .7 .1 of red, green and blue>]
 // lens: what the floor reflects is out of focus as well, by how far away it is on the way over the floor.
 // lamps: all light on the character goes with the camera, as a photographer's lamps do. In the place they stand as they should for a camera at this angle.
 // open: the picture holds the whole floor, and this is how far from the middle it is as fine as can be.
 // water: the same, and as water leans much less than polished stone, the picture has four times the lean.
+// pool: moving water around a deck of planks, which is that high over the water, at this one of the place's times of day. The time changes with the place itself, see arrives(). The light from all around and the lights are those on the deck there, for the character's shadow.
 std::string command(std::istream &in) {
-    float half, open = 0, water = 0; bool lens = false; std::optional<float> lamps; rays::Frame lights; std::string first; in >> first;
-    if (first == "open" || first == "water") { in >> open; half = 2 * open; water = first == "water"; } else half = strtof(first.c_str(), nullptr);
+    float half, open = 0, water = 0, deck = 0, hour = 0; bool lens = false; std::optional<float> lamps; rays::Frame lights; std::string first; in >> first;
+    if (first == "pool") { if (!(in >> deck >> hour) || !(deck > 0 && deck < 10)) return "error invalid ground"; half = 8; }
+    else if (first == "open" || first == "water") { in >> open; half = 2 * open; water = first == "water"; } else half = strtof(first.c_str(), nullptr);
     if (!(in >> lights.ambientColour[0] >> lights.ambientColour[1] >> lights.ambientColour[2]) || !(half > .1f && half < 1000)) return "error invalid ground";
     for (std::string kind; in >> kind;) {
         if (kind == "lens") { lens = true; continue; }
@@ -241,7 +271,7 @@ std::string command(std::istream &in) {
         l.fade = strtof(kind.c_str(), nullptr); if (!(l.fade >= 0 && l.fade < SUN)) return "error invalid ground";
         for (float *three : {l.place, l.direction, l.inside[0], l.colour}) for (int i = 0; i < 3; i++) if (!(in >> three[i]) || !std::isfinite(three[i])) return "error invalid ground";
     }
-    std::lock_guard l(g_lock); g_half = half; g_open = open; g_water = water; g_lens = lens; g_lamps = lamps; g_lights = lights; g_told = true;
+    std::lock_guard l(g_lock); g_half = half; g_open = open; g_water = water; g_deck = deck; if (deck > 0) g_next = hour; g_lens = lens; g_lamps = lamps; g_lights = lights; g_told = true;
     return "ok";
 }
 

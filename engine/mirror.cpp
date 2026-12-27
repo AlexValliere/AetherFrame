@@ -44,12 +44,12 @@ static float g_lamp;                            // how bright the game's lamp ov
 
 // ---- what a shader uses ------------------------------------------------------------
 
-enum Use { CAMERA, JOINTS, LIGHT, SHADOW, CLOUDS, SPARKLES, OCCLUSION, MIRROR, AMBIENT, NORMAL, SURFACE, SKIN, SHADE, SURROUNDINGS, LAMP, TABLE, TYPES, LIT, LAMP_SHADE, CUSTOMIZE, DIFFUSE, DECAL, BUMPS, MASK, SPHERE, TILE_ORB, LAMP_PLACE, ONE, MANY, COLOUR, MATERIAL, WAVING, GLOSSY, GROUND, FLOOR, WIDE, COMMON, USES };
+enum Use { CAMERA, JOINTS, LIGHT, SHADOW, CLOUDS, SPARKLES, OCCLUSION, MIRROR, AMBIENT, NORMAL, SURFACE, SKIN, SHADE, SURROUNDINGS, LAMP, TABLE, TYPES, LIT, LAMP_SHADE, CUSTOMIZE, DIFFUSE, DECAL, BUMPS, MASK, SPHERE, TILE_ORB, LAMP_PLACE, ONE, MANY, COLOUR, MATERIAL, WAVING, GLOSSY, GROUND, FLOOR, WIDE, REACH, COMMON, USES };
 static constexpr std::string_view NAMES[USES] = {"g_CameraParameter", "g_JointMatrixArray", "g_LightParam", "g_DirectionalShadowParameter",
                                                  "g_CloudShadowMatrix", "g_FakeSpecularParam", "g_SamplerOcclusion", "Mirror",
                                                  "g_AmbientParam", "g_SamplerGBuffer.T", "g_SamplerGBuffer1", "g_SamplerSubsurfaceKernel", "g_SamplerShadow.", "g_SamplerReflectionArray", "g_SamplerAttenuation", "g_SamplerTable", "g_ShaderTypeParameter", "g_SamplerLightDiffuse", "g_SamplerOmniShadowDynamic",
                                                  "g_CustomizeParameter", "g_SamplerDiffuse", "g_SamplerDecal", "g_SamplerNormal", "g_SamplerMask", "g_SamplerSphereMap", "g_SamplerTileOrb",
-                                                 "g_SamplerOmniShadowStatic", "g_InstanceData", "g_InstancingData", "g_SamplerColorMap0", "g_MaterialParameter", "g_WavingParam", "Glossy", "Ground", "Floor", "Wide", "g_CommonParameter"};      // from g_InstanceData: a model of the place, standing once or many times, its colours, what its surface is like, and how the wind bends it. The next three: a polished floor, see ground.cpp. Wide: scenery with light of its own, brighter than white
+                                                 "g_SamplerOmniShadowStatic", "g_InstanceData", "g_InstancingData", "g_SamplerColorMap0", "g_MaterialParameter", "g_WavingParam", "Glossy", "Ground", "Floor", "Wide", "Reach", "g_CommonParameter"};      // from g_InstanceData: a model of the place, standing once or many times, its colours, what its surface is like, and how the wind bends it. The next three: a polished floor, see ground.cpp. Wide: scenery with light of its own, brighter than white. Reach: how far away what a lake shows is
 static constexpr GUID SLOTS{0xae7e4f4a, 1, 1, {}}, TWIN{0xae7e4f4a, 2, 1, {}};
 struct Slots { u8 of[USES]; u8 placed, skin, last; }; // placed: a vertex shader that puts scenery or characters in front of the camera. skin: as in skin.cpp. last: 3 for the shader that maps all light to the screen's range
 static constexpr u8 NONE = 255;
@@ -266,7 +266,7 @@ static void copyScenery(ID3D11Texture2D *picture) {
         static constexpr char SOURCE[] = R"(
             Texture2D<float4> T : register(t0);
             float4 vertex(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? -3 : 1, 0, 1); }
-            float4 flipped(float4 p) { uint w, h; T.GetDimensions(w, h); return T.Load(int3(w - (int)p.x, p.y, 0)); }
+            float4 flipped(float4 p) { uint w, h; T.GetDimensions(w, h); return T.Load(int3(w - 1 - (int)p.x, p.y, 0)); }
             float4 colour(float4 p : SV_Position) : SV_Target { return flipped(p); }
             float depth(float4 p : SV_Position) : SV_Depth { return flipped(p).x; })";
         auto compile = [](const char *entry, const char *kind) {
@@ -544,16 +544,16 @@ template <class Draw> static bool reflect(UINT count, ID3D11VertexShader *shader
 // What moves in a place needs one time for all of it: the game gives each model its own.
 static constexpr UINT CLOCK = 13;
 template <class Draw> static void drawTimed(Draw draw) {
-    ComPtr<ID3D11Buffer> before; g_context->PSGetConstantBuffers(CLOCK, 1, &before);
-    auto *clock = ground::clock(g_device, g_context); g_context->PSSetConstantBuffers(CLOCK, 1, &clock);
+    ComPtr<ID3D11Buffer> before, swaying; g_context->PSGetConstantBuffers(CLOCK, 1, &before); g_context->VSGetConstantBuffers(CLOCK, 1, &swaying);
+    auto *clock = ground::clock(g_device, g_context); g_context->PSSetConstantBuffers(CLOCK, 1, &clock); g_context->VSSetConstantBuffers(CLOCK, 1, &clock);
     draw();
-    g_context->PSSetConstantBuffers(CLOCK, 1, before.GetAddressOf());
+    g_context->PSSetConstantBuffers(CLOCK, 1, before.GetAddressOf()); g_context->VSSetConstantBuffers(CLOCK, 1, swaying.GetAddressOf());
 }
 
 // Scenery whose picture is named "Wide" has all its light in it. The game's own picture for that ends at white: this lends it a better one.
 template <class Draw> static bool drawWide(const Slots &pixel, Draw draw) {
     if (pixel.of[WIDE] == NONE) return false;
-    State game; if (!game.targets[4]) return false;
+    State game; if (!game.targets[4]) { drawTimed(draw); return true; }         // only its depth, which has to be that of the same moment
     auto d = describe(game.targets[4]); auto *wide = ground::wide(g_device, g_context, d.Width, d.Height); if (!wide) return false;
     State own; State::swap(own.targets[4], ComPtr<ID3D11RenderTargetView>(wide));
     own.set(); drawTimed(draw); game.set();
@@ -785,6 +785,11 @@ template <class Draw> static void onDraw(ID3D11DeviceContext *context, UINT coun
             auto found = ground::find(g_device, context, under, reinterpret_cast<const float *>(camera->data()));
             context->PSSetShaderResources(pixel.of[GLOSSY], 1, found.mirror ? &found.mirror : mirror.GetAddressOf());
             if (pixel.of[GROUND] != NONE) context->PSSetShaderResources(pixel.of[GROUND], 1, &found.light);
+        }
+        if (pixel.of[REACH] != NONE && pixel.of[GLOSSY] != NONE && pixel.of[CAMERA] != NONE && g_begun) {        // a lake
+            g_polished = 60;
+            auto found = ground::lake(g_device, context, {mirror.Get(), twinPicture(g_depth.Get()).Get(), game.buffers[1][pixel.of[CAMERA]], nullptr, ground::lit(), common});
+            context->PSSetShaderResources(pixel.of[GLOSSY], 1, &found.mirror); context->PSSetShaderResources(pixel.of[REACH], 1, &found.reach);
         }
         drawTimed(draw);
         game.set();

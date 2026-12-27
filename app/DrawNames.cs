@@ -1,5 +1,6 @@
 using System.IO;
 using System.Numerics;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace AetherFrame;
@@ -93,7 +94,7 @@ internal sealed class DrawNames(DrawNames.Info[] draws, Func<(string Mesh, strin
         })];
 
         // The same mesh can be there again for a distance. Up close the game draws the first.
-        static bool IsFar(MeshParts.Part part) => part.Label.Contains(" · LOD ");
+        internal static bool IsFar(MeshParts.Part part) => part.Label.Contains(" · LOD ");
 
         Info Mesh(MeshParts.Part part, FitMap.Surface kind)
         {
@@ -113,17 +114,8 @@ internal sealed class DrawNames(DrawNames.Info[] draws, Func<(string Mesh, strin
                 _ when bare => "underwear",
                 _ => "outfit"
             };
-            string folder = path[..path.LastIndexOf("/model/", StringComparison.Ordinal)] + "/material";
-            if (slot != "face" && slot != "ears") folder += $"/v{Math.Max(1, variant):d4}";
-            // A shared hairstyle can use another race's textures.
-            if (Regex.Match(material, @"^/?mt_(c\d{4})([htb]\d{4})_") is { Success: true } match)
-            {
-                string id = match.Groups[2].Value;
-                string obj = id[0] switch { 'h' => "hair", 't' => "tail", _ => "body" };
-                folder = $"chara/human/{match.Groups[1].Value}/obj/{obj}/{id}/material/v0001";
-            }
             bool? alpha = null;
-            try { if (read($"{folder}/{material.TrimStart('/')}") is { } bytes) alpha = AlphaTest(bytes); }
+            try { if (read(MaterialFile(path, slot, variant, material)) is { } bytes) alpha = AlphaTest(bytes); }
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { }
             return meshes[part.Group] = new(name, path, material, part.Group, AlphaTest: alpha);
         }
@@ -214,13 +206,44 @@ internal sealed class DrawNames(DrawNames.Info[] draws, Func<(string Mesh, strin
         return false;
     }
 
+    /// <summary>Where the game looks for a material that a model names. It knows no capitals.</summary>
+    internal static string MaterialFile(string model, string slot, int variant, string material)
+    {
+        string folder = model[..model.LastIndexOf("/model/", StringComparison.Ordinal)] + "/material";
+        if (slot != "face" && slot != "ears") folder += $"/v{Math.Max(1, variant):d4}";
+        // A shared hairstyle can use another race's textures.
+        if (Regex.Match(material, @"^/?mt_(c\d{4})([htb]\d{4})_") is { Success: true } match)
+        {
+            string id = match.Groups[2].Value;
+            string obj = id[0] switch { 'h' => "hair", 't' => "tail", _ => "body" };
+            folder = $"chara/human/{match.Groups[1].Value}/obj/{obj}/{id}/material/v0001";
+        }
+        return $"{folder}/{material.TrimStart('/')}".ToLowerInvariant();
+    }
+
+    // Where the settings of the shader begin, or -1.
+    static int Shader(byte[] data)
+    {
+        if (data.Length < 16) return -1;
+        int at = 16 + 4 * (data[12] + data[13] + data[14]) + BitConverter.ToUInt16(data, 8) + data[15] + BitConverter.ToUInt16(data, 6);
+        return at + 12 <= data.Length ? at : -1;
+    }
+
+    /// <summary>The shader that draws a material, as in characterglass, or nothing if it can't be read.</summary>
+    internal static string ShaderName(byte[] data)
+    {
+        if (Shader(data) < 0) return "";
+        int start = 16 + 4 * (data[12] + data[13] + data[14]) + BitConverter.ToUInt16(data, 10);
+        int end = start < data.Length ? Array.IndexOf(data, (byte)0, start) : -1;
+        return end < 0 ? "" : Path.GetFileNameWithoutExtension(Encoding.Latin1.GetString(data, start, end - start));
+    }
+
     /// <summary>g_AlphaThreshold in the material's shader constants. Missing or unsupported doesn't mean opaque.</summary>
     internal static bool? AlphaTest(byte[] data)
     {
         int U16(int at) => BitConverter.ToUInt16(data, at);
-        if (data.Length < 16) return null;
-        int shader = 16 + 4 * (data[12] + data[13] + data[14]) + U16(8) + data[15] + U16(6);
-        if (shader + 12 > data.Length) return null;
+        int shader = Shader(data);
+        if (shader < 0) return null;
         int start = shader + 12 + U16(shader + 2) * 8, end = start + U16(shader + 4) * 8;
         int values = end + U16(shader + 6) * 12;
         if (values + U16(shader) > data.Length) return null;

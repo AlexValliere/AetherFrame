@@ -3,7 +3,8 @@
 //   mirror    what the floor reflects, from the picture with everything upside down under it
 //   joined    the same without noise. darker: the same for the character's shadow, from light.hlsl
 //   sunny     where scenery with light of its own has some that comes from the sun. shaded: that scenery with the character's shadow
-cbuffer Numbers : register(b0) { float2 Size; float Height, Half; float4 Middle; float Taps, Lit, Open, Water; float4 Sun; float Focus, Band, Aperture, Most; }      // Taps: how many directions a point looks in. Lit: whether the scenery has light of its own. Height: the floor's. Half: of the width of the floor's picture. Open: over 0 if that picture holds the whole floor: as far as this from the middle as it is, and coarser and coarser from there. Middle: where the character stands, and how far around the shadow is looked for. Sun: its red, green and blue, compared with those of all other light
+//   lake      what still water would show, and how far away that is. The lake's own shader bends it by its waves
+cbuffer Numbers : register(b0) { float2 Size; float Height, Half; float4 Middle; float Taps, Lit, Open, Water; float4 Sun; float Focus, Band, Aperture, Most; float Deck; float3 Unused; }      // Taps: how many directions a point looks in. Lit: whether the scenery has light of its own. Height: the floor's. Half: of the width of the floor's picture. Open: over 0 if that picture holds the whole floor: as far as this from the middle as it is, and coarser and coarser from there. Middle: where the character stands, and how far around the shadow is looked for. Sun: its red, green and blue, compared with those of all other light. Deck: over 0 if the character stands on scenery that is as high as this over the water
 cbuffer Camera : register(b1) { row_major float3x4 View, InvView; row_major float4x4 ViewProj, InvViewProj, InvProj, Proj; }
 Texture2D<float4> A : register(t0), B : register(t1), C : register(t2), Place : register(t5);         // Place: the light of the scenery alone, where it has its own. Not flipped
 Texture2D<float> Depth : register(t3); Texture2D<uint2> Marks : register(t4);           // of the picture with the character upside down. It is flipped left to right
@@ -53,14 +54,16 @@ float4 stored(float4 p : SV_Position) : SV_Target {
 // Scenery that the sun shines on says so with the last number: 1, and how much of its light comes from there compared with all other light. Under the floor is the same
 // scenery upside down, which is what the floor reflects: the place over the floor counts there, too.
 [numthreads(8, 8, 1)] void sunny(uint2 p : SV_DispatchThreadID) {
-    Out[p] = float4(0, 0, 0, -1); if (A[p].a < 1.01) return;
+    Out[p] = float4(0, 0, 0, -1); if (A[p].a < (Deck > 0 ? .5 : 1.01)) return;
     float4 v = mul(InvProj, float4((p + .5) / Size * float2(2, -2) + float2(-1, 1), max(Depth[p], 1e-6), 1)); float3 at = v.xyz / v.w;
-    Out[p] = float4(at + 2 * max(0, Height - mul(InvView, float4(at, 1)).y) * up(), .5);
+    at += 2 * max(0, Height - mul(InvView, float4(at, 1)).y) * up(); float3 w = mul(InvView, float4(at, 1));
+    bool under = Deck > 0 && abs(w.y - Deck) < .025 && distance(w.xz, Middle.xz) < Middle.w;           // the character keeps other light from it, too
+    if (under || A[p].a > 1.01) Out[p] = float4(at, under ? 1 : .5);
 }
 
 float4 shaded(float4 p : SV_Position) : SV_Target {
-    float4 c = A[p.xy]; if (c.a <= 1) discard;
-    float3 sun = (c.a - 1) * Sun.rgb; return float4(c.rgb * (1 + sun * B[p.xy].a) / (1 + sun), 1);
+    float4 c = A[p.xy], left = B[p.xy]; if (c.a <= (Deck > 0 ? .5 : 1)) discard;
+    float3 sun = (c.a - 1) * Sun.rgb; return float4(c.rgb * (left.rgb + sun * left.a) / (1 + sun), 1);
 }
 
 // How far out of focus, in points of the picture, as in photo.hlsl. Without a lens the last two numbers are 0.
@@ -126,6 +129,20 @@ bool body_(float2 uv) { return Marks[int2((1 - uv.x) * Size.x, uv.y * Size.y)].g
         share *= found.w; sum += found.rgb * share; count += share; spread += share * (a * reach / (own + reach) + out_ / focal);
     }
     Out[p] = count ? float4(sum / count, spread / count * focal) : float4(behind((p + .5) / Size).rgb, 0);
+}
+
+// The first three times the last: whether the water is what one sees there, and not something before it. The distance is 0 only where that isn't so. After it: 0 where the character keeps the sun away. Sun: the way to it.
+[numthreads(8, 8, 1)] void lake(uint2 p : SV_DispatchThreadID) {
+    float2 uv = (p + .5) / Size; float3 v = through(uv); float t = level() / dot(v, up()), z = far(uv), own = -v.z * t; Out[p] = 0; Out2[p] = float4(0, 1, 0, 0);
+    if (!(t > 0) || z < own * .996 - .01) return;
+    float4 c = body_(uv) ? float4(under_(uv), 1) : behind(uv);
+    float3 at = v * t, to = float3(Sun.x, -Sun.y, Sun.z); float2 off = Middle.xz - mul(InvView, float4(at, 1)).xz; float wide = length(to.xz), ahead = dot(off, to.xz) / max(wide, .01), open = 1;
+    if (Sun.y > 0 && wide > .05 && ahead > 0 && ahead < 2.5 * wide / Sun.y + 1 && abs(off.x * to.z - off.y * to.x) < wide)         // under the water, the way to the sun goes through the character upside down
+        for (uint j = 0; j < 24 && open; j++) {
+            float3 q = at + mul((float3x3)View, to) * max(ahead - 1 + (j + .5) / 12, .01) / wide; float2 there = seen(q);
+            if (all(there >= 0) && all(there < 1) && body_(there)) { float in_ = -q.z - far(there); open = in_ < -.02 || in_ > .4; }
+        }
+    Out[p] = float4(c.rgb * c.a, c.a); Out2[p] = float4(max(max(z / own - 1, 0) * t * length(v), 1e-3), open, 0, 0);
 }
 
 // A blurred reflection takes those of its neighbours too. A sharp one stays as it is.

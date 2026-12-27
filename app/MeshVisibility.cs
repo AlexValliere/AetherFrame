@@ -23,6 +23,8 @@ internal sealed class MeshVisibility(params string[] selectors)
     /// <summary>Clothing actually equipped. Empty slots may still supply a model with underwear.</summary>
     public HashSet<string> Equipped { get; } = [];
     public HashSet<string> Hidden { get; set; } = [];
+    /// <summary>With TraceSources, all that is worn, to say what a recording doesn't have.</summary>
+    public List<DrawnParts.Cloth> Clothes { get; } = [];
     readonly Dictionary<string, string> identities = [];
 
     /// <summary>The same parts hidden of the same models.</summary>
@@ -38,6 +40,7 @@ internal sealed class MeshVisibility(params string[] selectors)
         Parts.Clear();
         Races.Clear();
         Equipped.Clear();
+        Clothes.Clear();
         Sections = new();
         Sources = TraceSources || TraceNames ? new() : null;
         byte[]? Read(string path) => files.TryGetValue(path, out string? disk) ? File.ReadAllBytes(disk) :
@@ -48,6 +51,7 @@ internal sealed class MeshVisibility(params string[] selectors)
                 Names.Add(slot, path);
         var current = new Dictionary<string, string>();
         var loaded = new Dictionary<string, MeshParts>();
+        var clothes = new List<(string Slot, string Path, int Variant, IEnumerable<MeshParts.Part> Parts)>();
         for (int i = 0; i < models.Length; ++i)
         {
             string path = models[i], slot = GearTables.Parts[i];
@@ -67,6 +71,7 @@ internal sealed class MeshVisibility(params string[] selectors)
             if (bytes == null)
             {
                 Sources?.Missing(slot);
+                if (Sources != null && !bare) Clothes.Add(DrawnParts.Cloth.Unread(slot));
                 if (bare || optional) continue;
                 throw new InvalidDataException($"No preview model for {path}.");
             }
@@ -77,12 +82,14 @@ internal sealed class MeshVisibility(params string[] selectors)
                 // An unsupported declaration can still render. Preserve the capture and
                 // trace other slots, but never use a partially decoded model as a source.
                 Sources!.Missing(slot);
+                if (!bare) Clothes.Add(DrawnParts.Cloth.Unread(slot));
                 continue;
             }
             current[slot] = Convert.ToHexString(SHA256.HashData(bytes));
             if (Regex.Match(path, @"/c(\d{4})[ea]\d{4}_\w+\.mdl$") is { Success: true } made) Races[slot] = int.Parse(made.Groups[1].Value);
             loaded[path] = mesh;
             Parts.AddRange(mesh.Parts);
+            if (Sources != null && !bare) clothes.Add((slot, path, materials[i], mesh.Parts));
         }
 
         // A rebuild can reuse the same mesh number for a different part. Keep a studio
@@ -101,6 +108,7 @@ internal sealed class MeshVisibility(params string[] selectors)
                 throw new ArgumentException($"No mesh matches '{selector}'. Use --list-meshes with these options first.");
             Hidden.UnionWith(matches.Select(p => p.Id));
         }
+        foreach (var (slot, path, variant, parts) in clothes) Clothes.AddRange(DrawnParts.Cloth.Of(slot, path, variant, parts, Hidden, Read));
         foreach (var (path, mesh) in loaded)
         {
             if (Sources != null) mesh.IndexSources(Sources, Hidden);

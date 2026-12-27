@@ -18,18 +18,22 @@ internal sealed class ThroughScan
         internal CameraPose? From { get; init; }
         /// <summary>The parts of the body that could be outside altogether without a sign of it (see <see cref="ThroughMap.Alone"/>).</summary>
         public string[] Alone { get; init; } = [];
-        /// <summary>Some of the clothes that this is about, without opaque cloth in the recording.</summary>
-        public string[] NotChecked { get; init; } = [];
+        /// <summary>Some of the clothes that this is about, which aren't in the recording as solid cloth.</summary>
+        public Missing[] NotChecked { get; init; } = [];
         /// <summary>Tight clothes have a few square millimetres of skin at an edge or a seam in most poses.</summary>
         internal bool Large => SeenCm2 > 1;
         /// <summary>It came through, but other clothes hide it.</summary>
         internal bool Hidden => SeenCm2 <= 1 && OutsideCm2 + AtEdgeCm2 > 1;
     }
+    /// <param name="Id">A whole piece, as in dwn, or a mesh of one that has others, as in top.3.</param>
+    /// <param name="Name">As in "legwear (dwn)" or "top.3 (lace)".</param>
+    /// <param name="Why">As in "drawn as glass".</param>
+    public sealed record Missing(string Id, string Name, string Why);
     public sealed record Movement(string Name, int Motion, int Count, Frame[] Frames)
     {
         public double AtRestCm2 { get; init; }
         internal int Read => Frames.Count(f => f.NotMeasured == "");
-        internal string[] NotChecked => [.. Frames.SelectMany(f => f.NotChecked).Distinct()];
+        internal Missing[] NotChecked => [.. Frames.SelectMany(f => f.NotChecked).DistinctBy(m => m.Id)];
         /// <summary>What a hand does to a skirt no skirt can help, so hands decide last.</summary>
         internal Frame[] Pick => [.. Frames.Where(f => f.SeenCm2 > 0).OrderByDescending(f => f.WithoutHandsCm2).ThenByDescending(f => f.SeenCm2).ThenByDescending(f => f.OutsideCm2).ThenBy(f => f.Number).Take(Worst)];
     }
@@ -39,11 +43,14 @@ internal sealed class ThroughScan
     readonly List<Movement> movements = [];
     readonly string[] requested, leftOut;
     readonly CameraPose stand;
+    readonly DrawnParts.Cloth[] clothes;
 
     /// <param name="requested">The slots of the clothes that this is about, as in sho.</param>
     /// <param name="leftOut">The pieces that the engine couldn't show.</param>
     /// <param name="stand">Where the camera of the pictures stands. They choose the side.</param>
-    public ThroughScan(string[] requested, string[] leftOut, CameraPose stand) => (this.requested, this.leftOut, this.stand) = (requested, leftOut, stand);
+    /// <param name="clothes">All meshes of what is worn, to say which weren't in the recording.</param>
+    public ThroughScan(string[] requested, string[] leftOut, CameraPose stand, IEnumerable<DrawnParts.Cloth>? clothes = null) =>
+        (this.requested, this.leftOut, this.stand, this.clothes) = (requested, leftOut, stand, [.. clothes ?? []]);
 
     /// <summary>The frames come one after the other. While the engine moves on to the next, the last one is measured.</summary>
     /// <param name="take">Takes one frame: the time, the camera and the recording.</param>
@@ -72,16 +79,30 @@ internal sealed class ThroughScan
         Frame Measure(ThroughMap map, CameraPose camera, MotionSample time)
         {
             var found = map.Scan(camera);
-            string[] absent = [.. requested.Except(map.Worn)];
-            string unknown = found.NotMeasured != "" ? found.NotMeasured : requested.Length > 0 && absent.Length == requested.Length ? "no matching opaque clothes" :
+            var absent = Absent(map);
+            string unknown = found.NotMeasured != "" ? found.NotMeasured : requested.Length > 0 && !requested.Any(map.Worn.Contains) ? "no matching opaque clothes" :
                 leftOut.Length > 0 && found.SeenCm2 == 0 && found.OutsideCm2 == 0 && found.AtEdgeCm2 == 0 ? "parts are missing" : "";
-            if (unknown != "") return Unmeasured(time, unknown);
+            if (unknown == "no matching opaque clothes" && clothes.Length > 0 && absent.Length > 0) unknown += ": " + Said(absent);
+            if (unknown != "") return Unmeasured(time, unknown) with { NotChecked = absent };
             atRest = found.AtRestCm2;
             var from = found.From is { } side ? stand with { Yaw = side.Yaw, Pitch = side.Pitch } : null;
             return new(time.Frame, time.Seconds, found.SeenCm2, found.WithoutHandsCm2, found.BeyondCm2, found.FurthestMm, found.OutsideCm2, found.AtEdgeCm2,
                 from == null ? null : FormattableString.Invariant($"--camera {from.Yaw} {from.Pitch} {from.Distance:0.#} {from.X:0.#} {from.Y:0.#} {from.Z:0.#}{(from.Follow ? " follow" : "")}"), found.Places, "") { From = from, Alone = map.Alone, NotChecked = absent };
         }
     }
+
+    /// <summary>The clothes that this is about, as far as they aren't in the recording as solid cloth: whole pieces, and meshes of the others.</summary>
+    Missing[] Absent(ThroughMap map) => [.. requested.SelectMany(slot =>
+    {
+        var lacking = clothes.Where(c => c.Slot == slot).Select(c => (Cloth: c, Why: map.Lacks(c))).ToArray();
+        if (map.Worn.Contains(slot)) return lacking.Where(l => l.Why != "" && l.Cloth.Id != slot).Select(l => new Missing(l.Cloth.Id, l.Cloth.Name, l.Why));
+        // What is said of the whole piece explains its meshes too.
+        string[] why = [.. (lacking.Where(l => l.Cloth.Id == slot).Take(1).ToArray() is { Length: > 0 } whole ? whole : lacking).Select(l => l.Why == "" ? DrawnParts.Doubled : l.Why).Distinct()];
+        return [new(slot, Sight.Said([slot]), why.Length switch { 0 => "see-through, hidden or only skin", 1 => why[0], _ => string.Join(", ", why.Select(w => "partly " + w)) })];
+    })];
+    const int Named = 6;
+    static string Said(IEnumerable<Missing> missing) => string.Join("; ", missing.GroupBy(m => m.Why).Select(g =>
+        string.Join(", ", g.Take(Named).Select(m => m.Name)) + (g.Count() > Named ? $" and {g.Count() - Named} more" : "") + " " + g.Key));
 
     static string Cm2(double? area) => (area ?? 0).ToString(area is > 0 and < .95 ? "0.0#" : "0.#", CultureInfo.InvariantCulture) + " cm²";
 
@@ -104,7 +125,7 @@ internal sealed class ThroughScan
                 (f.Places.Length > 3 ? $", {f.Places.Length - 3} more" : "");
         }
         if (hidden.Length > 0) yield return $"      in {hidden.Length} frame{(hidden.Length == 1 ? "" : "s")} skin came through where other clothes hide it: up to {Cm2(hidden.Max(f => f.OutsideCm2 + f.AtEdgeCm2))}, in frame {hidden.MaxBy(f => f.OutsideCm2 + f.AtEdgeCm2)!.Number}";
-        if (movement.NotChecked is { Length: > 0 } absent) yield return $"      {Sight.Said(absent)} see-through, hidden or only skin, so not checked";
+        if (movement.NotChecked is { Length: > 0 } absent) yield return $"      {Said(absent)}, so not checked";
         if (movement.AtRestCm2 >= .05) yield return $"      {Cm2(movement.AtRestCm2)} of skin lies outside the clothes on the resting model already, and doesn't count";
     }
 
@@ -140,7 +161,8 @@ internal sealed class ThroughScan
             Movements = movements.Select(m => new       // null is not known, 0 is clean
             {
                 m.Name, m.Motion, m.Count, First = m.Frames[0].Number, Last = m.Frames[^1].Number, AtRestCm2 = m.Read == 0 ? null : (double?)m.AtRestCm2,
-                FramesWithSkin = Count(m, f => f.SeenCm2 > 0), FramesOver1Cm2 = Count(m, f => f.Large), FramesHidden = Count(m, f => f.Hidden), FramesNotMeasured = m.Frames.Length - m.Read, m.NotChecked,
+                FramesWithSkin = Count(m, f => f.SeenCm2 > 0), FramesOver1Cm2 = Count(m, f => f.Large), FramesHidden = Count(m, f => f.Hidden), FramesNotMeasured = m.Frames.Length - m.Read,
+                NotChecked = m.NotChecked.Select(n => n.Id), WhyNotChecked = m.NotChecked.ToDictionary(n => n.Id, n => n.Why),
                 Worst = m.Pick.Select(f => f.Number),
                 Frames = m.Frames.Select(f => new
                 {

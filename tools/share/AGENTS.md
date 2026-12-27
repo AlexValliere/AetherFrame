@@ -186,9 +186,9 @@ never the design's own outfits.
 
 **Place and light.** `--place Studio` is the default, even and quiet, and the right one to
 compare in. Outdoors, `Savanna`, `Meadow`, `Forest` and `"New Gridania"` show an outfit as
-players see it. `Lake` and `Salon` are for beautiful pictures. `Stripes` shows the shape of
+players see it. `Lake`, with a `--time` of day, and `Salon` are for beautiful pictures. `Stripes` shows the shape of
 shiny surfaces. `--light 90` turns the light. For pictures to show, `--render-scale 2` or `3`
-takes them larger and `--landscape` takes 16:9. In the Winter Garden, under the Eclipse, in the Sun Court and in Neon Rain, `--showcase` needs about 5 GB of
+takes them larger and `--landscape` takes 16:9. In the Winter Garden, under the Eclipse, in the Sun Court, in Neon Rain and at the Lake, `--showcase` needs 5 to 6 GB of
 graphics memory, and about 10 GB with `--render-scale 3`.
 
 **To show a finished outfit.** `--showcase` takes pictures for its release: in the
@@ -208,6 +208,11 @@ light from the front keeps the outfit's own colours, and pink and blue light fro
 outfits. `front wide` and `front low` are there as well. `--light 90` has the noodle bar behind the outfit, `--light 180` the bright tea bar and
 `--light 270` the big screen. Rain, steam and the rings on the puddles stand still in a picture, and the same view always has the same.
 With `--full-body` or `--bodies`, give `--lens` 18 or more there, for the same reason as in the Sun Court.
+`--showcase Lake` does it outdoors, on a wooden jetty in a quiet lake, with a cherry tree in blossom. It alone has a time of day:
+`--time Morning` is soft and misty, `--time Day` bright and clear, `--time Sunset` warm, which it is unless told otherwise, `--time Evening` blue with
+the lanterns lit, and `--time Night` dark under the moon. For all five, use `--jobs` with a line for each, as in `night --time Night`. Compare two versions of an outfit only with the same `--time`. `front wide` and `front low`
+are there as well. `--light 37` has the cherry tree behind the outfit, `--light 292` the island and `--light 180` the woods. Water, petals and
+leaves move in the window. In a picture they stand still, and the same view always has the same.
 `--showcase` is only the usual choice of `--place`, `--moments`, `--views`, `--lens` and
 `--render-scale`: give one of them to change it, as in
 `--showcase --moments Idle "Pose 1" --views front "40 chest"`. `--views left right` shows the
@@ -270,6 +275,7 @@ such differences read **Nearly the same**, and the limits stand under the list. 
 such as shoes that are see-through or a cuff that became open work.
 Take new pictures of the old build before you compare with a folder from AetherFrame 1.6 or earlier: Cloth finds more since 1.7,
 and eyes no longer blink. The same goes for bare feet and feet in socks from 1.9 or earlier: the character stood 2 cm higher.
+It also goes for every picture of the Lake from 1.10 or earlier: it is another place now, in other light. `--light 180` and `--light 270` show another side there too.
 A fault in a mesh that the
 current picture lacks reads **Not compared** too: see in the photograph whether it is gone. "Only the current check looked at
 the tail" means that an earlier version didn't look, so take the old build again before judging. Parts
@@ -304,9 +310,13 @@ and `Alone` in `through.json`, mean that no line leads there: "No skin came thro
 
 `through.json` has all frames. `SeenCm2` is what one sees from the best side, and `BeyondCm2` the share of it more than 20 mm from
 all cloth. `OutsideCm2` is all skin beyond closed cloth, seen or not, and `AtEdgeCm2` what is reached round an edge, rather too small
-than too large. `null` with a reason under `NotMeasured` means that nothing was checked, and `NotChecked`
-names pieces without any opaque cloth, such as a see-through skirt. A see-through part beside opaque ones in the same piece isn't
-named: look at Real. A few square millimetres at an edge or a seam are usual on tight clothes.
+than too large. `null` with a reason under `NotMeasured` means that nothing was checked. A few square millimetres at an edge or a
+seam are usual on tight clothes.
+
+`NotChecked` names what the check couldn't see: a whole piece, as in `dwn`, or a mesh beside others that were checked, as in `top.3`.
+`WhyNotChecked` says why, and the console says both. It never sees what is `drawn as glass`: look at Real there. `drawn and counted as skin`
+can make a fault of clean cloth. `hidden` isn't in the pictures either. Lace, organza and other see-through cloth is checked as if it were solid.
+
 In these Clipping pictures blue marks what came through without cloth straight behind it. Look at them before you act.
 
 The numbers find the faults of one build. Don't call one build better than another by them: on one gown a similar count said seven
@@ -378,7 +388,7 @@ from another side.
   and the seams against them by eye. The list at the end skips those edges in every moment,
   a picture only in its own. `Not compared: edges at …` names nets that both builds have.
   Read each `Warning:`. A mesh that is open work in one build only can have a damaged seam.
-  Gaps also misses texture cutouts, see-through cloth and holes over missing skin. Try Backs
+  Gaps also misses texture cutouts, glass and holes over missing skin, and takes lace for solid. Try Backs
   for exposed linings.
 
 ### Cloth: one layer through another
@@ -711,7 +721,7 @@ copyright line, so whoever shares them should credit Square Enix.
 
 | Message | What to do |
 |---|---|
-| The game engine stopped | The PC may have too little memory: each engine takes about 5 GB. In the Winter Garden, under the Eclipse, in the Sun Court and in Neon Rain, a lower `--render-scale` needs less graphics memory. If another run is working, wait until it ends, then try once more. If it stops again, tell the user what you ran, with the log that the message names. |
+| The game engine stopped | The PC may have too little memory: each engine takes about 5 GB. In the Winter Garden, under the Eclipse, in the Sun Court, in Neon Rain and at the Lake, a lower `--render-scale` needs less graphics memory. If another run is working, wait until it ends, then try once more. If it stops again, tell the user what you ran, with the log that the message names. |
 | "not all of the character fits in the rays" in `engine.log` | The outfit has more triangles or meshes than ray-traced light can take, so some of its shadows and reflections are missing. Leave out what isn't needed, or tell the user. |
 | Another picture run is working in ... | Give this run another folder. |
 | There is not enough space on the disk | Packages are unpacked in the TEMP folder of Windows, usually on `C:`, until the command ends. A long list of large packages can need 20 GB there. Make room on that drive, or split the list with `--only`. |
@@ -727,6 +737,7 @@ copyright line, so whoever shares them should credit Square Enix.
 | "Not measured: ... not in this picture" or "Not measured: ... hidden in this picture" | Nothing was checked, so this says nothing about the fit. The camera doesn't see those clothes: choose another view. |
 | "not in this picture" or "hidden in this picture" beside a measurement | Those clothes weren't checked in this picture: choose another view for them. The others were, and overlap that is listed is real. A piece that is all under the skin is hidden too. |
 | "..." isn't one of: ... | Take a name from that list. |
+| ... has no times of day for --time | Only the Lake has them. Add `--place Lake` or `--showcase Lake`, or leave out `--time`. |
 | A place such as Winter Garden, Eclipse, Sun Court, Neon Rain, Lake or Salon isn't in the list | Its files are missing. `pictures.cmd --version` says how to bring them back. |
 | 2 other picture runs are working | Wait. This run starts when it is its turn. Others may be waiting too. |
 
@@ -738,8 +749,8 @@ engine), and in `benchmark\aetherframe.log` for the studio.
 
 `pictures.cmd --version` prints this version and whether there is a newer one. After the user
 agreed, and with the studio closed, `pictures.cmd --update` installs it. Outfits, saved looks and
-settings stay. An update that brings a new place downloads about 100 MB, so allow it several
-minutes. If the user doesn't want it, `pictures.cmd --update skip` keeps later runs from asking
+settings stay. An update that brings a new place downloads 100 MB or more, 400 MB for the Lake.
+It says how much as it starts. On a slow connection it can take 15 minutes or more, so let it run in the background: a download that is stopped begins again from the start. If the user doesn't want it, `pictures.cmd --update skip` keeps later runs from asking
 until the version after.
 
 ## What the user can do in the window
@@ -752,7 +763,8 @@ Tell them about these when it helps. Some have no counterpart in `pictures.cmd`.
   with `--design`.
 - **Outfits, Game gear** puts on any piece of the game's own gear, alone or under an outfit.
 - **Character** has the skin, hair, poses and wetness. **Haircut, face, body...** changes the character.
-- **Scene** has the place, the weather, the time of day and the light. The bar below the picture plays
+- **Scene** has the place, the weather, the time of day and the light. At the Lake, **Time of day** has the five
+  times of `--time`. Changing it keeps the view and where the character stands. The bar below the picture plays
   animations, also in slow motion or frame by frame. The keyboard moves the character.
 - **Check fit** looks for skin that shows through in five poses from four sides, and brings the
   user to the worst spots. **Look closer** has most measurements above, to point at with
@@ -767,7 +779,7 @@ Tell them about these when it helps. Some have no counterpart in `pictures.cmd`.
 - **Check fit, Hide parts** hides parts of the clothes and of the skin. **Hide left side** and **Hide right side** leave
   one shoe of a pair.
 - **Save picture** saves what the picture shows, up to three times larger, in the user's Pictures folder.
-  In the Winter Garden, under the Eclipse, in the Sun Court and in Neon Rain the largest size depends on the memory of the graphics card.
+  In the Winter Garden, under the Eclipse, in the Sun Court, in Neon Rain and at the Lake the largest size depends on the memory of the graphics card.
 - **Ctrl+Z** undoes what the user changed in the window, up to 100 steps back, and **Ctrl+Y** redoes it.
 
 ## In a project of your own

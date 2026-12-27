@@ -1,3 +1,12 @@
+1.11
+The Lake is new: a weeping cherry tree, a jetty, an island and woods, in water with waves and petals on it.
+Time of day, under Scene, shows it in the morning, by day, at sunset, in the evening or at night.
+Behind the character you can have the lake, the tree, the island or the woods.
+As in the newer places, you see it through a camera's lens, which you can turn off under Scene.
+pictures.cmd: --showcase Lake takes the pictures of a finished outfit there. --time Night chooses the time.
+pictures.cmd: The tree of the Lake is at --light 37 now, and --light 180 has the woods behind the character.
+pictures.cmd: --through now names each part of the clothes that it didn't check.
+
 1.10
 Neon Rain, a new place under Scene: a neon street at night in light rain, with the signs in the puddles.
 The light there goes with the camera, so pink and blue stay on the character's edges from every side.

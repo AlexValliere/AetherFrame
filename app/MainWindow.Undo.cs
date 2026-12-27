@@ -38,7 +38,7 @@ public partial class MainWindow
             new(() => { var now = get(); return new(FormattableString.Invariant($"{now}"), now); }, (_, to) => set((T)to.What!), (_, to) => says((T)to.What!), slides == null ? null : (_, to) => slides((T)to.What!), dresses, lent);
 
         var place = new Part(() => new($"{home}|{sky}", (home, sky)), (from, to) => PutPlace(Where(from), Where(to)),
-            (from, to) => Where(from).Place != Where(to).Place ? $"went to {Where(to).Place.Name}" : Where(to).Sky == 0 ? "changed the weather" : $"weather {Lists.WeatherOf(Where(to).Sky).Name}");
+            (from, to) => Where(from).Place.Name != Where(to).Place.Name ? $"went to {Where(to).Place.Name}" : Where(from).Place != Where(to).Place ? $"time of day {Where(to).Place.Time}" : Where(to).Sky == 0 ? "changed the weather" : $"weather {Lists.WeatherOf(Where(to).Sky).Name}");
         var person = new Part(TakePerson, (_, to) => PutPerson((Person)to.What!), SaysPerson, (from, to) => (Person)to.What! is { Edited: { } edited } now && now.Look == edited && SameShape((Person)from.What!, now), true);
         var turn = Simple(() => Turn.Value, value => Turn.Value = value, _ => "turned the light", _ => true, lent: true);
         parts =
@@ -166,7 +166,7 @@ public partial class MainWindow
             var (from, to) = again ? (step.Before, step.After) : (step.After, step.Before);
             int[] changed = step.Changed;
             // The check has borrowed that part, and would bring it back as it was. So the way back from the check comes first
-            if (away != null && !step.Away && changed.Any(i => parts[i].Lent || i == placePart && Where(from[i]).Place == Where(to[i]).Place))
+            if (away != null && !step.Away && changed.Any(i => parts[i].Lent || i == placePart && Where(from[i]).Place.Name == Where(to[i]).Place.Name))
             {
                 await ComeBack();
                 if (working || away != null || (again ? history.Next : history.Last) != step) return;       // someone went on meanwhile
@@ -341,7 +341,8 @@ public partial class MainWindow
 
     void PutPlace((Scene Place, int Sky) from, (Scene Place, int Sky) to)
     {
-        if (from.Place != to.Place) { ChoosePlace(to.Place, to.Sky); return; }
+        if (from.Place.Name != to.Place.Name) { ChoosePlace(to.Place, to.Sky); return; }
+        if (from.Place != to.Place) { ChooseTime(to.Place, to.Sky); return; }
         sky = to.Sky;
         if (!ready || arrived != going) return;     // it isn't there yet, and takes the weather then
         Weathers.SelectedIndex = Math.Max(0, Weathers.Items.Cast<Weather>().ToList().FindIndex(w => w.Id == sky));

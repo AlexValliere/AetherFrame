@@ -16,6 +16,7 @@ internal sealed class SourceLookup
     readonly record struct Entry(Source? Source, int Triangle, Corner A, Corner B, Corner C, string? Slot, string? Mesh, string? Material, MeshParts.Part[]? Claims = null);
     readonly record struct Key(Vector3 A, Vector3 B, Vector3 C);
     readonly Dictionary<Key, Entry> faces = [];
+    HashSet<string>? own;
     public string[] MissingSlots { get; private set; } = [];
     internal void Missing(string slot) => MissingSlots = [.. MissingSlots, slot];
 
@@ -32,6 +33,7 @@ internal sealed class SourceLookup
     internal void Add(Source source, int triangle, Vector3 a, Vector3 b, Vector3 c,
         Corner first, Corner second, Corner third)
     {
+        own = null;
         var key = Ordered(a, b, c);
         Corner At(Vector3 p) => p == a ? first : p == b ? second : third;
         string mesh = source.Part.Id[..Math.Max(0, source.Part.Id.LastIndexOf('.'))];
@@ -60,6 +62,9 @@ internal sealed class SourceLookup
     // Per-triangle scans need only the stable island ID. No per-query allocations.
     public string? PartId(Vector3 a, Vector3 b, Vector3 c) =>
         PartOf(a, b, c)?.Id;
+
+    /// <summary>Whether at least one triangle is in this mesh and in no other.</summary>
+    public bool HasOwn(string mesh) => (own ??= [.. faces.Values.Select(f => f.Mesh).OfType<string>()]).Contains(mesh);
 
     /// <summary>Whether at least one triangle of this part can be told apart.</summary>
     public bool Knows(MeshParts.Part part) => faces.Values.Any(f => f.Source?.Part == part);

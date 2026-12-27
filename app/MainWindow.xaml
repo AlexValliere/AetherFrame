@@ -263,13 +263,21 @@
             <TextBlock Text="Place" Style="{StaticResource Label}" />
             <af:Picks x:Name="Places" Look="Tiles" Topic="Place" />
             <Button x:Name="AllPlaces" Style="{StaticResource Framed}" Content="All places…" Margin="0,0,0,18" Click="OnAllPlaces" />
-            <TextBlock Text="Weather" Style="{StaticResource Label}" />
-            <ComboBox x:Name="Weathers" ItemTemplate="{StaticResource Named}" TextSearch.TextPath="Name" Margin="0,0,0,18" SelectionChanged="OnWeather" AutomationProperties.Name="Weather" />
-            <DockPanel>
-              <TextBlock x:Name="HourLabel" DockPanel.Dock="Right" Style="{StaticResource Label}" Foreground="White" />
+            <StackPanel x:Name="WeatherChoice">
+              <TextBlock Text="Weather" Style="{StaticResource Label}" />
+              <ComboBox x:Name="Weathers" ItemTemplate="{StaticResource Named}" TextSearch.TextPath="Name" Margin="0,0,0,18" SelectionChanged="OnWeather" AutomationProperties.Name="Weather" />
+            </StackPanel>
+            <StackPanel x:Name="HourChoice">
+              <DockPanel>
+                <TextBlock x:Name="HourLabel" DockPanel.Dock="Right" Style="{StaticResource Label}" Foreground="White" />
+                <TextBlock Text="Time of day" Style="{StaticResource Label}" />
+              </DockPanel>
+              <Slider x:Name="Hour" Maximum="24" SmallChange="0.25" LargeChange="1" Margin="0,0,0,14" ValueChanged="OnHour" AutomationProperties.Name="Time of day" />
+            </StackPanel>
+            <StackPanel x:Name="TimeChoice" Visibility="Collapsed">
               <TextBlock Text="Time of day" Style="{StaticResource Label}" />
-            </DockPanel>
-            <Slider x:Name="Hour" Maximum="24" SmallChange="0.25" LargeChange="1" Margin="0,0,0,14" ValueChanged="OnHour" AutomationProperties.Name="Time of day" />
+              <af:Picks x:Name="TimesOfDay" Look="Segments" Topic="Time of day" Margin="0,0,0,18" />
+            </StackPanel>
             <DockPanel>
               <TextBlock x:Name="TurnLabel" DockPanel.Dock="Right" Style="{StaticResource Label}" Foreground="White" />
               <TextBlock x:Name="TurnName" Text="Light direction" Style="{StaticResource Label}" />

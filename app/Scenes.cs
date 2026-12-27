@@ -2,7 +2,23 @@ using Microsoft.Win32;
 
 namespace AetherFrame;
 
-public record Scene(string Name, string Place, PhotoSet? Set = null);
+public record Scene(string Name, string Place, PhotoSet? Set = null)
+{
+    /// <summary>The hour of every picture that pictures.cmd takes. It says where the game's main light comes from.</summary>
+    public const int Noon = 12;
+
+    /// <summary>The times of day that one can choose here. Most places have none and go by the hour.</summary>
+    public TimeOfDay[] Times { get; init; } = [];
+    /// <summary>Which of them it is.</summary>
+    public string Time { get; init; } = "";
+
+    /// <summary>The same place at another time of day. One that it doesn't have changes nothing.</summary>
+    public Scene At(string time) => Array.Find(Times, t => t.Name.Equals(time, StringComparison.OrdinalIgnoreCase)) is { } other
+        ? this with { Time = other.Name, Place = other.Place, Set = other.Set } : this;
+}
+
+/// <summary>A place at one time of day: a level of its own with its own light, and what that asks of the engine.</summary>
+public sealed record TimeOfDay(string Name, string Place, PhotoSet Set);
 
 /// <summary>What a place made for pictures asks of the engine. Its own light is all found beforehand, it has one best side, and a lens and film finish the picture.</summary>
 /// <param name="Front">From this angle, in degrees, the best side is behind the character.</param>
@@ -49,31 +65,46 @@ public sealed record PhotoSet(double Front, string Ground, string Photo, params 
 
 static class Scenes
 {
+    /// <summary>The places made for pictures, also those whose files this copy lacks.</summary>
+    internal static readonly Scene[] ForPictures =
+    [
+        new("Winter Garden", "0 0 0 -0.2617994 ffxiv/zon_z1/chr/glas/level/glas", new(15,
+            "ground 8.1 0.35 0.4 0.5 0 -3 3 3 0.8 0 0.8 0 1 0 5 4 3",
+            "photo 1.4 0.55 0.15 0.06 1.15 1.05 1 1 1 0 0 0 0.28 0 1",
+            (0, "Garden"), (90, "Windows"), (180, "Doors"))),
+        new Scene("Lake", "") { Times =
+        [
+            Lake("Morning", "mer0", "ground pool 0.24 0 0.35 0.35 0.35 sun 0.05162 0.165 -0.9849 0.01047 1.649 0.9594 0.48", "photo 2 0.55 -0.45 0.05 1.07 1.05 1 1 1 0 0 0 0.24 0 1"),
+            Lake("Day", "mer1", "ground pool 0.24 1 0.35 0.35 0.35 sun -0.4199 0.7314 0.5374 0.006981 2.065 1.024 0.4062", "photo 2 0.55 0.1 0.05 1.07 1.05 1 1 1 0 0 0 0.24 0 1"),
+            Lake("Sunset", "mer2", "ground pool 0.24 2 0.35 0.35 0.35 sun -0.3892 0.08716 -0.917 0.008727 1.826 0.8977 0.3324", "photo 2 0.55 0.1 0.05 1.07 1.05 1 1 1 0 0 0 0.24 0 1"),
+            Lake("Evening", "mer3", "ground pool 0.24 3 0.35 0.35 0.35", "photo 2 0.55 0.25 0.05 1.07 1.05 1 1 1 0 0 0 0.24 0 1"),
+            Lake("Night", "mer4", "ground pool 0.24 4 0.35 0.35 0.35 sun -0.06512 0.3584 -0.9313 0.008727 1.308 1.06 0.6595", "photo 2 0.55 0.35 0.05 1.07 1.05 1 1 1 0 0 0 0.24 0 1"),
+        ] }.At("Sunset"),
+        new("Eclipse", "0 0 0 0 ffxiv/zon_z1/chr/ecli/level/ecli", new(15,
+            "ground open 5 0.06 0.08 0.11 2 -1.967 2.8 -7.341 2.434 0 -0.652 0 2.52 0 6 4.6 3.2 0 -2.6 3.2 2.03 0.43 0 0.34 0 0.55 0 20 18 16",
+            "photo 2 0.55 0.12 0.05 1.06 1.1 1 1 1 0 0.0008 0.0025 0.24 0 1",
+            (0, "Eclipse"), (90, "Stones"), (180, "Dawn")) { Wide = true }),
+        new("Sun Court", "0 0 0 0 ffxiv/zon_z1/chr/sunc/level/sunc", new(15,
+            "ground water 5 0.35 0.28 0.44 sun -0.10385 0.1132 -0.98812 0.00785 0.97 1 0.52",
+            "photo 2.8 0.55 0 0.03 1.1 1.02 0.985 1 1.03 0 0 0 0.22 0 1",
+            (0, "Opening"), (342, "Sun"), (90, "Stair"), (180, "Shadow"), (270, "Desert")) { Wide = true, Low = true }),
+        new("Neon Rain", "0 0 0 0 ffxiv/zon_z1/chr/neon/level/neon", new(15,
+            "ground open 5 0.35 0.3 0.4 0 -1.835 3.4 2.621 0.41 0 0.287 0.209 0.343 -0.298 12 10.6 9.6 lens lamps 15",
+            "photo 1.8 0.55 0.2 0.055 1.07 1.06 1 1 1 0.002 0.004 0.009 0.24 0 1 4",
+            (0, "Street"), (90, "Noodle bar"), (180, "Tea bar"), (270, "Screen")) { Wide = true, Low = true }),
+    ];
+
+    /// <summary>The Lake at one time of day. Only the light differs. The character stands on a jetty, 0.24 m over the water.</summary>
+    static TimeOfDay Lake(string time, string level, string ground, string photo) => new(time, $"0 0.24 0 0 ffxiv/zon_z1/chr/{level}/level/{level}",
+        new(15, ground, photo, (0, "Lake"), (37, "Tree"), (292, "Island"), (180, "Woods")) { Wide = true, Low = true });
+
     /// <summary>Position, facing and level of each place. The heights are measured to the ground one sees. What the game takes for solid is 32 mm higher in Yak T'el and 10 mm in the Dark ruins.</summary>
     public static readonly Scene[] Places =
     [
-        .. Shipped(
-            new Scene("Winter Garden", "0 0 0 -0.2617994 ffxiv/zon_z1/chr/glas/level/glas", new(15,
-                "ground 8.1 0.35 0.4 0.5 0 -3 3 3 0.8 0 0.8 0 1 0 5 4 3",
-                "photo 1.4 0.55 0.15 0.06 1.15 1.05 1 1 1 0 0 0 0.28 0 1",
-                (0, "Garden"), (90, "Windows"), (180, "Doors"))),
-            new("Eclipse", "0 0 0 0 ffxiv/zon_z1/chr/ecli/level/ecli", new(15,
-                "ground open 5 0.06 0.08 0.11 2 -1.967 2.8 -7.341 2.434 0 -0.652 0 2.52 0 6 4.6 3.2 0 -2.6 3.2 2.03 0.43 0 0.34 0 0.55 0 20 18 16",
-                "photo 2 0.55 0.12 0.05 1.06 1.1 1 1 1 0 0.0008 0.0025 0.24 0 1",
-                (0, "Eclipse"), (90, "Stones"), (180, "Dawn")) { Wide = true }),
-            new("Sun Court", "0 0 0 0 ffxiv/zon_z1/chr/sunc/level/sunc", new(15,
-                "ground water 5 0.35 0.28 0.44 sun -0.10385 0.1132 -0.98812 0.00785 0.97 1 0.52",
-                "photo 2.8 0.55 0 0.03 1.1 1.02 0.985 1 1.03 0 0 0 0.22 0 1",
-                (0, "Opening"), (342, "Sun"), (90, "Stair"), (180, "Shadow"), (270, "Desert")) { Wide = true, Low = true }),
-            new("Neon Rain", "0 0 0 0 ffxiv/zon_z1/chr/neon/level/neon", new(15,
-                "ground open 5 0.35 0.3 0.4 0 -1.835 3.4 2.621 0.41 0 0.287 0.209 0.343 -0.298 12 10.6 9.6 lens lamps 15",
-                "photo 1.8 0.55 0.2 0.055 1.07 1.06 1 1 1 0.002 0.004 0.009 0.24 0 1 4",
-                (0, "Street"), (90, "Noodle bar"), (180, "Tea bar"), (270, "Screen")) { Wide = true, Low = true })),
+        .. Shipped(ForPictures),
         new("Studio", "0 0 0 0 ffxiv/zon_z1/chr/room/level/room"),
         new("Stripes", "0 0 0 0 ffxiv/zon_z1/chr/bars/level/room"),
-        .. Shipped(
-            new("Salon", "0 0 0 0 ffxiv/zon_z1/chr/sal3/level/sal3"),
-            new("Lake", "0 0 0 0 ffxiv/zon_z1/chr/lake/level/lake")),
+        .. Shipped(new Scene("Salon", "0 0 0 0 ffxiv/zon_z1/chr/sal3/level/sal3")),
         new("Tuliyollal", "-33 0 4 -1.2 ex5/02_ykt_y6/twn/y6t1/level/y6t1"),
         new("New Gridania", "36.6 1.2 37.2 0.47 ffxiv/fst_f1/twn/f1t1/level/f1t1"),
         new("Urqopacha", "337.7 -159.3933 -407 0.6 ex5/02_ykt_y6/fld/y6f1/level/y6f1"),
@@ -92,8 +123,9 @@ static class Scenes
     /// <summary>The rooms that this copy can show.</summary>
     static IEnumerable<Scene> Shipped(params Scene[] rooms) => rooms.Where(r => Rooms.Here.Has(r.Name.ToLowerInvariant().Replace(' ', '-')));
 
-    public static Scene Restore(string name)
+    /// <param name="time">The time of day there. A place that doesn't have it is as usual.</param>
+    public static Scene Restore(string name, string time = "")
     {
-        return Places.FirstOrDefault(s => s.Name == name) ?? Default;
+        return (Places.FirstOrDefault(s => s.Name == name) ?? Default).At(time);
     }
 }

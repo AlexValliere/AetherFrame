@@ -601,6 +601,10 @@ public partial class Updates(string root, string address, string key, Version cu
         string? back = worked ? null : folders.Where(f => VersionIn(Path.Combine(f, "old")) is var v && v > new Version() && v < (current ?? This)).MaxBy(f => VersionIn(Path.Combine(f, "old")));
         foreach (string folder in folders.Where(f => f != back && !Waits(f)))
             for (int tries = 20; tries > 0 && !Delete(folder); tries--) Thread.Sleep(500);
+        // Going back needs only what was replaced. Where the old engine was gone already, Earlier knows that from the new one, so then that stays
+        if (back == null || !File.Exists(Path.Combine(back, "old", "runtime", "dinput8.dll"))) return;
+        try { Directory.Delete(Path.Combine(back, "new"), true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }      // gone by now, or the window of the update is still closing
     }
 
     /// <summary>Whether a newer version is ready in this folder and only waits for the studio to open.</summary>

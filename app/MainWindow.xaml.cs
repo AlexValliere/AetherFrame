@@ -32,6 +32,8 @@ public sealed class Saved
     public string EditedName { get; set; } = "";
     public int EditedVoice { get; set; }
     public string Place { get; set; } = "";
+    /// <summary>The time of day chosen last in a place that has several. The others go by the hour.</summary>
+    public string Time { get; set; } = "";
     public double Hour { get; set; } = 17;
     public bool Rays { get; set; } = true;
     public bool Light { get; set; } = true;
@@ -87,6 +89,16 @@ public sealed class Saved
         string bytes = LookBytes != "" ? LookBytes : Designs.FirstOrDefault(d => d.Name == DesignName)?.Look ?? "";     // earlier versions didn't write them
         if (Look == "" || bytes.Length != 52) return Appearance.Default;
         return looks.FirstOrDefault(l => Convert.ToHexString(l.Bytes) == bytes) ?? new(Look, Convert.FromHexString(bytes));
+    }
+
+    /// <summary>The place that was shown last, at its time of day. Up to 1.10 the Lake had no times, and other sides: from there one comes to its best side.</summary>
+    public Scene LastPlace()
+    {
+        var place = Scenes.Restore(Place, Time);
+        if (Time != "" || place.Set is not { } set || place.Times.Length == 0) return place;
+        Time = place.Time;
+        Resume = Resume == null ? null : Resume with { Turn = set.Behind[0].Turn };
+        return place;
     }
 
     static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
@@ -201,7 +213,7 @@ public partial class MainWindow : Window
         Outfits.ItemsSource = outfits;
         CollectionViewSource.GetDefaultView(outfits).Filter = o => Matches(((Outfit)o).Name, Find.Text);
         outfits.CollectionChanged += (_, _) => ShowWardrobe();
-        place = home = Scenes.Restore(saved.Place);
+        place = home = saved.LastPlace();
         var motions = new ListCollectionView(Lists.Motions);
         motions.GroupDescriptions.Add(new PropertyGroupDescription(nameof(Motion.Kind)));
         Motions.ItemsSource = motions;
@@ -282,8 +294,9 @@ public partial class MainWindow : Window
 
         Behind.Picked += value => Turn.Value = value;
 
-        Places.Picked += value => ChoosePlace(Scenes.Places[value]);
-        EveryPlace.Picked += value => { PlacesPanel.IsOpen = false; ChoosePlace(Scenes.Places[value]); };
+        Places.Picked += value => ChoosePlace(Scenes.Places[value].At(saved.Time));
+        EveryPlace.Picked += value => { PlacesPanel.IsOpen = false; ChoosePlace(Scenes.Places[value].At(saved.Time)); };
+        TimesOfDay.Picked += value => ChooseTime(place.At(place.Times[value].Name));
         Speed.ItemsSource = Speeds;
         Speed.DisplayMemberPath = nameof(Pace.Label);
     }
@@ -313,7 +326,6 @@ public partial class MainWindow : Window
         ready = true;
         Line.Broken = false;
         if (updates != null) TidyUpdates(mine);
-        engine.Send(FormattableString.Invariant($"time {Hour.Value}"));
         ShowSide(0, 0);
         OnTurn(); SendSkin();
         _ = Go(place, resume);
@@ -1052,7 +1064,7 @@ public partial class MainWindow : Window
 
     // ---- scene ----------------------------------------------------------------------
 
-    static readonly string[] Favourites = ["Winter Garden", "Eclipse", "Sun Court", "Neon Rain", "Lake", "Studio", "Salon", "New Gridania", "Tuliyollal", "Old Sharlayan", "Urqopacha", "Yak T'el", "Kozama'uka"];
+    static readonly string[] Favourites = ["Winter Garden", "Lake", "Eclipse", "Sun Court", "Neon Rain", "Studio", "Salon", "New Gridania", "Tuliyollal", "Old Sharlayan", "Urqopacha", "Yak T'el", "Kozama'uka"];
     bool pictured;              // the places' pictures are being read, or have been
 
     /// <summary>Six places in sight: the favourites, and where she is.</summary>
@@ -1064,7 +1076,12 @@ public partial class MainWindow : Window
         if (!six.SequenceEqual(sixth)) Places.Fill((sixth = six).Select(i => new Pick(i, Scenes.Places[i].Name)));
         Places.Value = EveryPlace.Value = now;
         foreach (int i in six) if (pictures.TryGetValue(i, out var picture)) Places.Give(i, picture);
-        (int Turn, string Name)[] behind = place.Name == "Lake" ? [(0, "Sunset"), (180, "Moon"), (270, "Tree")] : place.Set?.Behind ?? [];
+        // A place made for pictures has only one weather. The hour still moves the main light on the character there, unless the place has times of its own.
+        WeatherChoice.Visibility = place.Set == null ? Visibility.Visible : Visibility.Collapsed;
+        (HourChoice.Visibility, TimeChoice.Visibility) = place.Times.Length == 0 ? (Visibility.Visible, Visibility.Collapsed) : (Visibility.Collapsed, Visibility.Visible);
+        if (!place.Times.SequenceEqual(times)) TimesOfDay.Fill((times = place.Times).Select((t, i) => new Pick(i, t.Name)));       // only then: whoever chooses with the keys keeps their place
+        TimesOfDay.Value = Array.FindIndex(times, t => t.Name == place.Time);
+        (int Turn, string Name)[] behind = place.Set?.Behind ?? [];
         TurnName.Text = behind.Length > 0 ? "Behind the character" : "Light direction";
         Behind.Visibility = behind.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (behind.Length > 0) Behind.Fill(behind.Select(b => new Pick(b.Turn, b.Name)));
@@ -1073,6 +1090,7 @@ public partial class MainWindow : Window
     }
 
     List<int> sixth = [];
+    TimeOfDay[] times = [];     // that are in sight
     readonly Dictionary<int, System.Windows.Media.ImageSource> pictures = [];
 
     /// <summary>Reads the pictures of the places, those in sight first.</summary>
@@ -1100,9 +1118,22 @@ public partial class MainWindow : Window
         StayHere();
         bool another = home.Name != chosen.Name;
         (home, saved.Place, sky) = (chosen, chosen.Name, weather);
+        if (chosen.Time != "") saved.Time = chosen.Time;
         // It has a few good sides, begins with the best, and another angle of the light would show none of them. Undo brings back the angle that was there.
         if (quiet == 0 && chosen.Set is { } set && (another || set.Behind.All(b => b.Turn != (int)Math.Round(Turn.Value) % 360))) Turn.Value = set.Behind[0].Turn;
         _ = Go(chosen);
+        Save();
+        ShowState();
+    }
+
+    /// <summary>Someone chose a time of day. Only the light changes: the view, what is behind, the animation and where the character is stay.</summary>
+    void ChooseTime(Scene chosen, int weather = 0)
+    {
+        if (chosen == home) return;
+        var how = resume ?? returning?.How;      // the first start, or the way back from a check, goes on there
+        StayHere();
+        (home, saved.Time, sky) = (chosen, chosen.Time, weather);
+        _ = Go(chosen, how, stays: true);
         Save();
         ShowState();
     }
@@ -1133,7 +1164,8 @@ public partial class MainWindow : Window
     /// <param name="how">What to put back once she is there.</param>
     /// <param name="camera">From where she is seen there. Without one, nothing about that changes.</param>
     /// <param name="spot">Where she stands and faces, when that isn't where the place begins.</param>
-    async Task<bool> Go(Scene next, Resume? how = null, CameraPose? camera = null, string spot = "")
+    /// <param name="stays">It is the same place at another time of day, so that is where she is now.</param>
+    async Task<bool> Go(Scene next, Resume? how = null, CameraPose? camera = null, string spot = "", bool stays = false)
     {
         place = next;
         ShowPlace();
@@ -1141,7 +1173,14 @@ public partial class MainWindow : Window
         if (!ready) return false;
         int mine = ++going, start = starts;
         if (there) Message.Text = $"Loading {(next.Name is "Studio" or "Salon" or "Lake" or "Winter Garden" or "Eclipse" or "Sun Court" ? "the " : "")}{next.Name}…";
+        if (stays)
+        {
+            spot = await engine.Ask("where");
+            if (mine != going || start != starts || !ready) return false;       // of several quick choices only the last one loads
+            if (spot.StartsWith("error")) spot = "";
+        }
         if (next.Set is { } set) engine.Send(set.Ground);
+        SendHour();
         SendExtras();
         await engine.Ask("scene " + (spot == "" ? next.Place : $"{spot} {next.Place.Split(' ', 5)[4]}"));
         if (camera != null) engine.Send(camera.Command());
@@ -1161,7 +1200,8 @@ public partial class MainWindow : Window
             Send($"weather {first.Id}");
             if (away == null && next == home) Quietly(() => sky = first.Id, placePart);
         }
-        if (how?.Moment is { } moment)
+        // After another time of day a paused animation stays where it is, or where someone put it while the place was loading.
+        if ((stays && how == null ? paused ? Frame.Value / 30 : null : how?.Moment) is { } moment)
         {
             ShowPaused(true);
             Send(FormattableString.Invariant($"moment {moment} 80"));        // hair and cloth get time to follow
@@ -1185,9 +1225,12 @@ public partial class MainWindow : Window
     {
         saved.Hour = Hour.Value;
         HourLabel.Text = $"{(int)Hour.Value % 24}:{(int)(Hour.Value % 1 * 60):00}";
-        Send(FormattableString.Invariant($"time {Hour.Value}"));
+        SendHour();
         Track();
     }
+
+    /// <summary>The game's main light comes from where it is at this hour. A place with times of day has its own light for each, made for the hour of all pictures.</summary>
+    void SendHour() => Send(FormattableString.Invariant($"time {(place.Times.Length > 0 ? Scene.Noon : Hour.Value)}"));
 
     void OnTurn(object? sender = null, RoutedPropertyChangedEventArgs<double>? e = null)
     {

@@ -66,6 +66,8 @@ internal sealed class ThroughMap
     readonly IReadOnlyDictionary<string, int>? races;
     readonly bool[] worn;
     public string[] Worn { get; }
+    /// <inheritdoc cref="DrawnParts.Lacks"/>
+    public string Lacks(DrawnParts.Cloth cloth) => parts.Lacks(cloth);
 
     // The skin, with the double points at its seams made one.
     readonly List<Corner> corners = [];

@@ -572,7 +572,7 @@ internal sealed class Sight
 
     readonly FitMap map;
     readonly bool incomplete;
-    readonly string[] known;        // see-through or hidden parts aren't captured, so nothing can be said of them
+    readonly string[] known;        // glass and hidden parts aren't captured, so nothing can be said of them
     readonly bool found, nobody;
     /// <summary>The slots of those clothes that nobody sees here.</summary>
     public string[] Unseen { get; }

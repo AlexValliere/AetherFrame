@@ -22,14 +22,14 @@ static class Pictures
         Check jobs.json in <folder> before using a job. Waiting or skipped folders can still hold
         old pictures. --list-meshes leaves pictures alone.
 
-          --showcase [<place>]       pictures to show a finished outfit with: in the Winter Garden, under the Eclipse
-                                     with --showcase Eclipse, or in the Sun Court or Neon Rain with --showcase "Sun Court"
-                                     or "Neon Rain",
+          --showcase [<place>]       pictures to show a finished outfit with: in the Winter Garden, at the Lake with
+                                     --showcase Lake, under the Eclipse with --showcase Eclipse, or in the Sun Court
+                                     or Neon Rain with --showcase "Sun Court" or "Neon Rain",
                                      through a camera's lens, at twice the size, standing,
                                      from the front, half from each side, from the back, and closer.
-                                     The Eclipse has one more, from further away, with the whole ring. The Sun Court
-                                     and Neon Rain have that and one from near the ground, with the place twice, in its water.
-                                     --place, --moments, --views, --lens, --render-scale and --landscape still choose something else.
+                                     The Eclipse has one more, from further away, with the whole ring. The Lake, the Sun Court
+                                     and Neon Rain have that and one from near the ground.
+                                     --place, --time, --moments, --views, --lens, --render-scale and --landscape still choose something else.
           --design <name>            also wears a design saved in the studio
           --character <name>         a character from the studio's Character list, or a saved file, as in FFXIV_CHARA_07
           --faces <clan>...          head gear on every face in a clan, or "all". Try Raen, Keeper-f, Midlander-m-7.
@@ -117,6 +117,8 @@ static class Pictures
           --skin <name>              Smooth (default), Game, Glowing, Matte, Natural
           --hair <name>              Game (unless told otherwise), or Natural, Glossy, Washed, WashedShiny or WashedMatte to draw every hair
           --place <name>             a place from the studio's Place list (default Studio)
+          --time <time of day>       for the Lake: Morning, Day, Sunset (unless told otherwise), Evening or Night,
+                                     as in --showcase Lake --time Night. Other places have one light.
           --light <angle>            turns the light
           --light-steps <angles>...  hold each angle in the chosen place, e.g. -6 -3 0 3 6. Defaults to Real, Idle and front.
                                      Writes light-steps.html. Use instead of --light or --sweep.
@@ -180,7 +182,7 @@ static class Pictures
         ["light-steps"] = [], ["render-scale"] = ["1"], ["bones"] = [], ["comparison-masks"] = [], ["one-cloth"] = [],
         ["lens"] = [], ["landscape"] = [], ["regression"] = [], ["repeat"] = [], ["layers"] = [], ["before-layers"] = [], ["source"] = [], ["keep-fit"] = [], ["sweep"] = [], ["camera"] = [], ["frames"] = [], ["list-meshes"] = [], ["hide"] = [], ["before-hide"] = [],
         ["faces"] = [], ["bodies"] = [], ["full-body"] = [], ["head-only"] = [], ["hide-tail"] = [], ["before-options"] = [], ["only-set"] = [],
-        [""] = [], ["design"] = [], ["character"] = [], ["haircut"] = [], ["pose"] = [], ["wet"] = [], ["before"] = [], ["materials"] = ["Real"], ["skin"] = [Saved.DefaultSkin.ToString()], ["hair"] = ["Game"], ["place"] = [], ["light"] = ["0"], ["dyes"] = [], ["options"] = [],
+        [""] = [], ["design"] = [], ["character"] = [], ["haircut"] = [], ["pose"] = [], ["wet"] = [], ["before"] = [], ["materials"] = ["Real"], ["skin"] = [Saved.DefaultSkin.ToString()], ["hair"] = ["Game"], ["place"] = [], ["time"] = [], ["light"] = ["0"], ["dyes"] = [], ["options"] = [],
         ["moments"] = ["Idle", "On a chair", "On the ground", "Run 5", "Sprint 4", "Sprint 14"], ["views"] = [.. Sides.Select(s => s.Name)],
     };
 
@@ -602,6 +604,8 @@ static class Pictures
             if (Given[key].Length == 0) throw new ArgumentException($"Give --{key} at least one name.");
         foreach (string key in new[] { "skin", "hair" })
             if (Given[key].Length != 1) throw new ArgumentException($"Give --{key} one name.");
+        if (said.Contains("time") && Given["time"].Length != 1)
+            throw new ArgumentException("Give --time one time of day, as in --showcase Lake --time Night. For several, use --jobs with a line for each.");
         if (comparison != null && Given[""].Length < 2 && Given["design"].Length == 0)
             throw new ArgumentException("Give a package or --design for each capture with --compare-with, or just the folders to compare existing pictures.");
         if (Given["comparison-masks"].Length > 1) throw new ArgumentException("--comparison-masks takes no arguments.");
@@ -1086,7 +1090,28 @@ static class Pictures
         if (headings.Length > 0 && sessions.Any(s => HeadOnly(s.Name, s.Look)))
             throw new ArgumentException("\"with chest\" and \"with hips\" need a full body. Leave out --head-only or --faces, or use --full-body for a supported character.");
         int skin = (int)Enum.Parse<Skin>(Pick(Enum.GetNames<Skin>(), Given["skin"][0], n => n)), hair = (int)Enum.Parse<Hair>(Pick(Enum.GetNames<Hair>(), Given["hair"][0], n => n));
-        var place = Given["place"].Length == 0 ? Scenes.Default : Pick(Scenes.Places, Given["place"][0], s => s.Name);
+        IEnumerable<Scene> places = Scenes.Places;
+        if (Given["place"] is [var named, ..] && places.SelectMany(p => p.Times, (p, t) => (p.Name, Time: t.Name)).FirstOrDefault(p => named.EndsWith(p.Time, StringComparison.OrdinalIgnoreCase)) is { Time: { } wanted } at)
+            throw new ArgumentException($"{wanted} is a time of day. Use {(Given["showcase"].Length > 0 ? "--showcase" : "--place")} {at.Name} --time {wanted}.");
+        if (Given["place"].Length > 1)
+            throw new ArgumentException("Give --place one place. Put a name of several words in quotes, as in --place \"Winter Garden\". A time of day goes behind --time, as in --place Lake --time Night.");
+        var place = Given["place"].Length == 0 ? Scenes.Default : Pick(places, Given["place"][0], s => s.Name);
+        // Up to 1.10 these were the moon and the tree. Who showcases the Lake or names a time knows the new one.
+        if (place.Name == "Lake" && Given["time"].Length + Given["showcase"].Length == 0 && degrees is 180 or 270)
+            report(degrees == 180 ? "Note: The Lake is new. --light 180 has the woods behind the character now. For the moon, use --time Night --views \"front low\" without --light."
+                : "Note: The Lake is new. The tree is behind the character with --light 37 now.");
+        if (Given["time"] is [var time])
+        {
+            if (place.Times.Length > 0) place = place.At(Pick(place.Times, time, t => t.Name).Name);
+            else if (!job.Elsewhere)
+            {
+                if (Given["sweep"].Length > 0) throw new ArgumentException("--sweep uses the Stripes place, which has no times of day. Leave out --time.");
+                string[] with = [.. places.Where(p => p.Times.Length > 0).Select(p => p.Name)];
+                throw new ArgumentException($"{place.Name} has no times of day for --time. " + (with.Length == 0 ? "No place in this copy has." : $"Choose a place that has, as in --place {with[0]} --time {time}. These have: {string.Join(", ", with)}."));
+            }
+        }
+        // The same picture has the same inputs, whether its time was named or is the usual one
+        Given["time"] = place.Time == "" ? [] : [place.Time];
         double light = (lightSteps.Length > 0 ? lightSteps[0] % 360 : degrees) * Math.PI / 180;
         // A place made for pictures has one best side and one light. The character turns and the camera stays.
         string? Turn(PictureView view, double angleDegrees)
@@ -1208,7 +1233,7 @@ static class Pictures
         bool posed = Given["pose"].Length > 0 || tests?.Any(t => t.Case.Pose != null) == true;
         bool hat = versions.SelectMany(v => v.Outfits).Where(o => design?.Outfits.Any(d => d.Name == o.Name) != true).SelectMany(o => o.Dyes).Any(d => d.Piece is "Head" or "Earrings" or "Necklace");
         string[] floor = place.Set is { } set ? [set.Ground] : [];
-        string[] setup = ["eyes still", "rays 0", "photo off", .. floor, "time 12", $"skin {skin}", $"hair {hair}", "scene " + place.Place,
+        string[] setup = ["eyes still", "rays 0", "photo off", .. floor, $"time {Scene.Noon}", $"skin {skin}", $"hair {hair}", "scene " + place.Place,
             FormattableString.Invariant($"turn {light}"), wet?.Command ?? "wet off", PictureRate.Command(rate), Given["full-wait"].Length > 0 ? "wait full" : "wait ready"];
 
         static byte[] WithHair(byte[] person, int haircut)
@@ -1238,6 +1263,7 @@ static class Pictures
                 [.. sessions.Select(s => new PictureRun.Person(s.Name == "" ? who : s.Name, s.Name == "" ? from : "sample", Convert.ToHexString(s.Look)))],
                 place.Name, Width, Height, RenderScale);
             run.Rate = rate;
+            run.Time = place.Time == "" ? null : place.Time;
             if (suite == null)
             {
                 var inputs = new PictureInputs(machine, Width, Height, Given, withMasks);
@@ -1348,7 +1374,9 @@ static class Pictures
                 worst.Clear();
                 Ask("wait none");       // only the pose counts, not the picture
                 Ask("view " + RacePreview.FullView("0", GearTables.RaceCode(look)));      // goes along with her, in a dance too
-                movements = new(Checked(versions[0], false), [.. needs.SelectMany(n => n.Pieces).Distinct()], CameraPose.Read(Ask("camera")));
+                string[] leftOut = [.. needs.SelectMany(n => n.Pieces).Distinct()], gone = [.. leftOut.Select(p => GearTables.Parts[Array.IndexOf(GearTables.Names, p)])];
+                movements = new(Checked(versions[0], false), leftOut, CameraPose.Read(Ask("camera")),
+                    [.. gone.Select(DrawnParts.Cloth.LeftOut), .. worn.Clothes]);
                 string recording = Shot("through");
                 run.Claim(ThroughScan.FileName);
                 foreach (var m in moments)

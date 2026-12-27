@@ -39,6 +39,9 @@ internal sealed class PictureRun(string folder, string name, PictureNotes notes)
     public Package[] Before { get; private set; } = [];
     public Person[] Character { get; private set; } = [];
     public string Place { get; private set; } = "";
+    /// <summary>The time of day there, if the place has several.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Time { get; set; }
     public int Width { get; private set; }
     public int Height { get; private set; }
     public int RenderScale { get; private set; }

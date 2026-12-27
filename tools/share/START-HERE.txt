@@ -48,7 +48,7 @@ there is a newer one. Click it to see what is new. If you then click Update now,
 AetherFrame downloads the new version, closes and opens again, and the
 character comes back with the same pose, light and view.
 Your outfits, saved looks and settings stay. Most updates are small, but one
-with a new place, such as the Winter Garden, is about 100 MB. Looking for a
+with a new place is 100 MB or more, 400 MB for the Lake. Looking for a
 newer version sends nothing about you or your outfits.
 
 If the game engine doesn't start after an update, the studio offers to go back to
@@ -75,16 +75,19 @@ agent should ask you before it updates. These commands are for that.
 For beautiful pictures, choose the Winter Garden, the Eclipse, the Sun Court,
 Neon Rain, the Lake or the Salon under Scene. In all but the Salon you also
 choose what is behind the character, such as the long garden, the eclipse, the
-neon street or the moon. The first four are seen through a camera's lens, which you can
-turn off under Scene. The shadow on their floors needs a graphics card with ray
-tracing. With pictures.cmd, add --place Lake.
+neon street or the cherry tree. The Lake has a Time of day as well: Morning,
+Day, Sunset, Evening or Night. These five are seen through a camera's lens,
+which you can turn off under Scene. The shadow on their floors needs a graphics
+card with ray tracing. With pictures.cmd, add --place Lake --time Night.
 When an outfit is finished, --showcase takes the pictures for its release, in
-the Winter Garden, under the Eclipse, in the Sun Court or in Neon Rain:
+the Winter Garden, under the Eclipse, in the Sun Court, in Neon Rain or at the
+Lake:
 
   pictures.cmd "release" "my-outfit.pmp" --showcase
   pictures.cmd "release" "my-outfit.pmp" --showcase Eclipse
   pictures.cmd "release" "my-outfit.pmp" --showcase "Sun Court"
   pictures.cmd "release" "my-outfit.pmp" --showcase "Neon Rain"
+  pictures.cmd "release" "my-outfit.pmp" --showcase Lake --time Night
 
 Smooth surface, under Check fit, runs stripes over an outfit to show dents.
 The Salon, New Gridania and the benchmark's own places are under All places.

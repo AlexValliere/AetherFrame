@@ -155,7 +155,7 @@ internal sealed class GapOverlay(string subject, string moment, string version, 
         {
             Width = image.PixelWidth, Height = image.PixelHeight, Mode = "Gaps", Moment = moment, photo.Time.Motion, photo.Time.Frame, photo.Camera,
             Method = "Enclosed body skin of at least 1 mm² in projection, with the hidden backs of the skin. InsideMm2 is their part of AreaMm2: the engine leaves them out, so one looks inside the arm or leg there. More than half was covered by similarly facing worn cloth within 15 mm along the resting skin normal. Places are grouped within 30 mm at rest or where they show the same skin.",
-            Limits = "Places to inspect. Opaque triangles before texture cutouts. See-through cloth, missing skin, scenery and holes to the background are not measured. Meshes bordering more than 10 openings in one view are excluded, including slits beside them.",
+            Limits = "Places to inspect. Triangles before texture cutouts, with lace and other see-through cloth taken for solid. Glass, missing skin, scenery and holes to the background are not measured. Meshes bordering more than 10 openings in one view are excluded, including slits beside them.",
             Units = "X and Y in pixels from the upper left of each view. RestMm in model axes. PosedMm in the recording camera's axes. AllRound uses its named recording, 1 mm per pixel, and angles in degrees as in --views.",
             Pixels = pixels, AreaMm2 = pixels == null ? (double?)null : view.Patches.Sum(p => p.AreaMm2),
             InsideMm2 = pixels == null ? (double?)null : view.Patches.Sum(p => p.InsideMm2),
