@@ -40,6 +40,10 @@ static Picture make(ID3D11Device *device, u32 width, u32 height, DXGI_FORMAT for
 
 struct Numbers { float size[2], height, half, middle[3], shadow, taps, lit, open, water, sun[4], focus, band, disc, most, deck, bends, unused[2], glass[4]; };       // as in ground.hlsl
 static constexpr float SUN = 3;                     // the kind of light that light.hlsl takes for the sun
+float front(std::array<float, 3> camera) {
+    std::lock_guard l(g_lock); if (!g_lights.lights || g_lights.light[g_lights.lights - 1].fade != SUN) return -1;
+    auto &way = g_lights.light[g_lights.lights - 1].direction; return camera[0] * way[0] + camera[1] * way[1] + camera[2] * way[2];
+}
 
 // Scenery with light of its own.
 static struct { ComPtr<ID3D11Texture2D> all; ComPtr<ID3D11RenderTargetView> target; ComPtr<ID3D11ShaderResourceView> read; UINT width = 0, height = 0; bool used = false; } g_wide;

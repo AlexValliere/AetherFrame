@@ -346,7 +346,7 @@ static u64 cameraUpdate(u8 *lobby, u64 a, u64 b, u64 c) {
     float sharp = beside.x * beside.x + beside.z * beside.z < .36f ? g_shown.distance : std::max(.2f, g_shown.distance - dot(middle, back)), deep = 0;
     for (int one : {HEAD, HIPS, pose::find("j_asi_d_l"), pose::find("j_asi_d_r")}) if (one >= 0) if (Vec p = bone(one); p.y != 0)       // seen from above, the feet are further away than the head
         deep = std::max(deep, fabsf(g_shown.distance - dot(p + Vec{0, raised(), 0} - aim(), back) - sharp));
-    photo::focus(sharp, g_shown.lens, deep + .3f);
+    photo::focus(sharp, g_shown.lens, deep + .3f, ground::front({back.x, back.y, back.z}));
     field<u64>(camera, 0x38) |= 2;
     camera[0xEC] |= 1;
     if (u8 *render = field<u8 *>(camera, 0xE0)) {

@@ -27,6 +27,7 @@ void left();                     // the place is no longer there
 void standing(float x, float y, float z);        // where the character stands
 float now();                     // the time for what moves in a place, in seconds. It stands still while a picture is made, as edges are smoothed over several frames
 ID3D11Buffer *clock(ID3D11Device *device, ID3D11DeviceContext *context);      // the same for shaders. Then which of the place's times of day it is, 1 while a picture is made, and from the fifth number the lens as in photo.hlsl
+float front(std::array<float, 3> camera);        // how much a place's sun or moon is behind a camera that stands this way from the character: 1 right behind it, -1 right before it, or none there
 std::optional<float> lamps();    // the light on the character goes with the camera: it is as it should be when the camera is at this angle around the character, in radians
 ID3D11ShaderResourceView *around(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11ShaderResourceView *from, float which, float turn);       // what glossy clothes show of the place, turned by so much. Null: not possible
 struct Glass { float plane[4], tint[3]; };       // the points n.p = d, with n away from the room, and how much of each colour comes back

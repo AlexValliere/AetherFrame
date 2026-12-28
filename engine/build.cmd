@@ -20,7 +20,7 @@ for %%s in (cs:pose cs:bounds vs:mark vs:thread vs:under vs:whole gs:body gs:sol
 )
 dxc /nologo /T cs_6_5 /E ground /O3 /Vn g_floor /Fh ..\build\engine\floor.hlsl.h light.hlsl || exit /b 1
 type nul > ..\build\engine\photo.hlsl.h
-for %%s in (cs:light cs:widest cs:lens cs:fewer cs:together cs:smaller cs:larger vs:whole ps:finish) do for /f "tokens=1,2 delims=:" %%a in ("%%s") do (
+for %%s in (cs:light cs:widest cs:lens cs:fewer cs:together cs:smaller cs:larger cs:held vs:whole ps:finish) do for /f "tokens=1,2 delims=:" %%a in ("%%s") do (
   fxc /nologo /T %%a_5_0 /E %%b /O3 /Vn photo_%%b /Fh ..\build\engine\part.h photo.hlsl >nul || exit /b 1
   type ..\build\engine\part.h >> ..\build\engine\photo.hlsl.h
 )

@@ -31,7 +31,7 @@ public sealed record PhotoSet(double Front, string Ground, string Photo, params 
     public bool Wide { get; init; }
     /// <summary>And one from near the ground, where the floor shows it a second time.</summary>
     public bool Low { get; init; }
-    /// <summary>What the engine is told in place of Photo while the lens is off. A number after it keeps the colour of a sky that would be all white.</summary>
+    /// <summary>What the engine is told in place of Photo while the lens is off. The first number after it keeps the colour of a sky that would be all white. The second is how many times as bright the game may make the picture while the sun or the moon is behind the camera, or the character would be burnt out.</summary>
     public string Plain { get; init; } = "photo off";
 
     /// <summary>How far everything has to turn, in degrees, so that a camera at this angle has the best side behind the character and the light beside itself.</summary>
@@ -80,11 +80,11 @@ static class Scenes
             (0, "Garden"), (90, "Windows"), (180, "Doors"))),
         new Scene("Lake", "") { Times =
         [
-            Lake("Morning", "mer0", "ground pool 0.24 0 0.35 0.35 0.35 sun 0.05162 0.165 -0.9849 0.01047 1.649 0.9594 0.48", "photo 2 0.55 -0.45 0.05 1.07 1.05 1 1 1 0 0 0 0.24 0 1", "photo off 0.5"),
+            Lake("Morning", "mer0", "ground pool 0.24 0 0.35 0.35 0.35 sun 0.05162 0.165 -0.9849 0.01047 1.649 0.9594 0.48", "photo 2 0.55 -0.45 0.05 1.07 1.05 1 1 1 0 0 0 0.24 0 1", "photo off 0.5 0.62"),
             Lake("Day", "mer1", "ground pool 0.24 1 0.35 0.35 0.35 sun -0.4199 0.7314 0.5374 0.006981 2.065 1.024 0.4062", "photo 2 0.55 0.1 0.05 1.07 1.05 1 1 1 0 0 0 0.24 0 1"),
             Lake("Sunset", "mer2", "ground pool 0.24 2 0.35 0.35 0.35 sun -0.3892 0.08716 -0.917 0.008727 1.826 0.8977 0.3324", "photo 2 0.55 0.1 0.05 1.07 1.05 1 1 1 0 0 0 0.24 0 1"),
             Lake("Evening", "mer3", "ground pool 0.24 3 0.35 0.35 0.35", "photo 2 0.55 0.25 0.05 1.07 1.05 1 1 1 0 0 0 0.24 0 1"),
-            Lake("Night", "mer4", "ground pool 0.24 4 0.35 0.35 0.35 sun -0.06512 0.3584 -0.9313 0.008727 1.308 1.06 0.6595", "photo 2 0.55 0.35 0.05 1.07 1.05 1 1 1 0 0 0 0.24 0 1"),
+            Lake("Night", "mer4", "ground pool 0.24 4 0.35 0.35 0.35 sun -0.06512 0.3584 -0.9313 0.008727 1.308 1.06 0.6595", "photo 2 0.55 0.35 0.05 1.07 1.05 1 1 1 0 0 0 0.24 0 1", "photo off 0 1.4"),
         ] }.At("Sunset"),
         new("Eclipse", "0 0 0 0 ffxiv/zon_z1/chr/ecli/level/ecli", new(15,
             "ground open 5 0.06 0.08 0.11 2 -1.967 2.8 -7.341 2.434 0 -0.652 0 2.52 0 6 4.6 3.2 0 -2.6 3.2 2.03 0.43 0 0.34 0 0.55 0 20 18 16",

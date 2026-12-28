@@ -950,6 +950,10 @@ template <class Draw> static void onDraw(ID3D11DeviceContext *context, UINT coun
             photo::looking(context, camera.Get(), common.Get(), depth.Get());
             g_looked = true;
         }
+    } else if (pixel.last == 3) if (auto *lower = photo::held(g_device, context)) {
+        ComPtr<ID3D11ShaderResourceView> own; context->PSGetShaderResources(1, 1, &own);
+        context->PSSetShaderResources(1, 1, &lower); draw(); context->PSSetShaderResources(1, 1, own.GetAddressOf());
+        return;
     }
     if ((g_rays & PLACE) && indexed) keepModel(context, vertex, pixel, *indexed);
     if (drawWide(pixel, draw)) return;

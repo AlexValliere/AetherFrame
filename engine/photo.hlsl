@@ -4,6 +4,7 @@
 //   lens     depth of field: every point spreads over its own disc
 //   fewer, together    in a large picture, what is far out of focus gets its discs in one with fewer points
 //   smaller, larger    the glow around bright things, from seven smaller and smaller pictures
+//   held     without the lens: the game's own exposure, but no higher than a place wants it
 //   finish   rain, exposure, the film's curve, colours, darker corners and grain
 cbuffer Numbers : register(b0) {
     float2 Size, Small; float Focus, Band, Aperture, Most;      // Size: of the picture. Small: of what this step writes. Focus: metres to the character. Band: how far before and behind them all stays sharp. Aperture: the blur's radius far away, in points. Most: the largest
@@ -14,6 +15,7 @@ cbuffer Camera : register(b1) { row_major float3x4 View, InvView; row_major floa
 cbuffer ToneMap : register(b2) { float4 Tone[2]; }                 // the game's, as its own shader has them here
 cbuffer Common : register(b3) { float4 Stored; }                // what the game's pictures are multiplied by to read them: the second number
 cbuffer Place : register(b4) { float4 Target, Viewport, Misc, Misc2; }                         // the game stores the square root of light, times the last one's first number
+cbuffer Held : register(b5) { float Highest, Front; }            // how many times as bright the game may make the picture, and how much of that counts: 1 with the sun or moon behind the camera
 Texture2D<float4> In : register(t0), More : register(t1);
 Texture2D<float> Depth : register(t2);
 Texture2D<float4> Curve : register(t3);                         // the game's own exposure
@@ -138,6 +140,10 @@ float3 wild(float3 c) { return c / max(1 - max(c.r, max(c.g, c.b)), .004); }
     for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) sum += In.SampleLevel(Smooth, uv + float2(x, y) * d, 0).rgb * (2 - abs(x)) * (2 - abs(y)) / 16;
     Out[p] = float4(sum * .85 + More[p].rgb, 1);
 }
+
+// The game makes a dark picture brighter, by what all of it shows. A camera with the sun or the moon behind it sees the dark side of a place, and all of that light on the character,
+// who would be burnt out. In is the game's own exposure from dark to bright: how many times as bright each becomes.
+[numthreads(64, 1, 1)] void held(uint2 p : SV_DispatchThreadID) { float4 c = In[p]; Out[p] = float4(c.rgb * pow(min(1, Highest / max(In[uint2(0, 0)].r, 1e-3)), Front), c.a); }
 
 float4 whole(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? -3 : 1, 0, 1); }
 

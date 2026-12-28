@@ -23,7 +23,7 @@ struct Look {                                   // what the command sends, in th
     float exposure = 0, glow = .05f, contrast = 1, saturation = 1.05f, tint[3]{1, 1, 1}, lift[3]{}, corners = .25f, grain = 0, own = 0, rain = 0;
 };
 static std::mutex g_lock; static Look g_look;
-static std::atomic<float> g_focus = 3, g_lens = .7f, g_deep = .3f;
+static std::atomic<float> g_focus = 3, g_lens = .7f, g_deep = .3f, g_front = -1, g_highest;
 
 struct Numbers {                                // as in photo.hlsl
     float size[2], small_[2], focus, band, aperture, most, exposure, glow, contrast, saturation, tint[3], corners, lift[3], grain, spread, frame, own, stage, taps, first, rain, time;
@@ -49,7 +49,7 @@ static Lens through(const Look &look, float points) {
 }
 Lens lens(float points) { if (!active) return {}; std::lock_guard l(g_lock); return through(g_look, points); }
 
-void focus(float distance, float lens, float deep) { g_focus = distance; g_lens = lens; g_deep = deep; }
+void focus(float distance, float lens, float deep, float front) { g_focus = distance; g_lens = lens; g_deep = deep; g_front = front; }
 
 // The pictures are large: they go when the finish has been off for a while.
 void frame() {
@@ -186,12 +186,37 @@ bool finish(ID3D11Device *device, ID3D11DeviceContext *context) {
     return true;
 }
 
-// photo off [<how bright a place's own light can be before it bends towards white, from 0.05 to 1>] | photo <f-number, 0 for no blur> <metres that stay sharp> <exposure in stops> <glow> <contrast> <saturation> <tint: r g b> <lift of the shadows: r g b> <darker corners> <grain> <1 to leave the game's own exposure out> [<rain>]
+// The game's shader finds how many times as bright each brightness becomes in a picture of one row. This makes a lower one, see held in photo.hlsl. From the side the light still
+// leaves much of the character dark, so there it begins, and it is all there when the light comes from behind the camera.
+ID3D11ShaderResourceView *held(ID3D11Device *device, ID3D11DeviceContext *context) {
+    static ComPtr<ID3D11DeviceContext> apart; static ComPtr<ID3D11ComputeShader> shader; static ComPtr<ID3D11Buffer> numbers; static Picture own;
+    float highest = g_highest, share = std::clamp(g_front / .6f, 0.f, 1.f); share *= share * (3 - 2 * share);
+    if (!highest || !share) return nullptr;
+    ComPtr<ID3D11ShaderResourceView> in; context->PSGetShaderResources(1, 1, &in); if (!in) return nullptr;
+    ComPtr<ID3D11Resource> all; in->GetResource(&all); ComPtr<ID3D11Texture2D> picture; if (FAILED(all.As(&picture))) return nullptr;
+    D3D11_TEXTURE2D_DESC d; picture->GetDesc(&d);
+    if (!apart) {
+        device->CreateDeferredContext(0, &apart); device->CreateComputeShader(photo_held, sizeof photo_held, nullptr, &shader);
+        D3D11_BUFFER_DESC b{16, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE}; device->CreateBuffer(&b, nullptr, &numbers);
+    }
+    if (own.width != d.Width || own.height != d.Height) own = make(device, d.Width, d.Height, DXGI_FORMAT_R16G16B16A16_FLOAT);
+    if (!apart || !shader || !numbers || !own.read || !own.write) { own = {}; return nullptr; }
+    D3D11_MAPPED_SUBRESOURCE m; if (FAILED(apart->Map(numbers.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return nullptr;
+    float sent[4]{highest, share}; memcpy(m.pData, sent, sizeof sent); apart->Unmap(numbers.Get(), 0);
+    apart->CSSetShader(shader.Get(), nullptr, 0); apart->CSSetConstantBuffers(5, 1, numbers.GetAddressOf()); apart->CSSetShaderResources(0, 1, in.GetAddressOf());
+    apart->CSSetUnorderedAccessViews(0, 1, own.write.GetAddressOf(), nullptr); apart->Dispatch((d.Width + 63) / 64, d.Height, 1);
+    ComPtr<ID3D11CommandList> commands; if (FAILED(apart->FinishCommandList(FALSE, &commands))) return nullptr;
+    context->ExecuteCommandList(commands.Get(), TRUE);
+    return own.read.Get();
+}
+
+// photo off [<how bright a place's own light can be before it bends towards white, from 0.05 to 1, or 0 for no bend> [<how many times as bright the game may make the picture while the sun or the moon is behind the camera, from 0.1 to 10>]] | photo <f-number, 0 for no blur> <metres that stay sharp> <exposure in stops> <glow> <contrast> <saturation> <tint: r g b> <lift of the shadows: r g b> <darker corners> <grain> <1 to leave the game's own exposure out> [<rain>]
 std::string command(std::istream &in) {
     std::string first; in >> first;
     if (first == "off") {
-        float from = 0; if (in >> std::ws; !in.eof() && (!(in >> from) || !(from >= .05f && from <= 1))) return "error invalid photo";
-        bends = from; active = false; return "ok";
+        float from = 0, highest = 0; if (in >> std::ws; !in.eof() && (!(in >> from) || from && !(from >= .05f && from <= 1))) return "error invalid photo";
+        if (in >> std::ws; !in.eof() && (!(in >> highest) || !(highest >= .1f && highest <= 10))) return "error invalid photo";
+        bends = from; g_highest = highest; active = false; return "ok";
     }
     Look look; char *end; look.stop = strtof(first.c_str(), &end);
     float *more[] = {&look.band, &look.exposure, &look.glow, &look.contrast, &look.saturation, look.tint, look.tint + 1, look.tint + 2, look.lift, look.lift + 1, look.lift + 2, &look.corners, &look.grain, &look.own};
