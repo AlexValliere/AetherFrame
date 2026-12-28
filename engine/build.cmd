@@ -14,7 +14,7 @@ fxc /nologo /T vs_5_0 /E bindPosition /O3 /Vn g_bindPosition /Fh ..\build\engine
 fxc /nologo /T ps_5_0 /E keep /O3 /Vn g_skinKeep /Fh ..\build\engine\skin_keep.h skin_detail.hlsl >nul || exit /b 1
 for /L %%i in (0,1,1) do fxc /nologo /T ps_5_0 /O3 /D FACE=%%i /Vn g_skinDetail%%i /Fh ..\build\engine\skin_detail%%i.h skin_detail.hlsl >nul || exit /b 1
 type nul > ..\build\engine\hair.hlsl.h
-for %%s in (cs:pose cs:bounds vs:mark vs:thread vs:under vs:whole gs:body gs:solid ps:shade ps:colour ps:below ps:dark ps:plain ps:before ps:blend) do for /f "tokens=1,2 delims=:" %%a in ("%%s") do (
+for %%s in (cs:pose cs:bounds vs:mark vs:thread vs:under vs:whole gs:body gs:solid ps:shade ps:colour ps:below ps:dark ps:plain ps:before ps:blend ps:full) do for /f "tokens=1,2 delims=:" %%a in ("%%s") do (
   fxc /nologo /T %%a_5_0 /E %%b /O3 /Vn hair_%%b /Fh ..\build\engine\part.h hair.hlsl >nul || exit /b 1
   type ..\build\engine\part.h >> ..\build\engine\hair.hlsl.h
 )

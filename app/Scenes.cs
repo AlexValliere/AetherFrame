@@ -22,7 +22,7 @@ public sealed record TimeOfDay(string Name, string Place, PhotoSet Set);
 
 /// <summary>What a place made for pictures asks of the engine. Its own light is all found beforehand, it has one best side, and a lens and film finish the picture.</summary>
 /// <param name="Front">From this angle, in degrees, the best side is behind the character.</param>
-/// <param name="Ground">How the character darkens the polished floor.</param>
+/// <param name="Ground">How the character darkens the polished floor, and the mirror on the wall if there is one.</param>
 /// <param name="Photo">The lens and the film.</param>
 /// <param name="Behind">What can be behind the character, and how far everything is turned for it.</param>
 public sealed record PhotoSet(double Front, string Ground, string Photo, params (int Turn, string Name)[] Behind)
@@ -36,14 +36,18 @@ public sealed record PhotoSet(double Front, string Ground, string Photo, params 
     public double Facing(double angle) => Front - angle;
 
     // Measured in the Winter Garden from 1.3 to 11.8 million dots: 1.27 GB and 0.72 GB more for each million. The lens and the polished
-    // floor need pictures of their own. Windows and other programs keep a part of the card, too.
-    const double Base = 1270, PerMillion = 724, Others = 2900;
+    // floor need pictures of their own. A mirror on a wall needs more of them: measured in the Golden Gallery at 1.3 and 5.2 million dots.
+    // Windows and other programs keep a part of the card, too.
+    (double Base, double PerMillion) Memory => Ground.Contains(" glass ") ? (1900, 1180) : (1270, 724);
+    const double Others = 2900;
     /// <summary>The graphics memory in MB that pictures of so many dots need here, without other programs.</summary>
-    public static double Needs(long dots) => Base + PerMillion * dots / 1e6;
+    public double Needs(long dots) => Memory.Base + Memory.PerMillion * dots / 1e6;
 
-    /// <summary>More dots than this don't fit on this graphics card. With 21 million the engine closed on a card with 16 GB.</summary>
-    public static int MostDots { get; } = Most(Card());
-    internal static int Most(double memory) => (int)Math.Clamp((memory == 0 ? 8192 - Others - Base : memory - Others - Base) / PerMillion * 1e6, 1_000_000, 15_000_000);
+    /// <summary>More dots than this don't fit on this graphics card. With 21 million in the Winter Garden the engine closed on a card with 16 GB.</summary>
+    public int MostDots => Most(OnCard);
+    internal int Most(double memory) => (int)Math.Clamp(((memory == 0 ? 8192 : memory) - Others - Memory.Base) / Memory.PerMillion * 1e6, 1_000_000, 15_000_000);
+
+    static readonly double OnCard = Card();
 
     /// <summary>The memory of the largest graphics card in MB, or 0 when Windows doesn't say.</summary>
     static double Card()
@@ -92,11 +96,23 @@ static class Scenes
             "ground open 5 0.35 0.3 0.4 0 -1.835 3.4 2.621 0.41 0 0.287 0.209 0.343 -0.298 12 10.6 9.6 lens lamps 15",
             "photo 1.8 0.55 0.2 0.055 1.07 1.06 1 1 1 0.002 0.004 0.009 0.24 0 1 4",
             (0, "Street"), (90, "Noodle bar"), (180, "Tea bar"), (270, "Screen")) { Wide = true, Low = true }),
+        new Scene("Golden Gallery", "") { Times =
+        [
+            Gallery("Morning", "gal0", "ground tiled 1.6971 0.4 0.37 0.33 time 0 glass 1 0 0 3.76 0.93 0.95 0.92 lamps -8 sun -0.8205 0.2756 0.5008 0.008727 0.9838 1.008 0.9791", "photo 2.8 0.55 0.1 0.05 1.07 1.05 1 1 1 0 0 0 0.24 0 1"),
+            Gallery("Day", "gal1", "ground tiled 1.6971 0.4 0.37 0.33 time 1 glass 1 0 0 3.76 0.93 0.95 0.92 lamps -8 sun -0.6617 0.7314 -0.165 0.006981 1.005 1.014 0.8919", "photo 2.8 0.55 0 0.05 1.07 1.05 1 1 1 0 0 0 0.24 0 1"),
+            Gallery("Sunset", "gal2", "ground tiled 1.6971 0.4 0.37 0.33 time 2 glass 1 0 0 3.76 0.93 0.95 0.92 lamps -8 sun -0.8333 0.2164 -0.5087 0.008727 0.9508 1.024 1.085", "photo 2.8 0.55 0.1 0.05 1.07 1.05 1 1 1 0 0 0 0.24 0 1"),
+            Gallery("Evening", "gal3", "ground tiled 1.6971 0.4 0.37 0.33 time 3 glass 1 0 0 3.76 0.93 0.95 0.92 1 1.3 4.35 -7.2 0.5412 -0 0.09773 -0.04994 0.4728 0.2766 6.074 5.618 5.011 1 1.3 4.35 7.2 -0.5412 0 0.09773 -0.04994 0.4728 -0.2766 6.074 5.618 5.011 1 -3.5 4.35 -7.2 0.4947 0 -0.2405 0.1148 0.4833 0.2362 6.074 5.618 5.011 1 -3.5 4.35 7.2 -0.4947 0 -0.2405 0.1148 0.4833 -0.2362 6.074 5.618 5.011 lamps -8", "photo 2.8 0.55 0.1 0.05 1.07 1.05 1 1 1 0 0 0 0.24 0 1"),
+            Gallery("Night", "gal4", "ground tiled 1.6971 0.4 0.37 0.33 time 4 glass 1 0 0 3.76 0.93 0.95 0.92 1 1.3 4.35 -7.2 0.5412 -0 0.09773 -0.04994 0.4728 0.2766 6.074 5.618 5.011 1 1.3 4.35 7.2 -0.5412 0 0.09773 -0.04994 0.4728 -0.2766 6.074 5.618 5.011 1 -3.5 4.35 -7.2 0.4947 0 -0.2405 0.1148 0.4833 0.2362 6.074 5.618 5.011 1 -3.5 4.35 7.2 -0.4947 0 -0.2405 0.1148 0.4833 -0.2362 6.074 5.618 5.011 lamps -8 sun -0.8008 0.454 -0.3906 0.008727 0.4986 1.086 3.141", "photo 2.8 0.55 0.1 0.05 1.07 1.05 1 1 1 0 0 0 0.24 0 1"),
+        ] }.At("Sunset"),
     ];
 
     /// <summary>The Lake at one time of day. Only the light differs. The character stands on a jetty, 0.24 m over the water.</summary>
     static TimeOfDay Lake(string time, string level, string ground, string photo) => new(time, $"0 0.24 0 0 ffxiv/zon_z1/chr/{level}/level/{level}",
         new(15, ground, photo, (0, "Lake"), (37, "Tree"), (292, "Island"), (180, "Woods")) { Wide = true, Low = true });
+
+    /// <summary>The Golden Gallery at one time of day. Only the light differs.</summary>
+    static TimeOfDay Gallery(string time, string level, string ground, string photo) => new(time, $"0 0 0 -0.1919862 ffxiv/zon_z1/chr/{level}/level/{level}",
+        new(15, ground, photo, (0, "Gallery"), (80, "Windows"), (180, "Doors"), (250, "Mirrors")) { Wide = true, Low = true });
 
     /// <summary>Position, facing and level of each place. The heights are measured to the ground one sees. What the game takes for solid is 32 mm higher in Yak T'el and 10 mm in the Dark ruins.</summary>
     public static readonly Scene[] Places =

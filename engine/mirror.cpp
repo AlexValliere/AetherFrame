@@ -1,8 +1,12 @@
-// Mirrors the character in still water, from every side.
+// Mirrors the character in still water and in a wall mirror, from every side.
 //
 // Each step the game takes to draw the character is repeated with pictures of its own and with the camera under the water.
 // That camera sees the reflection flipped left to right, and the water's shader flips it back.
 // This runs while there is water whose shader has a picture named "Mirror".
+//
+// A place can have a mirror on its wall, too (ground.cpp). Its scenery is there a second time behind that wall, and the character is added here: the same
+// steps are repeated once more with the camera behind the wall, and what comes out is put into the game's picture as if it stood there, see settle().
+// A polished floor in that mirror shows the character as well: for that the camera is behind the wall and under the floor.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -35,6 +39,7 @@ using u8 = uint8_t; using u32 = uint32_t;
 static ID3D11Device *g_device;
 static ID3D11DeviceContext *g_context;
 static int g_water;                             // frames left to run since the water was last seen
+static std::optional<ground::Glass> g_glass;    // the mirror on the place's wall
 static int g_polished;                          // and since a place with a polished floor was. The character's shadow on that is always traced: it has no other
 int g_rays;                                     // what to trace on the character
 enum { REFLECTIONS = 1, LIGHTING = 2, PLACE = 4, EVERYWHERE = 8, SHARP = 16 };      // PLACE: rays also meet the place around the character. EVERYWHERE: they find the place's shadows on the place too, not only on her. SHARP: the place's shadows are as from a narrow sun
@@ -50,7 +55,7 @@ static constexpr std::string_view NAMES[USES] = {"g_CameraParameter", "g_JointMa
                                                  "g_AmbientParam", "g_SamplerGBuffer.T", "g_SamplerGBuffer1", "g_SamplerSubsurfaceKernel", "g_SamplerShadow.", "g_SamplerReflectionArray", "g_SamplerAttenuation", "g_SamplerTable", "g_ShaderTypeParameter", "g_SamplerLightDiffuse", "g_SamplerOmniShadowDynamic",
                                                  "g_CustomizeParameter", "g_SamplerDiffuse", "g_SamplerDecal", "g_SamplerNormal", "g_SamplerMask", "g_SamplerSphereMap", "g_SamplerTileOrb",
                                                  "g_SamplerOmniShadowStatic", "g_InstanceData", "g_InstancingData", "g_SamplerColorMap0", "g_MaterialParameter", "g_WavingParam", "Glossy", "Ground", "Floor", "Wide", "Reach", "g_CommonParameter"};      // from g_InstanceData: a model of the place, standing once or many times, its colours, what its surface is like, and how the wind bends it. The next three: a polished floor, see ground.cpp. Wide: scenery with light of its own, brighter than white. Reach: how far away what a lake shows is
-static constexpr GUID SLOTS{0xae7e4f4a, 1, 1, {}}, TWIN{0xae7e4f4a, 2, 1, {}};
+static constexpr GUID SLOTS{0xae7e4f4a, 1, 1, {}};
 struct Slots { u8 of[USES]; u8 placed, skin, last; }; // placed: a vertex shader that puts scenery or characters in front of the camera. skin: as in skin.cpp. last: 3 for the shader that maps all light to the screen's range
 static constexpr u8 NONE = 255;
 
@@ -124,7 +129,7 @@ using Map = HRESULT(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, ID3D11Resource *
 static Map g_map;
 static HRESULT STDMETHODCALLTYPE map(ID3D11DeviceContext *context, ID3D11Resource *resource, UINT part, D3D11_MAP kind, UINT flags, D3D11_MAPPED_SUBRESOURCE *out) {
     HRESULT result = g_map(context, resource, part, kind, flags, out);
-    bool all = g_water || g_rays || g_hair;
+    bool all = g_water || g_rays || g_hair || g_glass;
     if ((!all && !salon::active) || context != g_context || kind != D3D11_MAP_WRITE_DISCARD || FAILED(result)) return result;
     D3D11_RESOURCE_DIMENSION dimension; resource->GetType(&dimension);
     if (dimension != D3D11_RESOURCE_DIMENSION_BUFFER) return result;
@@ -148,7 +153,7 @@ static void STDMETHODCALLTYPE unmap(ID3D11DeviceContext *context, ID3D11Resource
     g_unmap(context, resource, part);
 }
 
-// ---- the camera under the water --------------------------------------------------------
+// ---- the cameras in the mirrors --------------------------------------------------------
 
 struct Turn { float m[3][4]; };
 static Turn operator*(const Turn &a, const Turn &b) {
@@ -160,88 +165,121 @@ static Turn operator*(const Turn &a, const Turn &b) {
     return out;
 }
 
-static u8 g_camera[1024];                       // the game's camera, moved under the water
-static Turn g_there, g_back;                    // from places seen by the game's camera to places seen by this one, and back
+struct Mirror {
+    GUID twin;                                  // under which each of the game's pictures keeps this mirror's own
+    bool shown, veiled;                         // in this frame: the character is in it, and has see-through pieces there
+    u8 camera[1024];                            // the game's camera, moved behind the mirror
+    Turn there, back;                           // from places seen by the game's camera to places seen by this one, and back
+    ComPtr<ID3D11Buffer> buffers[USES];
+    ComPtr<ID3D11RenderTargetView> veil;        // a wall mirror's see-through pieces alone, and how much they let through
+    std::vector<ComPtr<ID3D11DeviceChild>> kept;        // the game's pictures that have one of a wall mirror's
+};
+enum { UNDER, WALL, BOTH };                     // the water or floor, the mirror on the wall, and what the floor shows there
+static Mirror g_mirrors[3]{{{0xae7e4f4a, 2, 1, {}}}, {{0xae7e4f4a, 6, 1, {}}}, {{0xae7e4f4a, 7, 1, {}}}};
 
-static void turnOver(float *matrix, int rows, int row, int column) {
-    for (int c = 0; c < 4; c++) matrix[4 * row + c] *= -1;
-    for (int r = 0; r < rows; r++) matrix[4 * r + column] *= -1;
+// Mirrors a camera at the plane n.p = d, and its picture left to right: so shapes still turn the same way round.
+static void moveCamera(Mirror &mirror, const u8 *camera, const float *plane, const std::vector<u8> &game) {
+    memmove(mirror.camera, camera, sizeof mirror.camera);
+    float *m = reinterpret_cast<float *>(mirror.camera), d = plane[3];
+    auto into = [&](float *matrix, int rows) {  // places in the world go into this matrix
+        for (float *r = matrix; r < matrix + 4 * rows; r += 4) { float k = 2 * (r[0] * plane[0] + r[1] * plane[1] + r[2] * plane[2]); for (int i : {0, 1, 2}) r[i] -= k * plane[i]; r[3] += k * d; }
+    };
+    auto from = [&](float *matrix, int rows) {  // and come out of this one
+        for (int c = 0; c < 4; c++) { float *r = matrix + c, k = 2 * (r[0] * plane[0] + r[4] * plane[1] + r[8] * plane[2] - (rows == 4 ? r[12] : c == 3) * d); for (int i : {0, 1, 2}) r[4 * i] -= k * plane[i]; }
+    };
+    auto flip = [&](float *matrix, int rows, bool row, bool column) { for (int c = 0; row && c < 4; c++) matrix[c] *= -1; for (int r = 0; column && r < rows; r++) matrix[4 * r] *= -1; };
+    into(m, 3); from(m + 12, 3); into(m + 24, 4); from(m + 40, 4);
+    flip(m, 3, true, false); flip(m + 12, 3, false, true);          // to and from the camera
+    flip(m + 24, 4, true, false); flip(m + 40, 4, false, true);     // to and from the picture
+    for (int projection : {56, 72, 88}) flip(m + projection, 4, true, true);
+    Turn view, back, newView, newBack; memcpy(&view, game.data(), sizeof view); memcpy(&back, game.data() + sizeof view, sizeof back);
+    memcpy(&newView, m, sizeof newView); memcpy(&newBack, m + 12, sizeof newBack);
+    mirror.there = newView * back; mirror.back = view * newBack;
 }
 
-static void moveCamera(const std::vector<u8> &camera) {
-    memcpy(g_camera, camera.data(), std::min(camera.size(), sizeof g_camera));
-    float *m = reinterpret_cast<float *>(g_camera);
-    Turn view, back; memcpy(&view, m, sizeof view); memcpy(&back, m + 12, sizeof back);
-    turnOver(m, 3, 0, 1); turnOver(m + 12, 3, 1, 0);                // to and from the camera
-    turnOver(m + 24, 4, 0, 1); turnOver(m + 40, 4, 1, 0);           // to and from the picture
-    for (int projection : {56, 72, 88}) turnOver(m + projection, 4, 0, 0);
-    Turn newView, newBack; memcpy(&newView, m, sizeof newView); memcpy(&newBack, m + 12, sizeof newBack);
-    g_there = newView * back; g_back = view * newBack;
-}
-
-static void direction(float *d) {
-    float v[3] = {d[0], d[1], d[2]};
-    for (int r = 0; r < 3; r++) d[r] = g_there.m[r][0] * v[0] + g_there.m[r][1] * v[1] + g_there.m[r][2] * v[2];
-}
-
-static void rows(float *matrix) {               // places seen by the camera go into this matrix
-    for (int r = 0; r < 4; r++) {
-        float v[4]; memcpy(v, matrix + 4 * r, sizeof v);
-        for (int c = 0; c < 4; c++) matrix[4 * r + c] = v[0] * g_back.m[0][c] + v[1] * g_back.m[1][c] + v[2] * g_back.m[2][c] + (c == 3 ? v[3] : 0);
+// Whether a camera can see the character, who stands there.
+static bool inView(const std::vector<u8> &camera, const float *at) {
+    const float *toPicture = reinterpret_cast<const float *>(camera.data()) + 24; float to[4]; static constexpr float ROUND = 1.8f;       // as far as arms, wings and weapons reach
+    for (float side : {-1.f, 1.f}) for (int axis : {0, 1, 3}) {
+        for (int i : {0, 1, 2, 3}) to[i] = toPicture[12 + i] + (axis < 3 ? side * toPicture[4 * axis + i] : 0);
+        if (to[0] * at[0] + to[1] * at[1] + to[2] * at[2] + to[3] < -ROUND * std::hypot(to[0], to[1], to[2])) return false;
     }
+    return true;
 }
 
-static void convert(Use use, std::vector<u8> &data) {
-    float *m = reinterpret_cast<float *>(data.data());
-    if (use == CAMERA) data.assign(g_camera, g_camera + sizeof g_camera);
-    if (use == JOINTS) for (size_t i = 0; i + sizeof(Turn) <= data.size(); i += sizeof(Turn)) { Turn &joint = *reinterpret_cast<Turn *>(data.data() + i); joint = g_there * joint; }
+static void convert(const Mirror &mirror, Use use, std::vector<u8> &data) {
+    float *m = reinterpret_cast<float *>(data.data()); const Turn &there = mirror.there, &back = mirror.back;
+    auto direction = [&](float *d) {
+        float v[3] = {d[0], d[1], d[2]};
+        for (int r = 0; r < 3; r++) d[r] = there.m[r][0] * v[0] + there.m[r][1] * v[1] + there.m[r][2] * v[2];
+    };
+    if (use == CAMERA) data.assign(mirror.camera, mirror.camera + sizeof mirror.camera);
+    if (use == JOINTS) for (size_t i = 0; i + sizeof(Turn) <= data.size(); i += sizeof(Turn)) { Turn &joint = *reinterpret_cast<Turn *>(data.data() + i); joint = there * joint; }
     if (use == LIGHT) direction(m + 4);
-    if (use == SHADOW || use == CLOUDS) rows(m);
+    if (use == SHADOW || use == CLOUDS) for (int r = 0; r < 4; r++) {        // places seen by the camera go into this matrix
+        float v[4]; memcpy(v, m + 4 * r, sizeof v);
+        for (int c = 0; c < 4; c++) m[4 * r + c] = v[0] * back.m[0][c] + v[1] * back.m[1][c] + v[2] * back.m[2][c] + (c == 3 ? v[3] : 0);
+    }
     if (use == SPARKLES) for (int i = 0; i < 3; i++) direction(m + 8 * i);
 }
 
-static ComPtr<ID3D11Buffer> converted(Use use, ID3D11Buffer *buffer) {
+static ComPtr<ID3D11Buffer> converted(Mirror &mirror, Use use, ID3D11Buffer *buffer) {
     auto data = sent(buffer);
     if (!data) return {};
-    convert(use, *data);
-    static ComPtr<ID3D11Buffer> buffers[USES];
-    if (!buffers[use]) {
+    convert(mirror, use, *data);
+    auto &own = mirror.buffers[use];
+    if (!own) {
         D3D11_BUFFER_DESC d{12288, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE};
-        g_device->CreateBuffer(&d, nullptr, &buffers[use]);
+        g_device->CreateBuffer(&d, nullptr, &own);
     }
     D3D11_MAPPED_SUBRESOURCE m;
-    g_map(g_context, buffers[use].Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m);
+    g_map(g_context, own.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m);
     memcpy(m.pData, data->data(), std::min<size_t>(data->size(), 12288));
-    g_unmap(g_context, buffers[use].Get(), 0);
-    return buffers[use];
+    g_unmap(g_context, own.Get(), 0);
+    return own;
 }
 
 // ---- pictures of its own ------------------------------------------------------------------
 
-template <class T> static ComPtr<T> twinOf(ID3D11DeviceChild *original) {
+template <class T> static ComPtr<T> twinOf(const Mirror &mirror, ID3D11DeviceChild *original) {
     IUnknown *twin = nullptr; UINT size = sizeof twin;
-    original->GetPrivateData(TWIN, &size, &twin);
+    original->GetPrivateData(mirror.twin, &size, &twin);
     ComPtr<T> out; out.Attach(static_cast<T *>(twin));
     return out;
 }
 
-static ComPtr<ID3D11Texture2D> twinPicture(ID3D11Resource *picture) {
-    if (auto known = twinOf<ID3D11Texture2D>(picture)) return known;
+static void keepTwin(Mirror &mirror, ID3D11DeviceChild *original, IUnknown *twin) {
+    if (!twin) return;                          // no memory left for it
+    original->SetPrivateDataInterface(mirror.twin, twin);
+    if (&mirror != &g_mirrors[UNDER]) mirror.kept.push_back(original);
+}
+
+// Few places have a wall mirror, and its pictures are large.
+static void forgetTwins(Mirror &mirror) {
+    for (auto &original : mirror.kept) original->SetPrivateDataInterface(mirror.twin, nullptr);
+    mirror.kept.clear(); mirror.veil.Reset();
+}
+
+static ComPtr<ID3D11Texture2D> twinPicture(Mirror &mirror, ID3D11Resource *picture) {
+    if (auto known = twinOf<ID3D11Texture2D>(mirror, picture)) return known;
     D3D11_TEXTURE2D_DESC d; static_cast<ID3D11Texture2D *>(picture)->GetDesc(&d);
     ComPtr<ID3D11Texture2D> twin; g_device->CreateTexture2D(&d, nullptr, &twin);
-    picture->SetPrivateDataInterface(TWIN, twin.Get());
+    keepTwin(mirror, picture, twin.Get());
     return twin;
 }
 
 template <class View, class Desc>
-static ComPtr<View> twinView(View *view, HRESULT (STDMETHODCALLTYPE ID3D11Device::*create)(ID3D11Resource *, const Desc *, View **)) {
-    if (auto known = twinOf<View>(view)) return known;
+static ComPtr<View> twinView(Mirror &mirror, View *view, HRESULT (STDMETHODCALLTYPE ID3D11Device::*create)(ID3D11Resource *, const Desc *, View **)) {
+    if (auto known = twinOf<View>(mirror, view)) return known;
     ComPtr<ID3D11Resource> picture; view->GetResource(&picture);
     Desc d; view->GetDesc(&d);
-    ComPtr<View> twin; (g_device->*create)(twinPicture(picture.Get()).Get(), &d, &twin);
-    view->SetPrivateDataInterface(TWIN, twin.Get());
+    ComPtr<View> twin; (g_device->*create)(twinPicture(mirror, picture.Get()).Get(), &d, &twin);
+    keepTwin(mirror, view, twin.Get());
     return twin;
 }
+static ComPtr<ID3D11RenderTargetView> twinView(Mirror &mirror, ID3D11RenderTargetView *view) { return twinView(mirror, view, &ID3D11Device::CreateRenderTargetView); }
+static ComPtr<ID3D11DepthStencilView> twinView(Mirror &mirror, ID3D11DepthStencilView *view) { return twinView(mirror, view, &ID3D11Device::CreateDepthStencilView); }
+static ComPtr<ID3D11ShaderResourceView> twinView(Mirror &mirror, ID3D11ShaderResourceView *view) { return twinView(mirror, view, &ID3D11Device::CreateShaderResourceView); }
 
 static SIZE g_size;                             // of the game's picture
 static D3D11_TEXTURE2D_DESC describe(ID3D11View *view) {
@@ -258,8 +296,9 @@ static bool drawnThisFrame(ID3D11View *view) {  // a picture of what the game's 
     return false;
 }
 
-// Copies the scenery into the twin of a picture, flipped.
-static void copyScenery(ID3D11Texture2D *picture) {
+// Copies the scenery into the twin of a picture, flipped. Mirrored twice it's the right way round again.
+static void copyScenery(Mirror &mirror, ID3D11Texture2D *picture) {
+    if (&mirror == &g_mirrors[BOTH]) return g_copyWhole(g_context, twinPicture(mirror, picture).Get(), picture);
     static ComPtr<ID3D11VertexShader> vertex; static ComPtr<ID3D11PixelShader> colour, depth;
     static ComPtr<ID3D11DepthStencilState> always; static ComPtr<ID3D11DeviceContext> context;      // keeps the game's own settings apart
     if (!context) {
@@ -282,7 +321,7 @@ static void copyScenery(ID3D11Texture2D *picture) {
     }
     D3D11_TEXTURE2D_DESC d; picture->GetDesc(&d);
     bool isDepth = d.BindFlags & D3D11_BIND_DEPTH_STENCIL;
-    auto twin = twinPicture(picture);
+    auto twin = twinPicture(mirror, picture);
     ComPtr<ID3D11ShaderResourceView> from; ComPtr<ID3D11RenderTargetView> to; ComPtr<ID3D11DepthStencilView> toDepth;
     D3D11_SHADER_RESOURCE_VIEW_DESC s{d.Format == DXGI_FORMAT_R24G8_TYPELESS ? DXGI_FORMAT_R24_UNORM_X8_TYPELESS : d.Format, D3D11_SRV_DIMENSION_TEXTURE2D}; s.Texture2D.MipLevels = 1;
     g_device->CreateShaderResourceView(picture, &s, &from);
@@ -370,7 +409,9 @@ static void keepModel(ID3D11DeviceContext *context, const Slots &vertex, const S
 
 static constexpr int TARGETS = 8, PICTURES = 16, BUFFERS = 14;
 static bool g_begun, g_coloured, g_done, g_looked;        // this frame
-static ComPtr<ID3D11Resource> g_depth;
+static ComPtr<ID3D11Resource> g_depth, g_nearest, g_picture;        // the game's: how far things are, the same with see-through pieces, and what it colours
+static ComPtr<ID3D11ShaderResourceView> g_cast; // the shadow map that the traced light on the character needs, see castScenery
+static ID3D11ShaderResourceView *useLight(const Slots &pixel, bool wall = false);
 
 struct State {                                  // what the game has set
     ID3D11RenderTargetView *targets[TARGETS]{}; ID3D11DepthStencilView *depth{};
@@ -415,23 +456,38 @@ struct InFront {
     ~InFront() { g_context->OMSetDepthStencilState(game.Get(), mark); }
 };
 
-static bool begin(const State &game, const Slots &vertex) {
+// somebody: whether the character is there.
+static bool begin(const State &game, const Slots &vertex, bool somebody) {
     auto camera = sent(game.buffers[0][vertex.of[CAMERA]]);
     if (!camera) return false;
-    auto d = describe(game.depth); g_size = {static_cast<LONG>(d.Width), static_cast<LONG>(d.Height)};
-    moveCamera(*camera);
-    g_depth.Reset(); game.depth->GetResource(&g_depth);
-    copyScenery(static_cast<ID3D11Texture2D *>(g_depth.Get()));
+    auto &[under, wall, both] = g_mirrors; auto d = describe(game.depth);
+    if (g_size.cx != static_cast<LONG>(d.Width) || g_size.cy != static_cast<LONG>(d.Height)) for (auto *mirror : {&wall, &both}) forgetTwins(*mirror);
+    g_size = {static_cast<LONG>(d.Width), static_cast<LONG>(d.Height)};
+    static constexpr float LEVEL[4]{0, 1, 0, 0};
+    if (under.shown = g_water || !somebody) moveCamera(under, camera->data(), LEVEL, *camera);
+    if (somebody && g_glass) {
+        const float *plane = g_glass->plane, *back = reinterpret_cast<const float *>(camera->data()) + 12; auto at = ground::stands(); at[1] += 1;
+        auto before = [&](float x, float y, float z) { return plane[3] - plane[0] * x - plane[1] * y - plane[2] * z; };       // how far before the mirror
+        float away = before(at[0], at[1], at[2]);
+        if (away > 0 && before(back[3], back[7], back[11]) > 0) {                // from behind there is nothing to see
+            for (int i : {0, 1, 2}) at[i] += 2 * away * plane[i];
+            if (wall.shown = inView(*camera, at.data())) moveCamera(wall, camera->data(), plane, *camera);
+            at[1] *= -1;
+            if (both.shown = under.shown && inView(*camera, at.data())) moveCamera(both, under.camera, plane, *camera);
+        }
+    }
+    g_depth.Reset(); game.depth->GetResource(&g_depth); g_nearest = g_depth;
+    for (auto &mirror : g_mirrors) if (mirror.shown) copyScenery(mirror, static_cast<ID3D11Texture2D *>(g_depth.Get()));
     return g_begun = true;
 }
 
 static void colour(ID3D11RenderTargetView *target, ID3D11Buffer *common, ID3D11Buffer *camera) {
-    ComPtr<ID3D11Resource> picture; target->GetResource(&picture);
+    g_picture.Reset(); target->GetResource(&g_picture);
     if (common) {
         std::optional<std::vector<u8>> numbers; if (camera) numbers = sent(camera);
         ground::spread(g_device, g_context, target, common, {static_cast<ID3D11Texture2D *>(g_depth.Get()), camera, numbers ? reinterpret_cast<const float *>(numbers->data()) : nullptr});
     }
-    copyScenery(static_cast<ID3D11Texture2D *>(picture.Get()));
+    for (auto &mirror : g_mirrors) if (mirror.shown) copyScenery(mirror, static_cast<ID3D11Texture2D *>(g_picture.Get()));
     g_coloured = true;
 }
 
@@ -442,38 +498,150 @@ static void show(ID3D11ShaderResourceView *normal) {
     auto *found = rays::found(picture.Get()); g_context->PSSetShaderResources(127, 1, &found);
 }
 
-// Repeats what is about to be drawn, if it's a step of drawing the character.
-template <class Draw> static void repeat(UINT count, const Slots &vertex, const Slots &pixel, Draw draw) {
-    bool character = vertex.of[JOINTS] != NONE;
-    if (!character && (!g_begun || vertex.placed || count > 6)) return;
-    State game;
-    if (character && (!game.targets[0] || !game.depth)) return;
-    if (character && !g_begun && !begin(game, vertex)) return;
-    if (game.depth ? !full(game.depth) : !game.targets[0] || !full(game.targets[0])) return;
-    if (character && !game.targets[1] && !g_coloured) colour(game.targets[0], pixel.of[COMMON] == NONE ? nullptr : game.buffers[1][pixel.of[COMMON]], pixel.of[CAMERA] == NONE ? nullptr : game.buffers[1][pixel.of[CAMERA]]);
+static bool blended(D3D11_BLEND_DESC &d) {
+    ComPtr<ID3D11BlendState> blend; float factor[4]; UINT mask; g_context->OMGetBlendState(&blend, factor, &mask);
+    if (blend) blend->GetDesc(&d);
+    return blend && d.RenderTarget[0].BlendEnable;
+}
 
+// See-through pieces in a wall mirror are drawn on nothing: what is behind them comes later, as a polished floor does. The last number of each colour gathers how much they let through.
+static bool veilFor(Mirror &mirror) {
+    if (mirror.veil) return true;
+    D3D11_TEXTURE2D_DESC t{static_cast<UINT>(g_size.cx), static_cast<UINT>(g_size.cy), 1, 1, DXGI_FORMAT_R16G16B16A16_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE};
+    ComPtr<ID3D11Texture2D> picture;            // the card can be full
+    return SUCCEEDED(g_device->CreateTexture2D(&t, nullptr, &picture)) && SUCCEEDED(g_device->CreateRenderTargetView(picture.Get(), nullptr, &mirror.veil));
+}
+
+struct Veiled {
+    ComPtr<ID3D11BlendState> game; float factor[4]; UINT mask;
+    Veiled(Mirror &mirror, State &own, D3D11_BLEND_DESC d) {
+        g_context->OMGetBlendState(&game, factor, &mask);
+        static constexpr float NOTHING[4]{0, 0, 0, 1};
+        if (!std::exchange(mirror.veiled, true)) g_context->ClearRenderTargetView(mirror.veil.Get(), NOTHING);
+        State::swap(own.targets[0], mirror.veil);
+        auto &t = d.RenderTarget[0]; t.SrcBlendAlpha = D3D11_BLEND_ZERO; t.DestBlendAlpha = t.DestBlend; t.BlendOpAlpha = D3D11_BLEND_OP_ADD; t.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        ComPtr<ID3D11BlendState> gathering; g_device->CreateBlendState(&d, &gathering); g_context->OMSetBlendState(gathering.Get(), factor, mask);
+    }
+    ~Veiled() { g_context->OMSetBlendState(game.Get(), factor, mask); }
+};
+
+static bool isHair(const Slots &vertex, const Slots &pixel) {
+    return vertex.of[JOINTS] != NONE && pixel.of[CUSTOMIZE] != NONE && pixel.of[DIFFUSE] == NONE && pixel.of[DECAL] == NONE && pixel.of[CAMERA] != NONE && pixel.of[BUMPS] != NONE && pixel.of[MASK] != NONE;
+}
+
+// Repeats what is about to be drawn, if it's a step of drawing the character.
+template <class Draw> static void repeat(Mirror &mirror, State &game, const Slots &vertex, const Slots &pixel, Draw draw) {
+    bool character = vertex.of[JOINTS] != NONE, wall = &mirror == &g_mirrors[WALL];
+    auto *open = wall && (g_rays & LIGHTING) && pixel.of[LIT] != NONE ? useLight(pixel, true) : nullptr;       // the floor's reflection is too coarse for the traced light
     State own;
-    for (auto &target : own.targets) if (target) State::swap(target, twinView(target, &ID3D11Device::CreateRenderTargetView));
-    if (own.depth) State::swap(own.depth, twinView(own.depth, &ID3D11Device::CreateDepthStencilView));
+    for (auto &target : own.targets) if (target) State::swap(target, twinView(mirror, target));
+    if (own.depth) State::swap(own.depth, twinView(mirror, own.depth));
     if (!own.targets[0] && own.depth && own.pictures[0]) {          // the nearest water, which hair is drawn in front of or behind: the reflection is behind
         ComPtr<ID3D11Resource> from; game.pictures[0]->GetResource(&from);
         if (from != g_depth) { g_context->ClearDepthStencilView(own.depth, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1, 0); return; }
     }
     for (int i = 0; i < PICTURES; i++) if (auto &picture = own.pictures[i]) {
         ComPtr<ID3D11Resource> from; picture->GetResource(&from);
-        if (twinOf<ID3D11Resource>(from.Get())) State::swap(picture, twinView(picture, &ID3D11Device::CreateShaderResourceView));
-        else if (i == pixel.of[OCCLUSION]) State::swap(picture, white());
+        if (twinOf<ID3D11Resource>(mirror, from.Get())) State::swap(picture, twinView(mirror, picture));
+        else if (i == pixel.of[OCCLUSION]) State::swap(picture, open && character ? ComPtr<ID3D11ShaderResourceView>(open) : white());
         else if (drawnThisFrame(picture) && !character) return;     // an effect of the picture as a whole
     }
     for (int stage : {0, 1}) for (int use = CAMERA; use <= SPARKLES; use++) if (int slot = (stage ? pixel : vertex).of[use]; slot != NONE) {
-        auto buffer = converted(static_cast<Use>(use), own.buffers[stage][slot]);
+        auto buffer = converted(mirror, static_cast<Use>(use), own.buffers[stage][slot]);
         if (!buffer) return;
         State::swap(own.buffers[stage][slot], buffer);
     }
+    if (wall && g_cast && rays::works() && !character && pixel.of[SHADOW] != NONE && pixel.of[SKIN] == NONE && pixel.of[SHADE] != NONE) State::swap(own.pictures[pixel.of[SHADE]], g_cast);
+    std::optional<Veiled> veiled; D3D11_BLEND_DESC blend{}; ComPtr<ID3D11RenderTargetView> solid = own.targets[0];
+    if (character && !game.targets[1] && &mirror != &g_mirrors[UNDER] && blended(blend)) { if (!veilFor(mirror)) return; veiled.emplace(mirror, own, blend); }
     bool shows = g_traced && character && pixel.of[NORMAL] != NONE;
     own.set(); if (shows) show(own.pictures[pixel.of[NORMAL]]);
-    if (character && !game.targets[1]) { InFront order; draw(); } else draw();
+    auto step = [&] { if constexpr (std::is_invocable_v<Draw, ID3D11RenderTargetView *>) draw(solid.Get()); else draw(); };
+    if (character && !game.targets[1]) { InFront order; step(); } else step();
     game.set(); if (shows) show(game.pictures[pixel.of[NORMAL]]);
+}
+
+template <class Draw> static void repeat(UINT count, const Slots &vertex, const Slots &pixel, Draw draw) {
+    bool character = vertex.of[JOINTS] != NONE;
+    if (!character && (!g_begun || vertex.placed || count > 6)) return;
+    State game;
+    if (character && (!game.targets[0] || !game.depth)) return;
+    if (character && !g_begun && !begin(game, vertex, true)) return;
+    if (game.depth ? !full(game.depth) : !game.targets[0] || !full(game.targets[0])) return;
+    if (character && game.targets[1]) { g_nearest.Reset(); game.depth->GetResource(&g_nearest); }         // see-through pieces come last
+    if (character && !game.targets[1] && !g_coloured) colour(game.targets[0], pixel.of[COMMON] == NONE ? nullptr : game.buffers[1][pixel.of[COMMON]], pixel.of[CAMERA] == NONE ? nullptr : game.buffers[1][pixel.of[CAMERA]]);
+    for (auto &mirror : g_mirrors) if (mirror.shown && !(g_hair && &mirror == &g_mirrors[WALL] && isHair(vertex, pixel))) repeat(mirror, game, vertex, pixel, draw);      // separate hairs come later, see drawHair
+}
+
+// Puts what a wall mirror shows into the game's picture, or into that of the floor's reflection, as if the character stood there: where they are nearer than what is there.
+// First the solid pieces, with how far away they are, and later the see-through ones over what is behind them by then.
+static void put(Mirror &from, bool solid, ID3D11Texture2D *picture, ID3D11Texture2D *depth) {
+    static ComPtr<ID3D11VertexShader> vertex; static ComPtr<ID3D11PixelShader> body, veil; static ComPtr<ID3D11Buffer> tint;
+    static ComPtr<ID3D11DepthStencilState> nearer, only; static ComPtr<ID3D11BlendState> over; static ComPtr<ID3D11DeviceContext> context;      // keeps the game's own settings apart
+    if (!context) {
+        static constexpr char SOURCE[] = R"(
+            Texture2D<float4> T : register(t0); Texture2D<float> Far : register(t1); Texture2D<uint2> Marks : register(t2);
+            cbuffer Glass : register(b0) { float4 Tint; }
+            float4 vertex(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? -3 : 1, 0, 1); }
+            int3 flipped(float4 p) { uint w, h; T.GetDimensions(w, h); return int3(w - 1 - (int)p.x, p.y, 0); }
+            float4 body(float4 p : SV_Position, out float far : SV_Depth) : SV_Target { int3 at = flipped(p); far = Far.Load(at); if (!(Marks.Load(at).g & 8)) discard; return T.Load(at) * Tint; }
+            float4 veil(float4 p : SV_Position, out float far : SV_Depth) : SV_Target { int3 at = flipped(p); float4 c = T.Load(at) * Tint; far = Far.Load(at); if (c.a == 1 && !any(c.rgb)) discard; return c; })";
+        auto compile = [](const char *entry, const char *kind) {
+            ComPtr<ID3DBlob> code; D3DCompile(SOURCE, sizeof SOURCE - 1, nullptr, nullptr, nullptr, entry, kind, 0, 0, &code, nullptr); return code;
+        };
+        auto v = compile("vertex", "vs_5_0"), b = compile("body", "ps_5_0"), s = compile("veil", "ps_5_0");
+        g_device->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &vertex);
+        g_device->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &body);
+        g_device->CreatePixelShader(s->GetBufferPointer(), s->GetBufferSize(), nullptr, &veil);
+        D3D11_DEPTH_STENCIL_DESC d{TRUE, D3D11_DEPTH_WRITE_MASK_ALL, D3D11_COMPARISON_GREATER_EQUAL, TRUE, 0, 8};       // marked as the game marks the character
+        d.FrontFace = d.BackFace = {D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_REPLACE, D3D11_COMPARISON_ALWAYS};
+        g_device->CreateDepthStencilState(&d, &nearer);
+        d.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO; d.StencilEnable = FALSE; g_device->CreateDepthStencilState(&d, &only);
+        D3D11_BLEND_DESC o{}; o.RenderTarget[0] = {TRUE, D3D11_BLEND_ONE, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_OP_ADD, D3D11_BLEND_ZERO, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_COLOR_WRITE_ENABLE_ALL};
+        g_device->CreateBlendState(&o, &over);
+        D3D11_BUFFER_DESC n{16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER}; g_device->CreateBuffer(&n, nullptr, &tint);
+        g_device->CreateDeferredContext(0, &context);
+    }
+    ComPtr<ID3D11Resource> pieces; if (solid) pieces = twinPicture(from, g_picture.Get()); else from.veil->GetResource(&pieces);
+    auto depths = twinPicture(from, solid ? g_depth.Get() : g_nearest.Get());
+    ComPtr<ID3D11ShaderResourceView> pictures[3]; ComPtr<ID3D11RenderTargetView> to; ComPtr<ID3D11DepthStencilView> toDepth;
+    D3D11_SHADER_RESOURCE_VIEW_DESC s{DXGI_FORMAT_R24_UNORM_X8_TYPELESS, D3D11_SRV_DIMENSION_TEXTURE2D}; s.Texture2D.MipLevels = 1;
+    g_device->CreateShaderResourceView(pieces.Get(), nullptr, &pictures[0]); g_device->CreateShaderResourceView(depths.Get(), &s, &pictures[1]);
+    s.Format = DXGI_FORMAT_X24_TYPELESS_G8_UINT; g_device->CreateShaderResourceView(depths.Get(), &s, &pictures[2]);
+    D3D11_DEPTH_STENCIL_VIEW_DESC z{DXGI_FORMAT_D24_UNORM_S8_UINT, D3D11_DSV_DIMENSION_TEXTURE2D};
+    g_device->CreateRenderTargetView(picture, nullptr, &to); g_device->CreateDepthStencilView(depth, &z, &toDepth);
+    const float *light = g_glass->tint, stored[4]{std::sqrt(light[0]), std::sqrt(light[1]), std::sqrt(light[2]), 1};      // the game stores the square root of light
+    context->UpdateSubresource(tint.Get(), 0, nullptr, stored, 0, 0); context->PSSetConstantBuffers(0, 1, tint.GetAddressOf());
+    context->OMSetRenderTargets(1, to.GetAddressOf(), toDepth.Get()); context->OMSetDepthStencilState((solid ? nearer : only).Get(), 8);
+    context->OMSetBlendState(solid ? nullptr : over.Get(), nullptr, ~0u);
+    D3D11_VIEWPORT v{0, 0, static_cast<float>(g_size.cx), static_cast<float>(g_size.cy), 0, 1}; context->RSSetViewports(1, &v);
+    context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    context->VSSetShader(vertex.Get(), nullptr, 0); context->PSSetShader((solid ? body : veil).Get(), nullptr, 0);
+    context->PSSetShaderResources(0, 3, pictures[0].GetAddressOf());
+    context->Draw(3, 0);
+    ComPtr<ID3D11CommandList> commands; context->FinishCommandList(FALSE, &commands);
+    g_context->ExecuteCommandList(commands.Get(), TRUE);
+}
+
+// When the character in the wall mirror goes into the picture.
+// The solid pieces do so right before the polished floor is drawn, or the haze where there is none. By then the game has coloured them, in the mirrors too, and is done with all that takes the picture
+// for the scenery's and the character's alone: light, soft skin, the scenery's own reflections. What comes next asks how far things are, and that is there from now on: the floor hides behind the
+// character in the mirror, the haze is as thick as the way to them, and the lens blurs them by that.
+// The see-through pieces follow when the game draws the character's own over the floor: before those, which are always nearer.
+static void settle(const Slots &vertex, const Slots &pixel) {
+    auto &[under, wall, both] = g_mirrors; auto *depth = static_cast<ID3D11Texture2D *>(g_depth.Get()), *picture = static_cast<ID3D11Texture2D *>(g_picture.Get()); D3D11_BLEND_DESC d{};
+    bool floor = pixel.of[MIRROR] != NONE, over = vertex.of[JOINTS] != NONE && pixel.of[LIT] != NONE && pixel.of[SURFACE] != NONE && blended(d), haze = false;
+    if (!g_done && !floor && !over && vertex.of[JOINTS] == NONE) {
+        ComPtr<ID3D11ShaderResourceView> first; ComPtr<ID3D11RenderTargetView> target; ComPtr<ID3D11Resource> read, drawn;
+        g_context->PSGetShaderResources(0, 1, &first); g_context->OMGetRenderTargets(1, &target, nullptr);
+        if (first && target) { first->GetResource(&read); target->GetResource(&drawn); haze = read == g_depth && drawn == g_picture; }
+    }
+    if (!g_done && (floor || over || haze)) {
+        if (floor && both.shown) for (bool solid : {true, false}) if (solid || both.veiled) put(both, solid, twinPicture(under, picture).Get(), twinPicture(under, depth).Get());
+        if (wall.shown) put(wall, true, picture, depth);
+        g_done = true; both.shown = false;
+    }
+    if (over) { if (wall.shown && wall.veiled) put(wall, false, picture, depth); wall.shown = false; }
 }
 
 // Traces what the character reflects of the character. Returns whether what is about to be drawn shows it.
@@ -493,7 +661,9 @@ static void trace(const State &game, const Slots &pixel) {
         all.push_back(seen);
     };
     for (auto &layer : g_layers) add(layer, camera->data(), SAME);
-    if (g_begun && !g_done) for (auto &layer : g_layers) add({twinPicture(layer.depth.Get()), twinPicture(layer.normal.Get()), twinPicture(layer.surface.Get())}, g_camera, g_back);
+    for (auto *mirror : {&g_mirrors[UNDER], &g_mirrors[WALL]}) if (g_begun && !g_done && mirror->shown)
+        for (auto &layer : g_layers)
+            if (Layer own{twinPicture(*mirror, layer.depth.Get()), twinPicture(*mirror, layer.normal.Get()), twinPicture(*mirror, layer.surface.Get())}; own.depth && own.normal && own.surface) add(own, mirror->camera, mirror->back);
     rays::trace(all, {game.pictures[pixel.of[SURROUNDINGS]], game.buffers[1][pixel.of[CAMERA]], game.buffers[1][pixel.of[AMBIENT]]},
                 reinterpret_cast<const float *>(ambient->data()), g_water ? 1.5f : 1);       // the Lake's surroundings are stored 1.5 times as bright
     g_traced = true;
@@ -520,9 +690,8 @@ template <class Draw> static bool reflect(UINT count, ID3D11VertexShader *shader
     State game;
     if (!game.targets[0] || !game.depth) return false;
     if (game.targets[1]) {
-        ComPtr<ID3D11BlendState> blend; float factor[4]; UINT mask; D3D11_BLEND_DESC d{};
-        g_context->OMGetBlendState(&blend, factor, &mask); if (blend) blend->GetDesc(&d);
-        if (g_traced || d.RenderTarget[0].BlendEnable || (blend && !d.RenderTarget[0].RenderTargetWriteMask)) return false;
+        D3D11_BLEND_DESC d{}; d.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        if (g_traced || blended(d) || !d.RenderTarget[0].RenderTargetWriteMask) return false;
         Layer layer; ID3D11View *from[] = {game.depth, game.targets[0], game.targets[1]}; ComPtr<ID3D11Texture2D> *to[] = {&layer.depth, &layer.normal, &layer.surface};
         for (int i : {0, 1, 2}) { ComPtr<ID3D11Resource> picture; from[i]->GetResource(&picture); picture.As(to[i]); }
         if (inspection::recording() && (g_layers.empty() || layer.normal == g_layers[0].normal)) {
@@ -551,12 +720,13 @@ template <class Draw> static void drawTimed(Draw draw) {
 }
 
 // Scenery whose picture is named "Wide" has all its light in it. The game's own picture for that ends at white: this lends it a better one.
+static ComPtr<ID3D11RenderTargetView> g_lent;           // the game's own. It never empties that, as its own scenery covers all of it. What earlier views left there would glow in the next
 template <class Draw> static bool drawWide(const Slots &pixel, Draw draw) {
     if (pixel.of[WIDE] == NONE) return false;
     State game; if (!game.targets[4]) { drawTimed(draw); return true; }         // only its depth, which has to be that of the same moment
     auto d = describe(game.targets[4]); auto *wide = ground::wide(g_device, g_context, d.Width, d.Height); if (!wide) return false;
     State own; State::swap(own.targets[4], ComPtr<ID3D11RenderTargetView>(wide));
-    own.set(); drawTimed(draw); game.set();
+    own.set(); drawTimed(draw); game.set(); g_lent = game.targets[4];
     g_water = g_polished = 60;                  // its light is put back before the character is coloured, also when the floor is out of the picture
     return true;
 }
@@ -565,7 +735,7 @@ template <class Draw> static bool drawWide(const Slots &pixel, Draw draw) {
 // The game draws what casts shadows five times, for places further and further away, with the character near the end of each.
 static constexpr int MAPS = 5;
 static struct { ComPtr<ID3D11Texture2D> picture; ComPtr<ID3D11ShaderResourceView> view; bool kept; } g_scenery[MAPS], g_open;       // g_open: a map that nothing casts a shadow in
-struct Sun { ComPtr<ID3D11Resource> shadow; ComPtr<ID3D11Texture2D> own; ComPtr<ID3D11RenderTargetView> game, target; ComPtr<ID3D11DepthStencilView> marks; ComPtr<ID3D11ShaderResourceView> view; int step; bool place, all; };        // all: rays find every shadow of the sun, on the place too
+struct Sun { ComPtr<ID3D11Resource> shadow; ComPtr<ID3D11Texture2D> own; ComPtr<ID3D11RenderTargetView> game, target; ComPtr<ID3D11DepthStencilView> marks; ComPtr<ID3D11ShaderResourceView> view; int step, idle; bool place, all; };        // idle: frames since the game last drew it. all: rays find every shadow of the sun, on the place too
 static std::vector<Sun> g_suns;                 // solid and see-through pieces
 
 static void keepScenery() {
@@ -607,7 +777,9 @@ template <class Draw> static void castScenery(const Slots &pixel, Draw draw) {
         g_copyWhole(g_context, sun->own.Get(), shadow.Get()); sun->game = game.targets[0]; sun->marks = game.depth;
         sun->place = (g_rays & PLACE) && g_open.view && rays::placed(); sun->all = sun->place && (g_rays & EVERYWHERE);
     }
+    sun->idle = 0;
     bool map = pixel.of[SHADE] != NONE && sun->step < MAPS;
+    g_cast = !map ? nullptr : sun->place ? g_open.view : g_scenery[sun->step].kept ? g_scenery[sun->step].view : nullptr;
     if (map && sun->all) State::swap(own.pictures[pixel.of[SHADE]], g_open.view);       // rays find every shadow: the picture gets the clouds' shadows alone
     else if (map && g_scenery[sun->step].kept) State::swap(own.pictures[pixel.of[SHADE]], g_scenery[sun->step].view);
     sun->step++;
@@ -630,7 +802,7 @@ template <class Draw> static void castScenery(const Slots &pixel, Draw draw) {
 }
 
 // Traces the light on the character, after the game has added up all lights and before it uses them.
-struct Lights { ComPtr<ID3D11Resource> picture; rays::Lit lit; ComPtr<ID3D11ShaderResourceView> open; bool traced; };
+struct Lights { ComPtr<ID3D11Resource> picture; struct { rays::Lit lit; ComPtr<ID3D11ShaderResourceView> open; bool traced; } of[2]; };      // of the character, and of the one in the wall mirror
 static std::vector<Lights> g_lights;            // the game lights solid and see-through pieces apart
 
 static void light(const Slots &pixel) {
@@ -639,12 +811,18 @@ static void light(const Slots &pixel) {
     ComPtr<ID3D11Resource> picture, depth; game.targets[0]->GetResource(&picture);
     auto known = std::ranges::find(g_lights, picture, &Lights::picture);
     if (known == g_lights.end()) known = g_lights.insert(known, {picture});
-    auto &lit = known->lit;
+    auto &lit = known->of[0].lit, &behind = known->of[1].lit; auto &wall = g_mirrors[WALL]; u32 number = static_cast<u32>(known - g_lights.begin());
     if (!lit.depth) {
         game.depth->GetResource(&depth); depth.As(&lit.depth); lit.marks = game.depth;
         lit.light[0] = game.targets[0]; lit.light[1] = game.targets[1];
         lit.normal = game.pictures[pixel.of[NORMAL]]; lit.surface = game.pictures[pixel.of[SURFACE]]; lit.camera = game.buffers[1][pixel.of[CAMERA]];
         lit.kernel = game.pictures[pixel.of[SKIN]]; if (pixel.of[TYPES] != NONE) lit.types = game.buffers[1][pixel.of[TYPES]];
+        if (auto camera = wall.shown && !g_done ? converted(wall, CAMERA, lit.camera.Get()) : nullptr) {
+            behind = lit; behind.camera = camera; behind.back = wall.back.m[0];
+            behind.depth = twinPicture(wall, lit.depth.Get()); behind.marks = twinView(wall, lit.marks.Get()); behind.normal = twinView(wall, lit.normal.Get()); behind.surface = twinView(wall, lit.surface.Get());
+            for (auto &one : behind.light) one = twinView(wall, one.Get());
+            if (!behind.light[0] || !behind.light[1]) behind = {};
+        }
     }
     if (pixel.of[SHADE] == NONE) return;
     ComPtr<ID3D11Resource> shadow; game.pictures[pixel.of[SHADE]]->GetResource(&shadow);
@@ -652,17 +830,22 @@ static void light(const Slots &pixel) {
     if (sun == g_suns.end() || !light || !std::exchange(sun->step, 0)) return;
     lit.scenery = sun->view; lit.place = sun->place; lit.all = sun->all; lit.sharp = sun->place && (g_rays & SHARP);
     if (auto camera = sent(game.buffers[1][pixel.of[CAMERA]])) rays::looking(reinterpret_cast<const float *>(camera->data()));
-    rays::sun(static_cast<u32>(known - g_lights.begin()), lit, reinterpret_cast<const float *>(light->data()), sun->game.Get(), sun->marks.Get());
+    rays::sun(number, lit, reinterpret_cast<const float *>(light->data()), sun->game.Get(), sun->marks.Get());
+    if (!behind.depth) return;
+    g_copyWhole(g_context, sun->own.Get(), twinPicture(wall, shadow.Get()).Get());        // drawn with the same maps, see repeat
+    behind.scenery = lit.scenery; behind.place = lit.place; behind.sharp = lit.sharp;
+    if (auto to = twinView(wall, sun->game.Get())) rays::sun(number, behind, reinterpret_cast<const float *>(light->data()), to.Get(), twinView(wall, sun->marks.Get()).Get());
 }
 
-// Returns how much of the sky each point of the character sees, for what is about to be drawn.
-static ID3D11ShaderResourceView *useLight(const Slots &pixel) {
+// Returns how much of the sky each point of the character sees, for what is about to be drawn. wall: of the one in the wall mirror.
+static ID3D11ShaderResourceView *useLight(const Slots &pixel, bool wall) {
     ComPtr<ID3D11ShaderResourceView> view; ComPtr<ID3D11Resource> picture;
     g_context->PSGetShaderResources(pixel.of[LIT], 1, &view); if (view) view->GetResource(&picture);
     auto known = std::ranges::find(g_lights, picture, &Lights::picture);
-    if (known == g_lights.end()) return nullptr;
-    if (!std::exchange(known->traced, true)) known->open = rays::shade(static_cast<u32>(known - g_lights.begin()), known->lit);
-    return known->open.Get();
+    if (known == g_lights.end() || !known->of[wall].lit.depth) return nullptr;
+    auto &[lit, open, traced] = known->of[wall];
+    if (!std::exchange(traced, true)) open = rays::shade(static_cast<u32>(known - g_lights.begin()), lit);
+    return open.Get();
 }
 
 static bool drawHair(UINT count, UINT start, INT base, ID3D11VertexShader *shader, const Slots &vertex, const Slots &pixel);
@@ -770,25 +953,26 @@ template <class Draw> static void onDraw(ID3D11DeviceContext *context, UINT coun
     }
     if ((g_rays & PLACE) && indexed) keepModel(context, vertex, pixel, *indexed);
     if (drawWide(pixel, draw)) return;
+    if (g_coloured && (g_mirrors[WALL].shown || g_mirrors[BOTH].shown)) settle(vertex, pixel);
     if (UINT slot = pixel.of[MIRROR]; slot != NONE) {
-        State game; ID3D11Buffer *common = pixel.of[COMMON] == NONE ? nullptr : game.buffers[1][pixel.of[COMMON]];
+        State game; ID3D11Buffer *common = pixel.of[COMMON] == NONE ? nullptr : game.buffers[1][pixel.of[COMMON]]; auto &under = g_mirrors[UNDER];
         // While clothes load nobody is there, and the place alone is in the floor.
-        if (!g_begun && pixel.of[GLOSSY] != NONE && vertex.of[CAMERA] != NONE && game.depth) begin(game, vertex);
+        if (!g_begun && pixel.of[GLOSSY] != NONE && vertex.of[CAMERA] != NONE && game.depth) begin(game, vertex, false);
         if (!g_coloured) colour(game.targets[0], common, pixel.of[CAMERA] == NONE ? nullptr : game.buffers[1][pixel.of[CAMERA]]);
         ComPtr<ID3D11Resource> picture; game.targets[0]->GetResource(&picture);
-        ComPtr<ID3D11ShaderResourceView> mirror; g_device->CreateShaderResourceView(twinPicture(picture.Get()).Get(), nullptr, &mirror);
+        ComPtr<ID3D11ShaderResourceView> mirror; g_device->CreateShaderResourceView(twinPicture(under, picture.Get()).Get(), nullptr, &mirror);
         context->PSSetShaderResources(slot, 1, mirror.GetAddressOf());
         // A polished floor: its reflection is as blurred as the floor is rough, and the character keeps light from it.
         if (pixel.of[GLOSSY] != NONE && pixel.of[FLOOR] != NONE && pixel.of[CAMERA] != NONE && g_begun) if (auto camera = sent(game.buffers[1][pixel.of[CAMERA]])) {
-            ground::Under under{mirror.Get(), twinPicture(g_depth.Get()).Get(), game.buffers[1][pixel.of[CAMERA]], game.pictures[pixel.of[FLOOR]], ground::lit(), common};
+            ground::Under seen{mirror.Get(), twinPicture(under, g_depth.Get()).Get(), game.buffers[1][pixel.of[CAMERA]], game.pictures[pixel.of[FLOOR]], ground::lit(), common};
             g_polished = 60;
-            auto found = ground::find(g_device, context, under, reinterpret_cast<const float *>(camera->data()));
+            auto found = ground::find(g_device, context, seen, reinterpret_cast<const float *>(camera->data()));
             context->PSSetShaderResources(pixel.of[GLOSSY], 1, found.mirror ? &found.mirror : mirror.GetAddressOf());
             if (pixel.of[GROUND] != NONE) context->PSSetShaderResources(pixel.of[GROUND], 1, &found.light);
         }
         if (pixel.of[REACH] != NONE && pixel.of[GLOSSY] != NONE && pixel.of[CAMERA] != NONE && g_begun) {        // a lake
             g_polished = 60;
-            auto found = ground::lake(g_device, context, {mirror.Get(), twinPicture(g_depth.Get()).Get(), game.buffers[1][pixel.of[CAMERA]], nullptr, ground::lit(), common});
+            auto found = ground::lake(g_device, context, {mirror.Get(), twinPicture(under, g_depth.Get()).Get(), game.buffers[1][pixel.of[CAMERA]], nullptr, ground::lit(), common});
             context->PSSetShaderResources(pixel.of[GLOSSY], 1, &found.mirror); context->PSSetShaderResources(pixel.of[REACH], 1, &found.reach);
         }
         drawTimed(draw);
@@ -810,7 +994,7 @@ template <class Draw> static void onDraw(ID3D11DeviceContext *context, UINT coun
     }
     bool shows = (g_rays || g_polished || g_hair || inspection::recording()) && reflect(count, v.Get(), vertex, pixel, draw);
     auto whole = [&] { draw(); detailSkin(context, pixel.skin, pixel.of[BUMPS], draw); };
-    if (g_water && !g_done) repeat(count, vertex, pixel, whole);
+    if ((g_water || g_glass) && !g_done) repeat(count, vertex, pixel, whole);
     if (!g_hair || !drawHair(count, indexed ? indexed->start : 0, indexed ? indexed->base : 0, v.Get(), vertex, pixel)) {
         if (g_hair && vertex.of[JOINTS] != NONE && pixel.of[LIGHT] == NONE) { State game; if (game.targets[4] && game.depth && !g_lit) hair::shadow(count, draw); }
         auto ambient = salonLight(vertex, pixel);
@@ -831,12 +1015,20 @@ static void STDMETHODCALLTYPE drawIndexed(ID3D11DeviceContext *context, UINT cou
 
 // Draws hair in place of the game, if this piece of the character is hair.
 static bool drawHair(UINT count, UINT start, INT base, ID3D11VertexShader *shader, const Slots &vertex, const Slots &pixel) {
-    if (vertex.of[JOINTS] == NONE || pixel.of[CUSTOMIZE] == NONE || pixel.of[DIFFUSE] != NONE || pixel.of[DECAL] != NONE || pixel.of[CAMERA] == NONE || pixel.of[BUMPS] == NONE || pixel.of[MASK] == NONE) return false;
-    State game; auto camera = sent(game.buffers[1][pixel.of[CAMERA]]); auto ambient = pixel.of[AMBIENT] == NONE ? std::nullopt : sent(game.buffers[1][pixel.of[AMBIENT]]);
+    if (!isHair(vertex, pixel)) return false;
+    State game; auto &wall = g_mirrors[WALL]; bool twice = g_begun && !g_done && wall.shown && game.targets[0] && game.depth && full(game.depth); auto camera = sent(game.buffers[1][pixel.of[CAMERA]]); auto ambient = pixel.of[AMBIENT] == NONE ? std::nullopt : sent(game.buffers[1][pixel.of[AMBIENT]]);
     if (!camera) return false;
     hair::Seen seen{game.buffers[1][pixel.of[CAMERA]], game.buffers[1][pixel.of[CUSTOMIZE]], ambient ? reinterpret_cast<float *>(ambient->data()) : nullptr, reinterpret_cast<float *>(camera->data())[77],
-                    game.pictures[pixel.of[BUMPS]], game.pictures[pixel.of[MASK]], g_lamp, g_hair == 2 ? 1.f : 0.f, g_hair == 3 ? .5f : g_hair == 5 ? 1.f : 0.f, g_hair >= 3 ? 1.f : 0.f};
-    return hair::draw(g_device, g_context, shader, count, start, seen, [&](UINT some, UINT from) { g_drawIndexed(g_context, some, from, base); });
+                    game.pictures[pixel.of[BUMPS]], game.pictures[pixel.of[MASK]], g_lamp, g_hair == 2 ? 1.f : 0.f, g_hair == 3 ? .5f : g_hair == 5 ? 1.f : 0.f, g_hair >= 3 ? 1.f : 0.f, twice};
+    auto part = [&](UINT some, UINT from) { g_drawIndexed(g_context, some, from, base); };
+    bool drawn = hair::draw(g_device, g_context, shader, count, start, seen, part);
+    if (!twice) return drawn;
+    if (!drawn) { repeat(wall, game, vertex, pixel, [&] { part(count, start); }); return false; }
+    auto looking = converted(wall, CAMERA, seen.camera); auto nearest = twinPicture(wall, g_nearest.Get()); ComPtr<ID3D11DepthStencilView> before;
+    D3D11_DEPTH_STENCIL_VIEW_DESC z{DXGI_FORMAT_D24_UNORM_S8_UINT, D3D11_DSV_DIMENSION_TEXTURE2D}; g_device->CreateDepthStencilView(nearest.Get(), &z, &before);
+    seen.camera = looking.Get();
+    repeat(wall, game, vertex, pixel, [&](ID3D11RenderTargetView *solid) { hair::again(seen, {wall.there.m[0], {wall.back.m[0][3], wall.back.m[1][3], wall.back.m[2][3]}, solid, before.Get()}, part); });
+    return true;
 }
 
 // Only the place's models are drawn many at once.
@@ -863,19 +1055,20 @@ static void STDMETHODCALLTYPE drawPlain(ID3D11DeviceContext *context, UINT count
 using Clear = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, ID3D11RenderTargetView *, const FLOAT *);
 static Clear g_clear;
 static void STDMETHODCALLTYPE clear(ID3D11DeviceContext *context, ID3D11RenderTargetView *target, const FLOAT *colour) {
-    if (g_water && context == g_context) if (auto twin = twinOf<ID3D11RenderTargetView>(target)) g_clear(context, twin.Get(), colour);
+    if (static constexpr float NOTHING[4]{}; context == g_context && g_lent && !ground::lit()) clear(context, std::exchange(g_lent, nullptr).Get(), NOTHING);        // a new frame begins
+    if (context == g_context) for (auto &mirror : g_mirrors) if (&mirror == &g_mirrors[UNDER] ? g_water : g_glass.has_value()) if (auto twin = twinOf<ID3D11RenderTargetView>(mirror, target)) g_clear(context, twin.Get(), colour);
     g_clear(context, target, colour);
 }
 
 static void STDMETHODCALLTYPE copyWhole(ID3D11DeviceContext *context, ID3D11Resource *to, ID3D11Resource *from) {
-    if (g_begun && !g_done && context == g_context && to && from) if (auto twin = twinOf<ID3D11Resource>(from)) g_copyWhole(context, twinPicture(to).Get(), twin.Get());
+    if (g_begun && !g_done && context == g_context && to && from) for (auto &mirror : g_mirrors) if (mirror.shown) if (auto twin = twinOf<ID3D11Resource>(mirror, from)) g_copyWhole(context, twinPicture(mirror, to).Get(), twin.Get());
     g_copyWhole(context, to, from);
 }
 
 using CopyPart = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, ID3D11Resource *, UINT, UINT, UINT, UINT, ID3D11Resource *, UINT, const D3D11_BOX *);
 static CopyPart g_copyPart;
 static void STDMETHODCALLTYPE copyPart(ID3D11DeviceContext *context, ID3D11Resource *to, UINT toPart, UINT x, UINT y, UINT z, ID3D11Resource *from, UINT part, const D3D11_BOX *box) {
-    if (g_begun && !g_done && context == g_context && to && from) if (auto twin = twinOf<ID3D11Resource>(from)) g_copyPart(context, twinPicture(to).Get(), toPart, x, y, z, twin.Get(), part, box);
+    if (g_begun && !g_done && context == g_context && to && from) for (auto &mirror : g_mirrors) if (mirror.shown) if (auto twin = twinOf<ID3D11Resource>(mirror, from)) g_copyPart(context, twinPicture(mirror, to).Get(), toPart, x, y, z, twin.Get(), part, box);
     g_copyPart(context, to, toPart, x, y, z, from, part, box);
 }
 
@@ -884,8 +1077,11 @@ static void STDMETHODCALLTYPE copyPart(ID3D11DeviceContext *context, ID3D11Resou
 void mirrorFrame() {           // after each frame
     g_begun = g_coloured = g_done = g_looked = false; ground::frame(); photo::frame();
     rays::frame((g_rays & PLACE) && (g_rays & (LIGHTING | REFLECTIONS))); hair::frame(); g_layers.clear(); g_traced = g_lit = false;
-    g_lights.clear();
+    g_lights.clear(); g_cast.Reset(); g_depth.Reset(); g_nearest.Reset(); g_picture.Reset(); g_glass = ground::glass();
+    if (!g_glass) rays::leftMirror();           // its pictures are large
+    for (auto &mirror : g_mirrors) { mirror.shown = mirror.veiled = false; if (!g_glass && !mirror.kept.empty()) forgetTwins(mirror); }
     for (auto &map : g_scenery) map.kept = false;
+    std::erase_if(g_suns, [](Sun &sun) { return ++sun.idle > 60; });        // the game makes new pictures for each size, and these are large
     if (g_water) g_water--;
     if (g_polished && !--g_polished) { ground::left(); rays::leftGround(); }      // their pictures are large
 }

@@ -186,10 +186,13 @@ never the design's own outfits.
 
 **Place and light.** `--place Studio` is the default, even and quiet, and the right one to
 compare in. Outdoors, `Savanna`, `Meadow`, `Forest` and `"New Gridania"` show an outfit as
-players see it. `Lake`, with a `--time` of day, and `Salon` are for beautiful pictures. `Stripes` shows the shape of
-shiny surfaces. `--light 90` turns the light. For pictures to show, `--render-scale 2` or `3`
+players see it. `Lake` and `"Golden Gallery"`, both with a `--time` of day, and `Salon` are for beautiful pictures. `Stripes` shows
+the shape of shiny surfaces. `--light 90` turns the light. For pictures to show, `--render-scale 2` or `3`
 takes them larger and `--landscape` takes 16:9. In the Winter Garden, under the Eclipse, in the Sun Court, in Neon Rain and at the Lake, `--showcase` needs 5 to 6 GB of
-graphics memory, and about 10 GB with `--render-scale 3`.
+graphics memory, and about 10 GB with `--render-scale 3`. The mirrors of the Golden Gallery need more: about 1.9 GB, and 1.2 GB for each million dots.
+Its `--showcase` pictures of 2048 × 2560 need 8 GB, so a card with 12 GB, as Windows and other programs keep a part. With `--render-scale 1` they need
+3.4 GB, so a card with 8 GB. `--render-scale 3` is too much for a card with 16 GB. When the pictures may not fit, a note says so as the run starts, and the run
+goes on. Then choose a lower `--render-scale`, or another place such as the Studio if it is 1 already.
 
 **To show a finished outfit.** `--showcase` takes pictures for its release: in the
 `"Winter Garden"`, a glass house at dusk, through a camera's lens that leaves the background soft,
@@ -208,11 +211,20 @@ light from the front keeps the outfit's own colours, and pink and blue light fro
 outfits. `front wide` and `front low` are there as well. `--light 90` has the noodle bar behind the outfit, `--light 180` the bright tea bar and
 `--light 270` the big screen. Rain, steam and the rings on the puddles stand still in a picture, and the same view always has the same.
 With `--full-body` or `--bodies`, give `--lens` 18 or more there, for the same reason as in the Sun Court.
-`--showcase Lake` does it outdoors, on a wooden jetty in a quiet lake, with a cherry tree in blossom. It alone has a time of day:
+`--showcase Lake` does it outdoors, on a wooden jetty in still water, with a cherry tree in blossom. It has five times of day:
 `--time Morning` is soft and misty, `--time Day` bright and clear, `--time Sunset` warm, which it is unless told otherwise, `--time Evening` blue with
 the lanterns lit, and `--time Night` dark under the moon. For all five, use `--jobs` with a line for each, as in `night --time Night`. Compare two versions of an outfit only with the same `--time`. `front wide` and `front low`
 are there as well. `--light 37` has the cherry tree behind the outfit, `--light 292` the island and `--light 180` the woods. Water, petals and
 leaves move in the window. In a picture they stand still, and the same view always has the same.
+`--showcase "Golden Gallery"` does it in a palace: tall windows with silk curtains on one side, old mirrors on the other, a painted ceiling, chandeliers,
+polished parquet, and a formal garden outside. It suits gowns and other elegant outfits, embroidery, gold and silk. It has the times of the Lake:
+`--time Morning` has a low, pale sun, `--time Day` a high one and blue sky, `--time Sunset` a golden one with sunbeams in the haze, which it is unless told
+otherwise, `--time Evening` has all candles lit, as for a ball, and is blue outside, and `--time Night` has moonbeams on the floor and candles burned low.
+`front wide` and `front low` are there as well, with the whole length of the gallery and its great window. `--light 80` has the windows behind the outfit,
+`--light 180` the doors and `--light 250` the mirrors. They show the character from behind, so one picture has the front and the back of an outfit. The
+reflection stands beside the character. Take `front wide`, `front low` or `--landscape` for it, as the other upright views cut it off:
+`--showcase "Golden Gallery" --light 250 --views "front wide"`. The mirrors are old and a little dull, so judge the back itself in a view from the back. Through a
+longer `--lens`, the character hides more of the reflection.
 `--showcase` is only the usual choice of `--place`, `--moments`, `--views`, `--lens` and
 `--render-scale`: give one of them to change it, as in
 `--showcase --moments Idle "Pose 1" --views front "40 chest"`. `--views left right` shows the
@@ -721,7 +733,7 @@ copyright line, so whoever shares them should credit Square Enix.
 
 | Message | What to do |
 |---|---|
-| The game engine stopped | The PC may have too little memory: each engine takes about 5 GB. In the Winter Garden, under the Eclipse, in the Sun Court, in Neon Rain and at the Lake, a lower `--render-scale` needs less graphics memory. If another run is working, wait until it ends, then try once more. If it stops again, tell the user what you ran, with the log that the message names. |
+| The game engine stopped | The PC may have too little memory: each engine takes about 5 GB. In the Winter Garden, under the Eclipse, in the Sun Court, in Neon Rain, at the Lake and most of all in the Golden Gallery, a lower `--render-scale` needs less graphics memory. If another run is working, wait until it ends, then try once more. If it stops again, tell the user what you ran, with the log that the message names. |
 | "not all of the character fits in the rays" in `engine.log` | The outfit has more triangles or meshes than ray-traced light can take, so some of its shadows and reflections are missing. Leave out what isn't needed, or tell the user. |
 | Another picture run is working in ... | Give this run another folder. |
 | There is not enough space on the disk | Packages are unpacked in the TEMP folder of Windows, usually on `C:`, until the command ends. A long list of large packages can need 20 GB there. Make room on that drive, or split the list with `--only`. |
@@ -737,8 +749,8 @@ copyright line, so whoever shares them should credit Square Enix.
 | "Not measured: ... not in this picture" or "Not measured: ... hidden in this picture" | Nothing was checked, so this says nothing about the fit. The camera doesn't see those clothes: choose another view. |
 | "not in this picture" or "hidden in this picture" beside a measurement | Those clothes weren't checked in this picture: choose another view for them. The others were, and overlap that is listed is real. A piece that is all under the skin is hidden too. |
 | "..." isn't one of: ... | Take a name from that list. |
-| ... has no times of day for --time | Only the Lake has them. Add `--place Lake` or `--showcase Lake`, or leave out `--time`. |
-| A place such as Winter Garden, Eclipse, Sun Court, Neon Rain, Lake or Salon isn't in the list | Its files are missing. `pictures.cmd --version` says how to bring them back. |
+| ... has no times of day for --time | Only the Lake and the Golden Gallery have them. Add `--place Lake` or `--showcase "Golden Gallery"`, for example, or leave out `--time`. |
+| A place such as Winter Garden, Eclipse, Sun Court, Neon Rain, Lake, Golden Gallery or Salon isn't in the list | Its files are missing. `pictures.cmd --version` says how to bring them back. |
 | 2 other picture runs are working | Wait. This run starts when it is its turn. Others may be waiting too. |
 
 When the user reports a problem, include the exact command and what the engine said last. That
@@ -749,7 +761,7 @@ engine), and in `benchmark\aetherframe.log` for the studio.
 
 `pictures.cmd --version` prints this version and whether there is a newer one. After the user
 agreed, and with the studio closed, `pictures.cmd --update` installs it. Outfits, saved looks and
-settings stay. An update that brings a new place downloads 100 MB or more, 400 MB for the Lake.
+settings stay. An update that brings a new place downloads 100 MB or more, 390 MB for the Lake and 440 MB for the Golden Gallery.
 It says how much as it starts. On a slow connection it can take 15 minutes or more, so let it run in the background: a download that is stopped begins again from the start. If the user doesn't want it, `pictures.cmd --update skip` keeps later runs from asking
 until the version after.
 
@@ -763,9 +775,10 @@ Tell them about these when it helps. Some have no counterpart in `pictures.cmd`.
   with `--design`.
 - **Outfits, Game gear** puts on any piece of the game's own gear, alone or under an outfit.
 - **Character** has the skin, hair, poses and wetness. **Haircut, face, body...** changes the character.
-- **Scene** has the place, the weather, the time of day and the light. At the Lake, **Time of day** has the five
-  times of `--time`. Changing it keeps the view and where the character stands. The bar below the picture plays
-  animations, also in slow motion or frame by frame. The keyboard moves the character.
+- **Scene** has the place, the weather, the time of day and the light. At the Lake and in the Golden Gallery, **Time of day** has the
+  five times of `--time`. Changing it keeps the view and where the character stands. In the places for pictures, **Behind the character**
+  chooses what `--light` does here: in the Golden Gallery **Gallery** (0), **Windows** (80), **Doors** (180) or **Mirrors** (250). The bar
+  below the picture plays animations, also in slow motion or frame by frame. The keyboard moves the character.
 - **Check fit** looks for skin that shows through in five poses from four sides, and brings the
   user to the worst spots. **Look closer** has most measurements above, to point at with
   the mouse, and compares two packages: **This picture only** is Clipping with tail and hair, **Gap between two pieces** is
@@ -779,7 +792,8 @@ Tell them about these when it helps. Some have no counterpart in `pictures.cmd`.
 - **Check fit, Hide parts** hides parts of the clothes and of the skin. **Hide left side** and **Hide right side** leave
   one shoe of a pair.
 - **Save picture** saves what the picture shows, up to three times larger, in the user's Pictures folder.
-  In the Winter Garden, under the Eclipse, in the Sun Court, in Neon Rain and at the Lake the largest size depends on the memory of the graphics card.
+  In the Winter Garden, under the Eclipse, in the Sun Court, in Neon Rain, at the Lake and in the Golden Gallery the largest size depends on the memory
+  of the graphics card.
 - **Ctrl+Z** undoes what the user changed in the window, up to 100 steps back, and **Ctrl+Y** redoes it.
 
 ## In a project of your own

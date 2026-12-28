@@ -19,7 +19,7 @@ cbuffer Frame : register(b0) {
     float4 Ambient[3]; float3 AmbientColour; uint Lights;
     Light Light_[64];
     uint4 First[64];                                // each piece's first corner, and whether it is a garment (top bit) or see-through (next)
-    row_major float3x4 ToWorld; uint Placed, Tick; float Narrow;       // from places as the camera sees them to places in the world, whether rays can hit the place there (2: its shadows on the place are wanted too), the frame's number, and how much of its width the sun keeps for the place's shadows
+    row_major float3x4 ToWorld; uint Placed, Tick; float Narrow, Unused_; float3 Eye; float Unused2; float4 Glass;       // from places as the camera sees them to places in the world, whether rays can hit the place there (2: its shadows on the place are wanted too), the frame's number, and how much of its width the sun keeps for the place's shadows. Eye: from where the character is seen, at 0 but for a mirror. Glass: a wall mirror of the place
 }
 
 cbuffer Camera : register(b1) {                     // the one under the water sees the character from elsewhere

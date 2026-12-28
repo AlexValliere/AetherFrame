@@ -4,7 +4,7 @@
 // which is kept for that in the next frame. Then, each frame:
 // 1. While the game draws the haircut's solid parts, its posed triangles are kept and the hairs follow them.
 // 2. The strips are left out of the picture. They still cast the game's shadows, and fur stays.
-// 3. Where the game would add the strips' soft ends, the hairs are drawn and lit (hair.hlsl).
+// 3. Where the game would add the strips' soft ends, the hairs are drawn and lit (hair.hlsl). A wall mirror then shows them once more, see mirror.cpp.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -36,7 +36,7 @@ struct Cut {                                    // a haircut the game has drawn
     ComPtr<ID3D11Buffer> corners; ComPtr<ID3D11ShaderResourceView> cornersView, grownView, posedView, underView; ComPtr<ID3D11UnorderedAccessView> posed;
 };
 static std::list<Cut> g_cuts;
-static Cut *g_worn; static bool g_drawn, g_dark;            // this frame
+static Cut *g_worn; static bool g_drawn, g_dark, g_again;           // this frame. g_again: the last piece was drawn with its hairs
 static u32 g_main, g_largest;           // corners of the largest grown piece of hair in the last frame, and so far in this one. A few haircuts have a second, small piece
 static bool g_placed;                           // the lights that cast shadows on the hair are known
 // A new haircut waits for a frame in which the rest of the character is kept, so that its hairs grow clear of her skin and of what she wears.
@@ -47,13 +47,13 @@ static u32 g_rest, g_need, g_room; static bool g_lacks, g_poor;         // corne
 static ID3D11Device *g_device; static ID3D11DeviceContext *g_context;
 static ComPtr<ID3D11DeviceContext> g_apart;     // keeps the game's own settings apart
 static ComPtr<ID3D11ComputeShader> g_pose, g_bounds;
-static ComPtr<ID3D11VertexShader> g_mark, g_thread, g_under, g_whole; static ComPtr<ID3D11GeometryShader> g_body; static ComPtr<ID3D11PixelShader> g_shade, g_colour, g_below, g_hide, g_plain, g_before, g_blend;
+static ComPtr<ID3D11VertexShader> g_mark, g_thread, g_under, g_whole; static ComPtr<ID3D11GeometryShader> g_body; static ComPtr<ID3D11PixelShader> g_shade, g_colour, g_below, g_hide, g_plain, g_before, g_blend, g_full;
 static ComPtr<ID3D11Buffer> g_indices, g_frame; static ComPtr<ID3D11SamplerState> g_smooth; static ComPtr<ID3D11RasterizerState> g_bothSides;
-static ComPtr<ID3D11DepthStencilState> g_less, g_greater, g_equal, g_always; static ComPtr<ID3D11BlendState> g_over;
+static ComPtr<ID3D11DepthStencilState> g_less, g_greater, g_equal, g_always, g_marked; static ComPtr<ID3D11BlendState> g_over, g_veil;
 static ComPtr<ID3D11DepthStencilView> g_shadeTarget[SHADOWS], g_shadeAll; static ComPtr<ID3D11ShaderResourceView> g_shadeView, g_middleView; static ComPtr<ID3D11UnorderedAccessView> g_middle;
 
 static constexpr u32 FRAME = offsetof(rays::Frame, first);
-struct Sent { u8 frame[FRAME]; float width, pixel; u32 hairs, seen; float lamp, gloss, dry, unused; };         // as in hair.hlsl
+struct Sent { u8 frame[FRAME]; float width, pixel; u32 hairs, seen; float lamp, gloss, dry, unused, there[12], eye[4]; };         // as in hair.hlsl
 
 static ComPtr<ID3D11Buffer> buffer(size_t size, u32 bind, const void *data = nullptr, u32 stride = 0) {
     D3D11_BUFFER_DESC d{static_cast<u32>(size), D3D11_USAGE_DEFAULT, bind, 0, stride ? D3D11_RESOURCE_MISC_BUFFER_STRUCTURED : 0u, stride};
@@ -82,7 +82,7 @@ static void start() {
     g_device->CreateVertexShader(hair_under, sizeof hair_under, nullptr, &g_under); g_device->CreateGeometryShader(hair_body, sizeof hair_body, nullptr, &g_body); g_device->CreatePixelShader(hair_below, sizeof hair_below, nullptr, &g_below); g_device->CreatePixelShader(hair_dark, sizeof hair_dark, nullptr, &g_hide);
     g_device->CreatePixelShader(hair_shade, sizeof hair_shade, nullptr, &g_shade); g_device->CreatePixelShader(hair_colour, sizeof hair_colour, nullptr, &g_colour);
     g_device->CreatePixelShader(hair_plain, sizeof hair_plain, nullptr, &g_plain); g_device->CreatePixelShader(hair_before, sizeof hair_before, nullptr, &g_before);
-    g_device->CreatePixelShader(hair_blend, sizeof hair_blend, nullptr, &g_blend);
+    g_device->CreatePixelShader(hair_blend, sizeof hair_blend, nullptr, &g_blend); g_device->CreatePixelShader(hair_full, sizeof hair_full, nullptr, &g_full);
 
     std::vector<u32> corners; corners.reserve(HAIRS * (POINTS - 1) * 6);
     for (u32 h = 0; h < HAIRS; h++) for (u32 k = 0; k + 1 < POINTS; k++) for (u32 c : {0, 1, 2, 2, 1, 3}) corners.push_back(2 * (h * POINTS + k) + c);
@@ -101,6 +101,9 @@ static void start() {
     g_less = order(D3D11_COMPARISON_LESS, true); g_greater = order(D3D11_COMPARISON_GREATER, true);         // in the game's picture, near is greater
     g_equal = order(D3D11_COMPARISON_EQUAL, false); g_always = order(D3D11_COMPARISON_ALWAYS, true);
     D3D11_BLEND_DESC b{}; b.RenderTarget[0] = {TRUE, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD, D3D11_BLEND_ZERO, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, 7}; g_device->CreateBlendState(&b, &g_over);
+    b.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA; b.RenderTarget[0].RenderTargetWriteMask = 15; g_device->CreateBlendState(&b, &g_veil);
+    D3D11_DEPTH_STENCIL_DESC m{TRUE, D3D11_DEPTH_WRITE_MASK_ALL, D3D11_COMPARISON_GREATER, TRUE, 0, 8}; m.FrontFace = m.BackFace = {D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_REPLACE, D3D11_COMPARISON_ALWAYS};
+    g_device->CreateDepthStencilState(&m, &g_marked);           // as the game marks the character
 
     auto shade = picture(SHADE, SHADE, DXGI_FORMAT_R32_TYPELESS, D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE, 1, SHADOWS);
     D3D11_DEPTH_STENCIL_VIEW_DESC z{DXGI_FORMAT_D32_FLOAT, D3D11_DSV_DIMENSION_TEXTURE2DARRAY}; z.Texture2DArray = {0, 0, SHADOWS}; g_device->CreateDepthStencilView(shade.Get(), &z, &g_shadeAll);
@@ -260,7 +263,7 @@ void shadow(u32 count, const std::function<void()> &draw) {
     }
 }
 
-static void show(Cut &cut, const Seen &seen, ID3D11RenderTargetView *target, ID3D11DepthStencilView *depth) {
+static void show(Cut &cut, const Seen &seen, ID3D11RenderTargetView *target, ID3D11DepthStencilView *depth, const Mirrored *mirrored = nullptr) {
     ComPtr<ID3D11Resource> r; depth->GetResource(&r); D3D11_TEXTURE2D_DESC size; static_cast<ID3D11Texture2D *>(r.Get())->GetDesc(&size);
     static u32 width, height; static ComPtr<ID3D11RenderTargetView> drawn; static ComPtr<ID3D11DepthStencilView> near_; static ComPtr<ID3D11ShaderResourceView> drawnView, nearView;
     if (width != size.Width || height != size.Height) {
@@ -276,6 +279,7 @@ static void show(Cut &cut, const Seen &seen, ID3D11RenderTargetView *target, ID3
     Sent numbers{}; rays::Frame frame = rays::seen(); memcpy(frame.ambient, seen.ambient, 48); for (float &channel : frame.ambientColour) channel = seen.ambient[15];
     memcpy(numbers.frame, &frame, FRAME);
     numbers.width = WIDTH; numbers.pixel = 2 / seen.zoom / height; numbers.hairs = cut.hairs; numbers.lamp = seen.lamp; numbers.gloss = seen.gloss; numbers.dry = seen.dry;
+    static constexpr float SAME[12]{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}; memcpy(numbers.there, mirrored ? mirrored->there : SAME, sizeof SAME); if (mirrored) memcpy(numbers.eye, mirrored->eye, sizeof mirrored->eye);
     auto *c = g_apart.Get();
     if (!std::exchange(g_placed, true)) { send(numbers, 0); bounds(cut); }
     auto threads = [&](u32 hairs) {
@@ -292,7 +296,7 @@ static void show(Cut &cut, const Seen &seen, ID3D11RenderTargetView *target, ID3
     };
 
     D3D11_VIEWPORT port{0, 0, SHADE, SHADE, 0, 1}; c->RSSetViewports(1, &port); c->OMSetDepthStencilState(g_less.Get(), 0);
-    for (u32 s = 0; s < std::min(SHADOWS, frame.lights); s++) {
+    for (u32 s = 0; !mirrored && s < std::min(SHADOWS, frame.lights); s++) {
         if (!g_dark) c->ClearDepthStencilView(g_shadeTarget[s].Get(), D3D11_CLEAR_DEPTH, 1, 0);
         send(numbers, s); c->OMSetRenderTargets(0, nullptr, g_shadeTarget[s].Get()); strips(g_hide.Get(), nullptr); threads(cut.hairs);
     }
@@ -309,10 +313,11 @@ static void show(Cut &cut, const Seen &seen, ID3D11RenderTargetView *target, ID3
     c->PSSetShader(g_colour.Get(), nullptr, 0); c->PSSetShaderResources(0, 3, lighting); c->PSSetSamplers(0, 1, g_smooth.GetAddressOf()); threads(cut.hairs);
 
     ID3D11ShaderResourceView *found[] = {drawnView.Get(), nearView.Get()};
-    c->OMSetRenderTargets(1, &target, depth); c->OMSetDepthStencilState(g_greater.Get(), 0); c->OMSetBlendState(g_over.Get(), nullptr, ~0u);
+    c->OMSetRenderTargets(1, &target, mirrored ? mirrored->nearest : depth); c->OMSetDepthStencilState(g_greater.Get(), 0); c->OMSetBlendState((mirrored ? g_veil : g_over).Get(), nullptr, ~0u);
     c->VSSetShader(g_whole.Get(), nullptr, 0); c->PSSetShader(g_blend.Get(), nullptr, 0); c->PSSetShaderResources(0, 2, found); c->Draw(3, 0);
+    if (mirrored) { c->OMSetRenderTargets(1, &mirrored->solid, depth); c->OMSetDepthStencilState(g_marked.Get(), 8); c->OMSetBlendState(nullptr, nullptr, ~0u); c->PSSetShader(g_full.Get(), nullptr, 0); c->Draw(3, 0); }
 
-    bounds(cut);                                // for the next frame
+    if (mirrored || !seen.twice) bounds(cut);   // for the next frame
     finish();
 }
 
@@ -340,9 +345,15 @@ bool draw(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11VertexShader
     if (targets[1] && !g_worn && count >= g_main) { g_worn = &cut; keep(cut.keeper.Get(), cut.corners.Get(), whole); pose(cut); }
     if (g_worn != &cut) { g_own = targets[1]; return false; }          // a second piece stays as the game draws it, in every pass
     ComPtr<ID3D11BlendState> blend; float factor[4]; UINT mask; D3D11_BLEND_DESC b{}; context->OMGetBlendState(&blend, factor, &mask); if (blend) blend->GetDesc(&b);
-    if (!targets[1] && b.RenderTarget[0].BlendEnable && !g_drawn && seen.ambient) { g_drawn = true; show(cut, seen, targets[0].Get(), depth.Get()); }
+    if (g_again = !targets[1] && b.RenderTarget[0].BlendEnable && !g_drawn && seen.ambient) { g_drawn = true; show(cut, seen, targets[0].Get(), depth.Get()); }
     for (auto [some, from] : cut.fur) part(some, from);
     return true;
+}
+
+void again(const Seen &seen, const Mirrored &mirrored, const std::function<void(u32, u32)> &part) {
+    ComPtr<ID3D11RenderTargetView> target; ComPtr<ID3D11DepthStencilView> depth; g_context->OMGetRenderTargets(1, &target, &depth);
+    if (g_again && depth) show(*g_worn, seen, target.Get(), depth.Get(), &mirrored);
+    for (auto [some, from] : g_worn->fur) part(some, from);
 }
 
 void frame() {

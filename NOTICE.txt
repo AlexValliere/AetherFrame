@@ -15,8 +15,9 @@ others:
   (engine/scenery.cpp). Walking and jumping use the game's own numbers
   (engine/aetherframe.cpp). No right is claimed in what is Square Enix's.
 - The random numbers of the rain (`dice` in engine/photo.hlsl, and variants in
-  the shaders of Neon Rain and the Lake) come from "Hash without Sine" by David Hoskins,
-  https://www.shadertoy.com/view/4djSRW, whose notice is below.
+  the shaders of Neon Rain, the Lake and the Golden Gallery) come from "Hash
+  without Sine" by David Hoskins, https://www.shadertoy.com/view/4djSRW, whose
+  notice is below.
 - The random numbers of the rings that rain makes on the ground of Neon Rain,
   which other places bring along, come from "Voronoise" by Inigo Quilez,
   https://www.shadertoy.com/view/Xd23Dh, whose notice is below.
@@ -26,14 +27,25 @@ others:
   https://creativecommons.org/licenses/by-sa/4.0/, and end as in xxHash by Yann
   Collet, whose notice is below.
 - The random numbers of the separate hairs (`random` in engine/hair.hlsl) are
-  those of noise3.c in Graphics Gems II, from the Radiance renderer.
+  those of noise3.c in Graphics Gems II, from the Radiance renderer. How light
+  leaves such a hair (`reflected`) is after Marschner and others, d'Eon and
+  others, and Brian Karis. Which way painted hairs lean (engine/grow.cpp) is
+  measured after Farid and Simoncelli.
 - The brightness curve of the places for pictures (`curve` in engine/photo.hlsl)
   is Krzysztof Narkowicz's, free to use under CC0. The fine noise that hides
-  steps between brightnesses is Jorge Jimenez's interleaved gradient noise.
+  steps between brightnesses is Jorge Jimenez's interleaved gradient noise, and
+  the first filter of the glow (`smaller`) is his as well.
+- Which part of the sun a light ray goes to (`sunward` in engine/light.hlsl)
+  follows Martin Roberts' R2 sequence.
 - The shaders of the Lake follow published formulas: how much water in waves
   reflects, after Bruneton, Neyret and Holzschuch, how much polish reflects,
   after Brian Karis, how a picture's lean turns with its surface, after
   Christian Schueler, and colours of a screen, after Ian Taylor.
+- The shaders of the Golden Gallery use the last three of these as well. How the
+  haze there scatters light is after Henyey and Greenstein. How the sun glints
+  on polish, there and at the Lake, is after Trowbridge and Reitz, with
+  Christophe Schlick's approximation. Smooth curves between a picture's dots
+  are after Sigg and Hadwiger, and places spread over a disc after Helmut Vogel.
 - The scripts that make the Lake follow published methods too. The sky: light
   scattered many times after Sebastien Hillaire, numbers of the air by Eric
   Bruneton, colours of light after Wyman, Sloan and Shirley, and the random
@@ -43,6 +55,14 @@ others:
   lines after Catmull and Rom, and skins after S. F. Gibson. Their pictures at
   small sizes: Ignacio Castano. The rocks with fewer corners: Garland and
   Heckbert. Noise: Ken Perlin and Steven Worley.
+- The scripts that make the Golden Gallery use those of the Lake for the skies,
+  the land and the leaves, and more published methods. Cloth that falls into its
+  folds: "Small Steps in Physics Simulation" by Miles Macklin and others, with
+  smooth lines after Catmull and Rom. The strokes of the painted ceiling: Aaron
+  Hertzmann. Triangles between points: Bowyer and Watson. Carving with fewer
+  corners: Garland and Heckbert. Cracks in paint, glaze and marble: Steven
+  Worley. Light without grain: Rousselle, Knaus and Zwicker, and Bitterli and
+  others.
 - FINAL FANTASY XIV, the benchmark and the outfits belong to their owners.
 
 Hash without Sine

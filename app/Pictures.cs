@@ -23,12 +23,12 @@ static class Pictures
         old pictures. --list-meshes leaves pictures alone.
 
           --showcase [<place>]       pictures to show a finished outfit with: in the Winter Garden, at the Lake with
-                                     --showcase Lake, under the Eclipse with --showcase Eclipse, or in the Sun Court
-                                     or Neon Rain with --showcase "Sun Court" or "Neon Rain",
+                                     --showcase Lake, under the Eclipse with --showcase Eclipse, or in the Golden Gallery, the
+                                     Sun Court or Neon Rain with --showcase "Golden Gallery", "Sun Court" or "Neon Rain",
                                      through a camera's lens, at twice the size, standing,
                                      from the front, half from each side, from the back, and closer.
-                                     The Eclipse has one more, from further away, with the whole ring. The Lake, the Sun Court
-                                     and Neon Rain have that and one from near the ground.
+                                     The Eclipse has one more, from further away, with the whole ring. The Lake, the Golden
+                                     Gallery, the Sun Court and Neon Rain have that and one from near the ground.
                                      --place, --time, --moments, --views, --lens, --render-scale and --landscape still choose something else.
           --design <name>            also wears a design saved in the studio
           --character <name>         a character from the studio's Character list, or a saved file, as in FFXIV_CHARA_07
@@ -117,7 +117,7 @@ static class Pictures
           --skin <name>              Smooth (default), Game, Glowing, Matte, Natural
           --hair <name>              Game (unless told otherwise), or Natural, Glossy, Washed, WashedShiny or WashedMatte to draw every hair
           --place <name>             a place from the studio's Place list (default Studio)
-          --time <time of day>       for the Lake: Morning, Day, Sunset (unless told otherwise), Evening or Night,
+          --time <time of day>       for the Lake and the Golden Gallery: Morning, Day, Sunset (unless told otherwise), Evening or Night,
                                      as in --showcase Lake --time Night. Other places have one light.
           --light <angle>            turns the light
           --light-steps <angles>...  hold each angle in the chosen place, e.g. -6 -3 0 3 6. Defaults to Real, Idle and front.
@@ -1091,15 +1091,17 @@ static class Pictures
             throw new ArgumentException("\"with chest\" and \"with hips\" need a full body. Leave out --head-only or --faces, or use --full-body for a supported character.");
         int skin = (int)Enum.Parse<Skin>(Pick(Enum.GetNames<Skin>(), Given["skin"][0], n => n)), hair = (int)Enum.Parse<Hair>(Pick(Enum.GetNames<Hair>(), Given["hair"][0], n => n));
         IEnumerable<Scene> places = Scenes.Places;
-        if (Given["place"] is [var named, ..] && places.SelectMany(p => p.Times, (p, t) => (p.Name, Time: t.Name)).FirstOrDefault(p => named.EndsWith(p.Time, StringComparison.OrdinalIgnoreCase)) is { Time: { } wanted } at)
-            throw new ArgumentException($"{wanted} is a time of day. Use {(Given["showcase"].Length > 0 ? "--showcase" : "--place")} {at.Name} --time {wanted}.");
+        static string Quoted(string name) => name.Contains(' ') ? $"\"{name}\"" : name;
+        if (Given["place"] is [var named, ..] && places.SelectMany(p => p.Times, (p, t) => (p.Name, Time: t.Name)).Where(p => named.EndsWith(p.Time, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(p => named.Contains(p.Name.Split(' ')[^1], StringComparison.OrdinalIgnoreCase)).FirstOrDefault() is { Time: { } wanted } at)
+            throw new ArgumentException($"{wanted} is a time of day. Use {(Given["showcase"].Length > 0 ? "--showcase" : "--place")} {Quoted(at.Name)} --time {wanted}.");
         if (Given["place"].Length > 1)
             throw new ArgumentException("Give --place one place. Put a name of several words in quotes, as in --place \"Winter Garden\". A time of day goes behind --time, as in --place Lake --time Night.");
         var place = Given["place"].Length == 0 ? Scenes.Default : Pick(places, Given["place"][0], s => s.Name);
         // Up to 1.10 these were the moon and the tree. Who showcases the Lake or names a time knows the new one.
         if (place.Name == "Lake" && Given["time"].Length + Given["showcase"].Length == 0 && degrees is 180 or 270)
-            report(degrees == 180 ? "Note: The Lake is new. --light 180 has the woods behind the character now. For the moon, use --time Night --views \"front low\" without --light."
-                : "Note: The Lake is new. The tree is behind the character with --light 37 now.");
+            report(degrees == 180 ? "Note: The Lake changed in 1.11. --light 180 has the woods behind the character now. For the moon, use --time Night --views \"front low\" without --light."
+                : "Note: The Lake changed in 1.11. The tree is behind the character with --light 37 now.");
         if (Given["time"] is [var time])
         {
             if (place.Times.Length > 0) place = place.At(Pick(place.Times, time, t => t.Name).Name);
@@ -1107,7 +1109,7 @@ static class Pictures
             {
                 if (Given["sweep"].Length > 0) throw new ArgumentException("--sweep uses the Stripes place, which has no times of day. Leave out --time.");
                 string[] with = [.. places.Where(p => p.Times.Length > 0).Select(p => p.Name)];
-                throw new ArgumentException($"{place.Name} has no times of day for --time. " + (with.Length == 0 ? "No place in this copy has." : $"Choose a place that has, as in --place {with[0]} --time {time}. These have: {string.Join(", ", with)}."));
+                throw new ArgumentException($"{place.Name} has no times of day for --time. " + (with.Length == 0 ? "No place in this copy has." : $"Choose a place that has, as in --place {Quoted(with[0])} --time {time}. These have: {string.Join(", ", with)}."));
             }
         }
         // The same picture has the same inputs, whether its time was named or is the usual one
@@ -1140,8 +1142,8 @@ static class Pictures
                 design?.Gear.Any(p => p.Item > 0 && p.Gear.Set == setId && (!head || p.Part == 0)) != true))
                 throw new ArgumentException($"No active item uses set {setId} for --only-set.");
         }
-        if (place.Set != null && !listMeshes && (long)Width * Height > PhotoSet.MostDots)
-            report(FormattableString.Invariant($"Note: Pictures of {Width} × {Height} in the {place.Name} need about {PhotoSet.Needs((long)Width * Height) / 1024:0.#} GB of graphics memory, which may be more than this card has free. If the engine stops, use a lower --render-scale."));
+        if (place.Set is { } photo && !listMeshes && (long)Width * Height > photo.MostDots)
+            report(FormattableString.Invariant($"Note: Pictures of {Width} × {Height} in the {place.Name} need about {photo.Needs((long)Width * Height) / 1024:0.#} GB of graphics memory, which may be more than this card has free. If the engine stops, {(RenderScale > 1 ? "use a lower --render-scale" : "take them in the Studio")}."));
         if (Given["faces"].Length + Given["head-only"].Length == 0 && HeadOnly("", look))
             report($"Note: Only head gear is shown, as on everyone but a female Miqo'te. {(RacePreview.Supports(look) ? "Add --full-body for the whole outfit." : "Whole outfits need a female Hyur, Elezen, Miqo'te, Au Ra or Viera.")}");
         string[] Checked((string Name, List<Outfit> Outfits) version, bool headOnly)

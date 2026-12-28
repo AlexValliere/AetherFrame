@@ -12,7 +12,7 @@
 
 namespace rays {
 
-static constexpr u32 TURNS = 12;                // of the card that may be under way
+static constexpr u32 TURNS = 20;                // of the card that may be under way
 static constexpr float NARROW = .1f;            // how much of its width the sun keeps for the place's shadows, when they are wanted sharp
 static constexpr char SOURCE[] = R"(
     Texture2D<float> Depth : register(t0); Texture2D<uint2> Marks : register(t1); Texture2D<float4> Normal : register(t2), Surface : register(t3), Shadow : register(t4), Kernel : register(t5);
@@ -22,6 +22,7 @@ static constexpr char SOURCE[] = R"(
     }
     struct Type { uint lighting, profile; float width, backScatter; float4 more[7]; };
     cbuffer Types : register(b1) { Type Types_[256]; }                                          // the game's g_ShaderTypeParameter
+    cbuffer Back : register(b2) { row_major float3x4 ToGame; }                                  // for a mirror's camera
     RWTexture2D<float4> Seen : register(u0), Facing : register(u1);
 
     // How much light the game lets through a surface that faces away from it, as its light shaders work it out: hair does, most skin and clothes don't.
@@ -34,15 +35,17 @@ static constexpr char SOURCE[] = R"(
         return t.backScatter * dot(colour, 1. / 3);
     }
 
-    void gathered(uint2 p, bool place) {
+    void gathered(uint2 p, bool place, bool back = false) {
         uint w, h; Seen.GetDimensions(w, h);
         float4 v = mul(InvProj, float4((p + .5) / float2(w, h) * float2(2, -2) + float2(-1, 1), max(Depth[p], 1e-6), 1)), s = Surface[p];
-        float sun = Shadow[p].x;
-        Seen[p] = float4(v.xyz / v.w, Marks[p].g & 8 ? sun * sun : place && Depth[p] > 0 ? -2 : -1);       // the game marks the character. -2: the place, where rays look for her shadow
-        Facing[p] = float4(normalize(Normal[p].xyz - .5) * (1 + through(Normal[p], s)), lerp(s.y, .23, saturate((s.w - .2) * 1.25)));      // longer by the light let through
+        float sun = Shadow[p].x; float3 at = v.xyz / v.w, n = normalize(Normal[p].xyz - .5);
+        if (back) { at = mul(ToGame, float4(at, 1)); n = mul((float3x3)ToGame, n); }
+        Seen[p] = float4(at, Marks[p].g & 8 ? sun * sun : place && Depth[p] > 0 ? -2 : -1);       // the game marks the character. -2: the place, where rays look for the character's shadow
+        Facing[p] = float4(n * (1 + through(Normal[p], s)), lerp(s.y, .23, saturate((s.w - .2) * 1.25)));      // longer by the light let through
     }
     [numthreads(8, 8, 1)] void gather(uint2 p : SV_DispatchThreadID) { gathered(p, false); }
     [numthreads(8, 8, 1)] void gatherPlace(uint2 p : SV_DispatchThreadID) { gathered(p, true); }
+    [numthreads(8, 8, 1)] void gatherBack(uint2 p : SV_DispatchThreadID) { gathered(p, false, true); }
 
     // Rays are few, so each point also takes those of its neighbours on the same surface.
     Texture2D<float4> Places : register(t0), Facings : register(t1), OneKept : register(t2), OneThrown : register(t3);
@@ -111,12 +114,12 @@ struct Layer {                                  // as big as the game's picture
     ComPtr<ID3D11UnorderedAccessView> write[7]; ComPtr<ID3D11ShaderResourceView> read[7];
     ComPtr<ID3D11Texture2D> before[2]; ComPtr<ID3D11UnorderedAccessView> beforeWrite[2]; ComPtr<ID3D11ShaderResourceView> beforeRead[2]; u32 turn = 0;      // what earlier frames found of the place's shadows on the place: one is read while the other is written
 };
-static Layer g_layers[3]; static constexpr u32 SHOWN = 6, FLOOR = 2;      // solid pieces, see-through ones, and a polished floor
+static Layer g_layers[4]; static constexpr u32 SHOWN = 6, FLOOR = 2, MIRRORED = 3;      // solid pieces, see-through ones, a polished floor, and either kind of pieces in a wall mirror
 static ComPtr<ID3D12CommandAllocator> g_allocators[TURNS]; static ComPtr<ID3D12GraphicsCommandList4> g_list; static ComPtr<ID3D12Resource> g_numbers[TURNS]; static u64 g_done[TURNS]; static u32 g_slot;
 static ComPtr<ID3D12RootSignature> g_layout; static ComPtr<ID3D12PipelineState> g_program, g_sunProgram, g_floorProgram; static ComPtr<ID3D12DescriptorHeap> g_views;
 static ComPtr<ID3D11DeviceContext> g_apart;     // keeps the game's own settings apart
-static ComPtr<ID3D11ComputeShader> g_gather, g_gatherPlace, g_join, g_joinPlace, g_joinAll; static ComPtr<ID3D11VertexShader> g_corner; static ComPtr<ID3D11PixelShader> g_soft, g_shine, g_sunlit;
-static ComPtr<ID3D11BlendState> g_softBlend, g_shineBlend; static ComPtr<ID3D11DepthStencilState> g_character;
+static ComPtr<ID3D11ComputeShader> g_gather, g_gatherPlace, g_gatherBack, g_join, g_joinPlace, g_joinAll; static ComPtr<ID3D11VertexShader> g_corner; static ComPtr<ID3D11PixelShader> g_soft, g_shine, g_sunlit;
+static ComPtr<ID3D11Buffer> g_back; static ComPtr<ID3D11BlendState> g_softBlend, g_shineBlend; static ComPtr<ID3D11DepthStencilState> g_character;
 static float g_ambient[16];                     // of the last frame: the game tells it later
 
 static bool start() {
@@ -140,6 +143,8 @@ static bool start() {
     auto code = compile(SOURCE, "cs_5_0", "gather"); TRY(g_11->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &g_gather));
     code = compile(SOURCE, "cs_5_0", "join"); TRY(g_11->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &g_join));
     code = compile(SOURCE, "cs_5_0", "gatherPlace"); TRY(g_11->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &g_gatherPlace));
+    code = compile(SOURCE, "cs_5_0", "gatherBack"); TRY(g_11->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &g_gatherBack));
+    D3D11_BUFFER_DESC back{48, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER}; TRY(g_11->CreateBuffer(&back, nullptr, &g_back));
     code = compile(SOURCE, "cs_5_0", "joinPlace"); TRY(g_11->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &g_joinPlace));
     code = compile(SOURCE, "cs_5_0", "joinAll"); TRY(g_11->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &g_joinAll));
     code = compile(SOURCE, "vs_5_0", "corner"); TRY(g_11->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &g_corner));
@@ -224,7 +229,7 @@ template <class Ready> static bool cast(u32 number, ID3D12PipelineState *program
 
 // Runs rays for each point, and joins what they find. sun: for the sun alone.
 static bool trace(u32 number, const Lit &lit, Frame frame, bool sun) {
-    if (g_broken || !g_12 || number >= FLOOR || (!g_list && !start())) return false;
+    if (g_broken || !g_12 || number == FLOOR || number > MIRRORED || (!g_list && !start())) return false;
     Layer &l = g_layers[number];
     D3D11_TEXTURE2D_DESC d; lit.depth->GetDesc(&d);
     bool all = sun && lit.place && lit.all;
@@ -238,7 +243,11 @@ static bool trace(u32 number, const Lit &lit, Frame frame, bool sun) {
     ComPtr<ID3D11ShaderResourceView> depth, marks; D3D11_SHADER_RESOURCE_VIEW_DESC v{DXGI_FORMAT_R24_UNORM_X8_TYPELESS, D3D11_SRV_DIMENSION_TEXTURE2D}; v.Texture2D.MipLevels = 1;
     g_11->CreateShaderResourceView(lit.depth.Get(), &v, &depth); v.Format = DXGI_FORMAT_X24_TYPELESS_G8_UINT; g_11->CreateShaderResourceView(lit.depth.Get(), &v, &marks);
     ID3D11Buffer *game[] = {lit.camera.Get(), lit.types.Get()}; g_apart->CSSetConstantBuffers(0, 2, game);
-    each((lit.place ? g_gatherPlace : g_gather).Get(), {depth.Get(), marks.Get(), lit.normal.Get(), lit.surface.Get(), lit.scenery.Get(), lit.kernel.Get()}, {l.write[0].Get(), l.write[1].Get()});
+    if (lit.back) {
+        g_apart->UpdateSubresource(g_back.Get(), 0, nullptr, lit.back, 0, 0); g_apart->CSSetConstantBuffers(2, 1, g_back.GetAddressOf());
+        for (int i : {0, 1, 2}) frame.eye[i] = lit.back[4 * i + 3];
+    }
+    each((lit.back ? g_gatherBack : lit.place ? g_gatherPlace : g_gather).Get(), {depth.Get(), marks.Get(), lit.normal.Get(), lit.surface.Get(), lit.scenery.Get(), lit.kernel.Get()}, {l.write[0].Get(), l.write[1].Get()});
 
     bool cast_ = cast(number, (sun ? g_sunProgram : g_program).Get(), frame, [&] {
         if (sun && !lit.place) frame.place = 0;     // the game's own shadows of the place are in its picture then
@@ -250,12 +259,13 @@ static bool trace(u32 number, const Lit &lit, Frame frame, bool sun) {
     if (all) {
         g_apart->CSSetConstantBuffers(0, 1, game); l.turn ^= 1;
         each(g_joinAll.Get(), {l.read[0].Get(), l.read[1].Get(), l.read[2].Get(), l.read[3].Get(), l.beforeRead[l.turn ^ 1].Get()}, {l.write[4].Get(), l.write[5].Get(), l.write[6].Get(), l.beforeWrite[l.turn].Get()});
-    } else each((sun && lit.place ? g_joinPlace : g_join).Get(), {l.read[0].Get(), l.read[1].Get(), l.read[2].Get(), l.read[3].Get()}, {l.write[4].Get(), l.write[5].Get(), l.write[6].Get()});
+    } else each((sun && lit.place ? g_joinPlace : g_join).Get(), {l.read[0].Get(), l.read[1].Get(), l.read[2].Get(), l.read[3].Get()}, {l.write[4].Get(), l.write[5].Get(), sun && lit.back ? nullptr : l.write[6].Get()});       // the solid pieces in a mirror still need theirs of the sky
     return true;
 }
 
 // Adds the character's shadow to what the sun reaches: on the character, and with the place also on the place.
 void sun(u32 number, const Lit &lit, const float *light, ID3D11RenderTargetView *to, ID3D11DepthStencilView *marks) {
+    if (lit.back) number = MIRRORED;
     Frame frame = g_frame; frame.lights = 1; memcpy(frame.light[0].direction, light + 4, sizeof frame.light[0].direction);
     if (!trace(number, lit, frame, true)) return;
     paint(to, lit.place ? nullptr : marks, {g_layers[number].read[4].Get(), lit.scenery.Get()}, g_sunlit.Get(), nullptr);
@@ -265,6 +275,7 @@ void sun(u32 number, const Lit &lit, const float *light, ID3D11RenderTargetView 
 // Changes the light on the character. Returns how much of the sky each point sees.
 ID3D11ShaderResourceView *shade(u32 number, const Lit &lit) {
     static Frame lights;                        // the reflections change them later
+    if (lit.back) number = MIRRORED;
     if (!number) lights = g_frame;
     memcpy(lights.first, g_frame.first, sizeof lights.first);                   // see-through pieces come later
     memcpy(lights.ambient, g_ambient, 48); for (float &channel : lights.ambientColour) channel = g_ambient[15];
@@ -289,6 +300,12 @@ void leftGround() {
     if (!g_layers[FLOOR].width) return;
     for (u64 done : g_done) g_fence12->SetEventOnCompletion(done, nullptr);
     g_layers[FLOOR] = {};
+}
+
+void leftMirrorLight() {
+    if (!g_layers[MIRRORED].width) return;
+    for (u64 done : g_done) g_fence12->SetEventOnCompletion(done, nullptr);
+    g_layers[MIRRORED] = {};
 }
 
 }

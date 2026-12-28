@@ -5,6 +5,9 @@
 // A rough floor reflects what touches it sharply and what is further away less so: every point looks in several directions, along the way under
 // the floor. The shadow needs rays (light.hlsl): the place's lights are given by the command, as its own light is already in its colours.
 // A low sun throws a shadow that is longer than the floor. It falls on scenery, too, which says itself how much of its light the sun gives.
+//
+// A place can have a mirror on its wall. Its scenery is there a second time behind that plane, and mirror.cpp adds the character, and their reflection
+// in the floor that is seen there. The shadow that lies on something behind the plane is the one at the point of the room that the mirror shows there.
 #include "ground.h"
 #include "card.h"
 #include "photo.h"
@@ -19,10 +22,12 @@
 
 namespace ground {
 
-static std::mutex g_lock; static float g_at[3]{}; static float g_half = 8, g_open = 0, g_water = 0, g_deck = 0, g_hour = 0, g_next = 0; static bool g_lens, g_told; static std::optional<float> g_lamps; static rays::Frame g_lights;         // the sun is the last of them, if there is one
+static std::mutex g_lock; static float g_at[3]{}; static float g_half = 8, g_open = 0, g_water = 0, g_deck = 0, g_hour = 0, g_next = 0; static bool g_lens, g_told; static std::optional<float> g_lamps; static std::optional<Glass> g_glass; static rays::Frame g_lights;         // the sun is the last of them, if there is one
 void standing(float x, float y, float z) { std::lock_guard l(g_lock); g_at[0] = x; g_at[1] = y; g_at[2] = z; }
+std::array<float, 3> stands() { std::lock_guard l(g_lock); return {g_at[0], g_at[1], g_at[2]}; }
 std::optional<float> lamps() { std::lock_guard l(g_lock); return g_lamps; }
-void arrives(bool another) { std::lock_guard l(g_lock); g_hour = g_next; if (!std::exchange(g_told, false) && another) g_lamps.reset(); }
+std::optional<Glass> glass() { std::lock_guard l(g_lock); return g_glass; }
+void arrives(bool another) { std::lock_guard l(g_lock); g_hour = g_next; if (!std::exchange(g_told, false) && another) { g_lamps.reset(); g_glass.reset(); } }
 
 struct Picture { ComPtr<ID3D11Texture2D> all; ComPtr<ID3D11ShaderResourceView> read; ComPtr<ID3D11UnorderedAccessView> write; };
 static Picture make(ID3D11Device *device, u32 width, u32 height, DXGI_FORMAT format, u32 sizes = 1) {
@@ -33,7 +38,7 @@ static Picture make(ID3D11Device *device, u32 width, u32 height, DXGI_FORMAT for
     return p;
 }
 
-struct Numbers { float size[2], height, half, middle[3], shadow, taps, lit, open, water, sun[4], focus, band, disc, most, deck, unused[3]; };       // as in ground.hlsl
+struct Numbers { float size[2], height, half, middle[3], shadow, taps, lit, open, water, sun[4], focus, band, disc, most, deck, unused[3], glass[4]; };       // as in ground.hlsl
 static constexpr float SUN = 3;                     // the kind of light that light.hlsl takes for the sun
 
 // Scenery with light of its own.
@@ -146,7 +151,8 @@ static void shade(ID3D11Device *device, ID3D11DeviceContext *context, const Look
     float colour[3]{}; if (sunny) memcpy(colour, lights.light[lights.lights - 1].colour, sizeof colour);
     auto *c = g_apart.Get(); ID3D11UnorderedAccessView *none = nullptr; ID3D11ShaderResourceView *nothing[4]{};
     auto begin = [&] {
-        number({.size = {static_cast<float>(g_wide.width), static_cast<float>(g_wide.height)}, .height = at[1], .middle = {at[0], at[1], at[2]}, .shadow = 3, .sun = {colour[0], colour[1], colour[2]}, .deck = deck});
+        Numbers now{.size = {static_cast<float>(g_wide.width), static_cast<float>(g_wide.height)}, .height = at[1], .middle = {at[0], at[1], at[2]}, .shadow = 3, .sun = {colour[0], colour[1], colour[2]}, .deck = deck};
+        memcpy(now.glass, lights.glass, sizeof now.glass); number(now);
         ID3D11Buffer *constants[2] = {g_numbers.Get(), look.camera}; c->CSSetConstantBuffers(0, 2, constants); c->PSSetConstantBuffers(0, 1, g_numbers.GetAddressOf());
     };
     auto run = [&](ID3D11ComputeShader *shader, std::initializer_list<ID3D11ShaderResourceView *> from, ID3D11UnorderedAccessView *to) {
@@ -198,8 +204,9 @@ Found find(ID3D11Device *device, ID3D11DeviceContext *context, const Under &unde
         c->CSSetShader(shader, nullptr, 0); c->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
     };
     auto begin = [&] {
-        number({{static_cast<float>(width), static_cast<float>(height)}, at[1], half, {at[0], at[1], at[2]}, 7, careful ? lens.disc > 0 ? 128.f : 64.f : lens.disc > 0 ? 20.f : 12.f, under.place && under.common ? 1.f : 0.f, open, water,
-                {}, lens.focus, lens.band, lens.disc, lens.disc > 0 ? height * .025f : 0.f});
+        Numbers now{{static_cast<float>(width), static_cast<float>(height)}, at[1], half, {at[0], at[1], at[2]}, 7, careful ? lens.disc > 0 ? 128.f : 64.f : lens.disc > 0 ? 20.f : 12.f, under.place && under.common ? 1.f : 0.f, open, water,
+                    {}, lens.focus, lens.band, lens.disc, lens.disc > 0 ? height * .025f : 0.f};
+        memcpy(now.glass, lights.glass, sizeof now.glass); number(now);
         ID3D11Buffer *constants[3] = {g_numbers.Get(), under.camera, under.common}; c->CSSetConstantBuffers(0, 3, constants);
         ID3D11SamplerState *samplers[2] = {g_smooth.Get(), g_again.Get()}; c->CSSetSamplers(0, 2, samplers);
     };
@@ -241,16 +248,20 @@ Found lake(ID3D11Device *device, ID3D11DeviceContext *context, const Under &unde
     return {.mirror = shown.read.Get(), .reach = reach.read.Get()};
 }
 
-// ground pool <how high the character stands over the water> <which time of day it is there, from 0>, or: ground [open or water] <half the width of the floor's picture> <light from all around: r g b> then for each light: <0 a sheet, 1 a disc, 2 a ring> <middle: x y z> <one side: x y z> <the other: x y z> <r g b>
-//   [lens] [lamps <degrees>] [sun <the way to it: x y z> <how far it reaches on each side, as a part of the way> <r g b, compared with all other light where it shines, by what the place's shader measures that with: its green, or for a pool .2 .7 .1 of red, green and blue>]
+// ground pool <how high the character stands over the water> <which time of day it is there, from 0>, or: ground [open, water or tiled] <half the width of the floor's picture> <light from all around: r g b> then for each light: <0 a sheet, 1 a disc, 2 a ring> <middle: x y z> <one side: x y z> <the other: x y z> <r g b>
+//   [lens] [lamps <degrees>] [time <which time of day it is there, from 0>] [glass <n: x y z> <d> <r g b>] [sun <the way to it: x y z> <how far it reaches on each side, as a part of the way> <r g b, compared with all other light where it shines, by what the place's shader measures that with: its green, or for a pool .2 .7 .1 of red, green and blue>]
 // lens: what the floor reflects is out of focus as well, by how far away it is on the way over the floor.
 // lamps: all light on the character goes with the camera, as a photographer's lamps do. In the place they stand as they should for a camera at this angle.
+// time: as for a pool, for a place with a polished floor. The time changes with the place itself, see arrives().
+// glass: a mirror on a wall, in the plane n.p = d of the world, with n away from the room. r g b: how much of each colour comes back.
+// tiled: the picture is repeated as it is. Without any of these words it is shifted outside of the middle, as the first places' floors are.
 // open: the picture holds the whole floor, and this is how far from the middle it is as fine as can be.
 // water: the same, and as water leans much less than polished stone, the picture has four times the lean.
-// pool: moving water around a deck of planks, which is that high over the water, at this one of the place's times of day. The time changes with the place itself, see arrives(). The light from all around and the lights are those on the deck there, for the character's shadow.
+// pool: moving water around a deck of planks, which is that high over the water, at this one of the place's times of day. The light from all around and the lights are those on the deck there, for the character's shadow.
 std::string command(std::istream &in) {
-    float half, open = 0, water = 0, deck = 0, hour = 0; bool lens = false; std::optional<float> lamps; rays::Frame lights; std::string first; in >> first;
+    float half, open = 0, water = 0, deck = 0, hour = -1; bool lens = false; std::optional<float> lamps; std::optional<Glass> glass; rays::Frame lights; std::string first; in >> first;
     if (first == "pool") { if (!(in >> deck >> hour) || !(deck > 0 && deck < 10)) return "error invalid ground"; half = 8; }
+    else if (first == "tiled") { in >> half; open = -1; }
     else if (first == "open" || first == "water") { in >> open; half = 2 * open; water = first == "water"; } else half = strtof(first.c_str(), nullptr);
     if (!(in >> lights.ambientColour[0] >> lights.ambientColour[1] >> lights.ambientColour[2]) || !(half > .1f && half < 1000)) return "error invalid ground";
     for (std::string kind; in >> kind;) {
@@ -258,6 +269,15 @@ std::string command(std::istream &in) {
         if (kind == "lamps") {
             float front; if (!(in >> front) || !std::isfinite(front)) return "error invalid ground";
             lamps = front * 3.14159265f / 180; continue;
+        }
+        if (kind == "time") { if (!(in >> hour) || !(hour >= 0 && hour < 24)) return "error invalid ground"; continue; }
+        if (kind == "glass") {
+            glass.emplace(); auto &[plane, tint] = *glass;
+            for (float &one : plane) if (!(in >> one) || !(std::fabs(one) < 1000)) return "error invalid ground";
+            for (float &one : tint) if (!(in >> one) || !(one > 0 && one <= 1)) return "error invalid ground";
+            float size = std::hypot(plane[0], plane[1], plane[2]); if (!(size > .1f)) return "error invalid ground";
+            for (float &one : plane) one /= size;
+            memcpy(lights.glass, plane, sizeof plane); continue;
         }
         if (lights.lights == 9) return "error too many lights";
         auto &l = lights.light[lights.lights++];
@@ -271,7 +291,7 @@ std::string command(std::istream &in) {
         l.fade = strtof(kind.c_str(), nullptr); if (!(l.fade >= 0 && l.fade < SUN)) return "error invalid ground";
         for (float *three : {l.place, l.direction, l.inside[0], l.colour}) for (int i = 0; i < 3; i++) if (!(in >> three[i]) || !std::isfinite(three[i])) return "error invalid ground";
     }
-    std::lock_guard l(g_lock); g_half = half; g_open = open; g_water = water; g_deck = deck; if (deck > 0) g_next = hour; g_lens = lens; g_lamps = lamps; g_lights = lights; g_told = true;
+    std::lock_guard l(g_lock); g_half = half; g_open = open; g_water = water; g_deck = deck; if (hour >= 0) g_next = hour; g_lens = lens; g_lamps = lamps; g_glass = glass; g_lights = lights; g_told = true;
     return "ok";
 }
 

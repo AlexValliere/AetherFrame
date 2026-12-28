@@ -35,8 +35,8 @@ struct Start { float3 place, side; };               // where rays start, and whi
 // The character's shapes are coarse, which makes round surfaces shade themselves in steps. Rays start from where a smooth surface would be.
 Start start(float3 place, float3 n) {
     Start o = { place + n * .0025, n };
-    float far = length(place), nearest = .02; uint piece = 0, triangle_ = 0; float3 b = 0;
-    RayDesc r = { (float3)0, far - nearest, place / far, far + nearest - .002 }; RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> q;
+    float3 way = place - Eye; float far = length(way), nearest = .02; uint piece = 0, triangle_ = 0; float3 b = 0;
+    RayDesc r = { Eye, far - nearest, way / far, far + nearest - .002 }; RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> q;
     q.TraceRayInline(Body, 0, 0xFF, r);
     while (q.Proceed()) {                           // the one the game shows, or the outer one of layers that touch
         float off = q.CandidateTriangleRayT() - far; off = off < -.002 ? -off : off + .002;
@@ -109,7 +109,7 @@ void light(uint2 p : SV_DispatchThreadID) {
     float4 at = Seen[p]; float sun = Kept[p].x;
     Kept[p] = 1; Thrown[p] = float4(0, 0, 0, 1);
     if (at.w < 0) return;
-    float3 n = normalize(Facing[p].xyz), view = normalize(at.xyz), place = at.xyz; float rough = max(Facing[p].w, .1);
+    float3 n = normalize(Facing[p].xyz), view = normalize(at.xyz - Eye), place = at.xyz; float rough = max(Facing[p].w, .1);
     float through = length(Facing[p].xyz) - 1; through *= through > .002;        // light.cpp makes the direction longer by it
     Start s = start(place, n);
 
@@ -155,6 +155,8 @@ void light(uint2 p : SV_DispatchThreadID) {
 void ground(uint2 p : SV_DispatchThreadID) {
     float4 at = Seen[p]; Kept[p] = 1; Thrown[p] = 0;
     if (at.w < 0) return;
+    float3 world = mul(ToWorld, float4(at.xyz, 1)); float behind = dot(Glass.xyz, world) - Glass.w;
+    if (behind > 0) { world -= 2 * behind * Glass.xyz; at.xyz = mul(world - ToWorld._m03_m13_m23, (float3x3)ToWorld); }        // a wall mirror shows the point of the room there, with its shadow
     float3 up = mul(transpose((float3x3)ToWorld), float3(0, 1, 0)), place = at.xyz + up * .001; float3x3 round = across(up);
     static const uint AROUND = 10, EACH = 6;
     float sun = 1;
@@ -173,7 +175,6 @@ void ground(uint2 p : SV_DispatchThreadID) {
         RayDesc r = { place, 0, mul(float3(u, sqrt(1 - dot(u, u))), round), 3 }; RayQuery<RAY_FLAG_NONE> q;
         all += AmbientColour / AROUND; if (!hit(q, r, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, true)) kept += AmbientColour / AROUND;
     }
-    float3 world = mul(ToWorld, float4(at.xyz, 1));
     for (uint i = 0; i < Lights; i++) {
         Light l = Light_[i]; if (l.fade > 2.5) break;
         float3 other = l.inside[0].xyz, side = normalize(cross(l.direction, other));

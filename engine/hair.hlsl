@@ -10,9 +10,11 @@ cbuffer Frame : register(b1) {
     float4 Ambient[3]; float3 AmbientColour; uint Lights;
     Light Light_[64];
     float Width, Pixel; uint Hairs, Seen;                   // a hair's width, and a pixel's at one metre. Seen: by which light, or by the camera
-    float Lamp, Gloss, Dry;                                 // the game's, over the camera. How much stronger the shine is than natural hair's, or how much softer as when just washed: 0 to 1
+    float Lamp, Gloss, Dry, Unused;                         // the game's, over the camera. How much stronger the shine is than natural hair's, or how much softer as when just washed: 0 to 1
+    row_major float3x4 There; float3 Eye;                   // from places as seen by the camera to places as seen by a mirror's, and where that one is
 };
 cbuffer Customize : register(b2) { float4 Skin, SkinShine, Lips, Main, HairShine, Streaks; }
+float3 there(float3 place) { return mul(There, float4(place, 1)); }
 
 // The game lets a lamp light a box only, whatever its reach.
 bool reaches(Light l, float3 place) {
@@ -115,11 +117,11 @@ Thread thread(uint id : SV_VertexID) {
     Thread o;
     o.place = p.place; o.along = normalize(Hair[first + min(k + 1, POINTS - 1)].place - Hair[first + max(k, 1) - 1].place);
     bool light = Seen < SHADOWS;
-    float3 to = light ? Middle[1 + Seen].xyz : normalize(-p.place);
-    float far = k / (POINTS - 1.), width = Width * (p.look >> 24) / 255 * (1 - .8 * pow(far, 3)) * smoothstep(-.03, .06, far), least = light ? Middle[0].w / 1024 : -.5 * p.place.z * Pixel, wide = max(width, least);
+    float3 to = light ? Middle[1 + Seen].xyz : normalize(Eye - p.place);
+    float far = k / (POINTS - 1.), width = Width * (p.look >> 24) / 255 * (1 - .8 * pow(far, 3)) * smoothstep(-.03, .06, far), least = light ? Middle[0].w / 1024 : -.5 * there(p.place).z * Pixel, wide = max(width, least);
     o.share = width / wide;                                 // thinner than a pixel: covers part of it
     o.place += normalize(cross(o.along, to)) * wide * ((id & 1) - .5);
-    o.at = light ? seen(Seen, o.place) : mul(Proj, float4(o.place, 1));
+    o.at = light ? seen(Seen, o.place) : mul(Proj, float4(there(o.place), 1));
     o.own = random(hair * 7 + 5);
     o.normal = float3(p.normal & 1023, p.normal >> 10 & 1023, p.normal >> 20 & 1023) / 511.5 - 1;
     if (light && p.normal >> 30) o.at = float4(0, 0, 2, 1);                 // a hair alone casts no shadow to speak of
@@ -169,7 +171,7 @@ float lit(uint s, float3 place) {                           // how much of the l
 
 float4 shown(float3 place, float3 along, float3 normal, float3 look, float own) {
     normal = normalize(normal - dot(normal, along) * along + 1e-6);
-    float3 eye = normalize(-place), sum = 0, dye = saturate(lerp(Main.rgb, Streaks.rgb, look.y)) * .35 * lerp(.5, 1.5, own) * lerp(.65 + .15 * Dry, 1.35 - .15 * Dry, frac(look.z * 157.6)) + 1e-4;       // clean hairs don't stick together, so a wisp stands out less
+    float3 eye = normalize(Eye - place), sum = 0, dye = saturate(lerp(Main.rgb, Streaks.rgb, look.y)) * .35 * lerp(.5, 1.5, own) * lerp(.65 + .15 * Dry, 1.35 - .15 * Dry, frac(look.z * 157.6)) + 1e-4;       // clean hairs don't stick together, so a wisp stands out less
     for (uint i = 0; i < Lights; i++) {
         Light l = Light_[i]; float3 to = l.fade > 0 ? l.place - place : l.direction; float far = length(to), strength = 1, open = .3; to /= far;
         if (l.fade > 0) {                                   // close to how the game's lamps fade
@@ -201,9 +203,9 @@ struct Under { float4 at : SV_Position; float3 place : PLACE; float3 normal : NO
 Under under(uint id : SV_VertexID) {
     float4 x = Strips[2 * id], y = Strips[2 * id + 1]; Under o; bool light = Seen < SHADOWS;
     o.uv = y.zw; o.normal = float3(x.w, y.xy);
-    float3 eye = normalize(-x.xyz); o.room = dot(o.normal, eye) > 0 ? Room[id / 3][id % 3] : 1; float back = min(.007, o.room);       // behind the lock's hairs, yet not in the head
+    float3 eye = normalize(Eye - x.xyz); o.room = dot(o.normal, eye) > 0 ? Room[id / 3][id % 3] : 1; float back = min(.007, o.room);       // behind the lock's hairs, yet not in the head
     o.place = x.xyz - (light ? .0022 * Middle[1 + Seen].xyz : back * eye);
-    o.at = light ? seen(Seen, o.place) : mul(Proj, float4(o.place, 1));
+    o.at = light ? seen(Seen, o.place) : mul(Proj, float4(there(o.place), 1));
     return o;
 }
 
@@ -218,7 +220,7 @@ Texture2D<float> Behind : register(t0);                     // how far the game 
 
 float4 below(Under u, out uint mask : SV_Coverage) : SV_Target {
     float4 far_ = mul(InvProj, float4(0, 0, Behind.Load(int3(u.at.xy, 0)), 1));
-    mask = within(u.uv, saturate(2 - (u.place.z - far_.z / far_.w) / .03));         // within 3 cm, less so up to 6
+    mask = within(u.uv, saturate(2 - (there(u.place).z - far_.z / far_.w) / .03));         // within 3 cm, less so up to 6
     float3 px = ddx(u.place), py = ddy(u.place); float2 ux = ddx(u.uv), uy = ddy(u.uv);
     float3 along = normalize((py * ux.x - px * uy.x) * (ux.x * uy.y - uy.x * ux.y > 0 ? 1 : -1) + 1e-9);
     float4 deep = shown(u.place, along, u.normal, float3(.15, Normal.Sample(Smooth, u.uv).b, .5), .5);
@@ -244,3 +246,4 @@ float4 blend(float4 at : SV_Position, out float depth : SV_Depth) : SV_Target {
     if (sum.a < 4) depth = 0;                               // too thin to hide what is drawn later
     return float4(sqrt(sum.rgb / sum.a) * sum.a, sum.a) / 8;         // the game keeps square roots
 }
+float4 full(float4 at : SV_Position, out float depth : SV_Depth) : SV_Target { float4 c = blend(at, depth); if (c.a < 1) discard; return c; }

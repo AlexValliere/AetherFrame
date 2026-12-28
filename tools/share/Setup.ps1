@@ -215,6 +215,14 @@ try {
         Write-Host 'Setup is already complete. Open AetherFrame.exe.'
         exit 0
     }
+    if (-not $alreadyInstalled) {
+        # The benchmark copy, the prepared places, the engine and Bibo+. Windows doesn't say how much a folder in a network has.
+        $free = try { [IO.DriveInfo]::new([IO.Path]::GetPathRoot($package)).AvailableFreeSpace } catch { $null }
+        if ($null -ne $free -and $free -lt 5.5e9) {
+            $left = ([Math]::Floor($free / 1e8) / 10).ToString('0.0', [Globalization.CultureInfo]::InvariantCulture)
+            throw "Setup needs 5.5 GB of free space on drive $([IO.Path]::GetPathRoot($package).TrimEnd('\')), and $left GB are left. Make some room, then run Setup.cmd again."
+        }
+    }
     $stage = Join-Path $package ('.setup-' + [Guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($stage) | Out-Null
     try {

@@ -120,7 +120,7 @@ struct View {                                   // as big as the game's picture
     ComPtr<ID3D11Texture2D> all[3]; ComPtr<ID3D12Resource> all12[3];        // depths, normals, what was found
     ComPtr<ID3D11UnorderedAccessView> write[2]; ComPtr<ID3D11ShaderResourceView> found;
 };
-static View g_seen[4]; static constexpr u32 SHOWN = 6;          // pictures the rays use for each
+static View g_seen[6]; static constexpr u32 SHOWN = 6;          // solid and see-through pieces, in the picture and in two mirrors. SHOWN: pictures the rays use for each
 static ComPtr<ID3D11Texture2D> g_around; static ComPtr<ID3D12Resource> g_around12; static ComPtr<ID3D11UnorderedAccessView> g_aroundWrite;
 
 ComPtr<ID3D12Resource> buffer(u64 size, D3D12_HEAP_TYPE heap, D3D12_RESOURCE_STATES state) {
@@ -259,6 +259,14 @@ static bool resize(View &v, u32 width, u32 height) {
     return true;
 }
 
+void leftMirror() {
+    if (g_seen[4].width || g_seen[5].width) {
+        for (u64 done : g_done) g_fence12->SetEventOnCompletion(done, nullptr);
+        g_seen[4] = g_seen[5] = {};
+    }
+    leftMirrorLight();
+}
+
 // ---- each frame ----------------------------------------------------------------------------------
 
 Frame g_frame;
@@ -269,6 +277,7 @@ bool ready(ID3D11Device *device) {
     return !g_broken;
 }
 
+bool works() { return !g_broken; }
 bool drawn() { return !g_first.empty(); }
 
 // Keeps the posed triangles of each piece, and now and then its colours, drawn flat in its own tile.

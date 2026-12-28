@@ -6,7 +6,7 @@ It runs a copy of the Dawntrail benchmark in its own window. It only reads from 
 
 ## Install
 
-You need Windows x64, about 7 GB of free space and:
+You need Windows x64, about 9 GB of free space and:
 
 - your installed copy of Final Fantasy XIV,
 - the original Dawntrail benchmark v1.1 as a ZIP (4 GB),
@@ -24,7 +24,7 @@ Then:
 
 - **Outfits**: all clothes with their dyes and options, over the game's own gear if you like. Saved looks bring all of it back.
 - **Character**: haircut, face and body, skin, hair, poses, and rain or water on the character.
-- **Scene**: a glass winter garden at dusk, a black stage under an eclipse, a desert court at sunset, a neon street in the rain, or a lake with a cherry tree in the morning, by day, at sunset, in the evening or at night, all five with a camera's lens, a salon, a plain studio or a place of the game, with its weather, the time of day and ray-traced light.
+- **Scene**: a glass winter garden at dusk, a black stage under an eclipse, a desert court at sunset, a neon street in the rain, a lake with a cherry tree or a palace gallery with mirrors, these two in the morning, by day, at sunset, in the evening or at night, all six with a camera's lens, a salon, a plain studio or a place of the game, with its weather, the time of day and ray-traced light.
 - **Check fit**: one button looks for skin that shows through in five poses from four sides, and brings you to the worst spots. More tools below it measure a whole motion, the room under the cloth, how a collar or a hem sits all the way round, skin that shows between two pieces, where one layer of the clothes comes through another, what is inside out, or two versions of an outfit.
 - **My views**: stay on one shoe in every pose, look through a longer lens, from further away or from near the ground, or keep views of your own.
 - **Save picture**: in the shape of the window, 4:5, square or 16:9, and up to three times larger than on the screen.
@@ -41,7 +41,7 @@ The line at the bottom left says when there is a newer version, what is new in i
 .\pictures.cmd "preview" "my-outfit.pmp" --moments Idle "Sprint 14" --views "front hips" "back hips" --materials Real Clipping
 ```
 
-For a finished outfit, `--showcase` takes the pictures of its release in the Winter Garden, under the Eclipse, in the Sun Court, in Neon Rain or at the Lake:
+For a finished outfit, `--showcase` takes the pictures of its release in the Winter Garden, under the Eclipse, in the Sun Court, in Neon Rain, at the Lake or in the Golden Gallery:
 
 ```powershell
 .\pictures.cmd "release" "my-outfit.pmp" --showcase
@@ -63,6 +63,10 @@ For a finished outfit, `--showcase` takes the pictures of its release in the Win
 .\pictures.cmd "release" "my-outfit.pmp" --showcase Lake --time Night
 ```
 
+```powershell
+.\pictures.cmd "release" "my-outfit.pmp" --showcase "Golden Gallery" --time Sunset
+```
+
 The [guide for AI agents](tools/share/AGENTS.md) says which check answers which question, and how to read it. It comes with every release. The other files beside the pictures hold folder names of your PC, so share the PNG files alone.
 
 ## Build it yourself
@@ -80,7 +84,7 @@ This makes `AetherFrame.exe` and `build\engine\dinput8.dll`. To try them, close 
 - `tools/make_skin.py` makes `skin.bin`, the small shapes of the skin, with Python and NumPy. You don't need it, because every release has the file.
 - `tools/share/` has the setup and the guides that come with a release.
 
-This is the source of the program and the engine in each release. The files of AetherFrame's own places, the Studio, Stripes, the Salon, the Winter Garden, the Eclipse, the Sun Court, Neon Rain and the Lake, come with the releases only.
+This is the source of the program and the engine in each release. The files of AetherFrame's own places, the Studio, Stripes, the Salon, the Winter Garden, the Eclipse, the Sun Court, Neon Rain, the Lake and the Golden Gallery, come with the releases only.
 
 ## Good to know
 

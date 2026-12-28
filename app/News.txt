@@ -1,3 +1,12 @@
+1.12
+The Golden Gallery, a new place under Scene: a palace hall with tall windows, mirrors and chandeliers.
+Its mirrors show the character from behind, so one picture has the front and the back of an outfit.
+Time of day shows it in the morning, by day, at sunset, in the evening with all candles lit, or at night.
+Behind the character you can have the whole gallery, the windows, the doors or the mirrors.
+The mirrors need more graphics memory. With less than 12 GB, saved pictures may have to be smaller.
+pictures.cmd: --showcase "Golden Gallery" takes the pictures of a finished outfit there, also with --time.
+Saving many larger pictures no longer fills the graphics card's memory, in any place.
+
 1.11
 The Lake is new: a weeping cherry tree, a jetty, an island and woods, in water with waves and petals on it.
 Time of day, under Scene, shows it in the morning, by day, at sunset, in the evening or at night.
