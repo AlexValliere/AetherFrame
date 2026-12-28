@@ -31,6 +31,8 @@ public sealed record PhotoSet(double Front, string Ground, string Photo, params 
     public bool Wide { get; init; }
     /// <summary>And one from near the ground, where the floor shows it a second time.</summary>
     public bool Low { get; init; }
+    /// <summary>What the engine is told in place of Photo while the lens is off. A number after it keeps the colour of a sky that would be all white.</summary>
+    public string Plain { get; init; } = "photo off";
 
     /// <summary>How far everything has to turn, in degrees, so that a camera at this angle has the best side behind the character and the light beside itself.</summary>
     public double Facing(double angle) => Front - angle;
@@ -78,7 +80,7 @@ static class Scenes
             (0, "Garden"), (90, "Windows"), (180, "Doors"))),
         new Scene("Lake", "") { Times =
         [
-            Lake("Morning", "mer0", "ground pool 0.24 0 0.35 0.35 0.35 sun 0.05162 0.165 -0.9849 0.01047 1.649 0.9594 0.48", "photo 2 0.55 -0.45 0.05 1.07 1.05 1 1 1 0 0 0 0.24 0 1"),
+            Lake("Morning", "mer0", "ground pool 0.24 0 0.35 0.35 0.35 sun 0.05162 0.165 -0.9849 0.01047 1.649 0.9594 0.48", "photo 2 0.55 -0.45 0.05 1.07 1.05 1 1 1 0 0 0 0.24 0 1", "photo off 0.5"),
             Lake("Day", "mer1", "ground pool 0.24 1 0.35 0.35 0.35 sun -0.4199 0.7314 0.5374 0.006981 2.065 1.024 0.4062", "photo 2 0.55 0.1 0.05 1.07 1.05 1 1 1 0 0 0 0.24 0 1"),
             Lake("Sunset", "mer2", "ground pool 0.24 2 0.35 0.35 0.35 sun -0.3892 0.08716 -0.917 0.008727 1.826 0.8977 0.3324", "photo 2 0.55 0.1 0.05 1.07 1.05 1 1 1 0 0 0 0.24 0 1"),
             Lake("Evening", "mer3", "ground pool 0.24 3 0.35 0.35 0.35", "photo 2 0.55 0.25 0.05 1.07 1.05 1 1 1 0 0 0 0.24 0 1"),
@@ -107,8 +109,8 @@ static class Scenes
     ];
 
     /// <summary>The Lake at one time of day. Only the light differs. The character stands on a jetty, 0.24 m over the water.</summary>
-    static TimeOfDay Lake(string time, string level, string ground, string photo) => new(time, $"0 0.24 0 0 ffxiv/zon_z1/chr/{level}/level/{level}",
-        new(15, ground, photo, (0, "Lake"), (37, "Tree"), (292, "Island"), (180, "Woods")) { Wide = true, Low = true });
+    static TimeOfDay Lake(string time, string level, string ground, string photo, string plain = "photo off") => new(time, $"0 0.24 0 0 ffxiv/zon_z1/chr/{level}/level/{level}",
+        new(15, ground, photo, (0, "Lake"), (37, "Tree"), (292, "Island"), (180, "Woods")) { Wide = true, Low = true, Plain = plain });
 
     /// <summary>The Golden Gallery at one time of day. Only the light differs.</summary>
     static TimeOfDay Gallery(string time, string level, string ground, string photo) => new(time, $"0 0 0 -0.1919862 ffxiv/zon_z1/chr/{level}/level/{level}",

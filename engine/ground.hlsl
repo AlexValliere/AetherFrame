@@ -2,9 +2,10 @@
 //   floor     where each point of the picture meets the floor, which way the floor faces there, and how rough it is
 //   mirror    what the floor reflects, from the picture with everything upside down under it
 //   joined    the same without noise. darker: the same for the character's shadow, from light.hlsl
+//   stored    the light of scenery that has its own. joining: water or a floor whose light bends as that of the place
 //   sunny     where scenery with light of its own has some that comes from the sun. shaded: that scenery with the character's shadow
 //   lake      what still water would show, and how far away that is. The lake's own shader bends it by its waves
-cbuffer Numbers : register(b0) { float2 Size; float Height, Half; float4 Middle; float Taps, Lit, Open, Water; float4 Sun; float Focus, Band, Aperture, Most; float Deck; float3 Unused; float4 Glass; }      // Taps: how many directions a point looks in. Lit: whether the scenery has light of its own. Height: the floor's. Half: of the width of the floor's picture. Open: over 0 if that picture holds the whole floor: as far as this from the middle as it is, and coarser and coarser from there. Middle: where the character stands, and how far around the shadow is looked for. Sun: its red, green and blue, compared with those of all other light. Deck: over 0 if the character stands on scenery that is as high as this over the water. Glass: a mirror on a wall, all 0 without one
+cbuffer Numbers : register(b0) { float2 Size; float Height, Half; float4 Middle; float Taps, Lit, Open, Water; float4 Sun; float Focus, Band, Aperture, Most; float Deck, Bends; float2 Unused; float4 Glass; }      // Taps: how many directions a point looks in. Lit: whether the scenery has light of its own. Height: the floor's. Half: of the width of the floor's picture. Open: over 0 if that picture holds the whole floor: as far as this from the middle as it is, and coarser and coarser from there. Middle: where the character stands, and how far around the shadow is looked for. Sun: its red, green and blue, compared with those of all other light. Deck: over 0 if the character stands on scenery that is as high as this over the water. Glass: a mirror on a wall, all 0 without one. Bends: how bright light can be before it bends towards white, 0 if it doesn't
 cbuffer Camera : register(b1) { row_major float3x4 View, InvView; row_major float4x4 ViewProj, InvViewProj, InvProj, Proj; }
 Texture2D<float4> A : register(t0), B : register(t1), C : register(t2), Place : register(t5);         // Place: the light of the scenery alone, where it has its own. Not flipped
 Texture2D<float> Depth : register(t3); Texture2D<uint2> Marks : register(t4);           // of the picture with the character upside down. It is flipped left to right
@@ -48,10 +49,25 @@ float2 seen(float3 p) { float4 c = mul(Proj, float4(p, 1)); return c.w > .01 ? c
 
 float4 whole(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? -3 : 1, 0, 1); }
 
-// The light of scenery that has its own, as the game stores it.
+// With the lens off there is no film either: the game cuts off all that is brighter than white, and a sky with a low sun in it is a white sheet. A place can ask for more. From
+// Bends on, its light then comes closer and closer to white, as on film. Each colour on its own turns pale, all three together keep their hue, and this takes some of both.
+float3 bent(float3 c) {
+    static const float WHITE = 1.3, PALE = .4;          // brighter than what the game shows as white, so that close to the sun it is white
+    float most = max(c.r, max(c.g, c.b)), over = max(most - Bends, 0), rest = WHITE - Bends; float3 each = max(c - Bends, 0);
+    return PALE * (min(c, Bends) + each / (1 + each / rest)) + (1 - PALE) * c * (min(most, Bends) + over / (1 + over / rest)) / max(most, 1e-6);
+}
+
+// The light of scenery that has its own, as the game stores it. The last number is how much it glows. The game's glow begins at about .42 at once: a soft sky that is just as bright
+// would have a dark stain in it, so light that bends has none.
 float4 stored(float4 p : SV_Position) : SV_Target {
-    float4 c = A[p.xy]; if (c.a == 0) discard;
-    return float4(sqrt(max(c.rgb, 0)) * Misc2.x, .02);
+    float4 c = max(A[p.xy], 0); if (c.a == 0) discard;
+    return Bends ? float4(sqrt(bent(c.rgb)) * Misc2.x, 0) : float4(sqrt(c.rgb) * Misc2.x, .02);
+}
+
+// Water, or a polished floor, that was drawn beside the picture for this.
+float4 joining(float4 p : SV_Position) : SV_Target {
+    float3 c = A[p.xy].rgb; if (c.r < 0) discard;
+    c /= Misc2.x; return float4(sqrt(bent(c * c)) * Misc2.x, 0);
 }
 
 // Scenery that the sun shines on says so with the last number: 1, and how much of its light comes from there compared with all other light. Under the floor is the same

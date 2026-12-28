@@ -17,6 +17,8 @@ Found lake(ID3D11Device *device, ID3D11DeviceContext *context, const Under &unde
 ID3D11RenderTargetView *wide(ID3D11Device *device, ID3D11DeviceContext *context, UINT width, UINT height);        // a picture for scenery whose light is brighter than white, empty at the first use in a frame
 ID3D11ShaderResourceView *lit();        // that picture
 struct Look { ID3D11Texture2D *depth; ID3D11Buffer *camera; const float *numbers; };       // what the game's camera sees: the depth with all scenery in it, and the camera, also as numbers
+ID3D11RenderTargetView *beside(ID3D11Device *device, ID3D11DeviceContext *context);        // where water and floors are drawn first if a place's light bends towards white. Null: straight into the game's picture
+void join(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *target, ID3D11Buffer *common);       // puts that into the game's picture
 void spread(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *target, ID3D11Buffer *common, const Look &look);       // puts it into the game's picture of all light, before the character is coloured
 extern bool careful;             // a picture is being made: more rays than while someone moves the camera
 extern float still;              // the time a picture is made at. The same view has the same one in every run, so that two versions of an outfit can be compared

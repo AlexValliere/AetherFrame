@@ -975,8 +975,11 @@ template <class Draw> static void onDraw(ID3D11DeviceContext *context, UINT coun
             auto found = ground::lake(g_device, context, {mirror.Get(), twinPicture(under, g_depth.Get()).Get(), game.buffers[1][pixel.of[CAMERA]], nullptr, ground::lit(), common});
             context->PSSetShaderResources(pixel.of[GLOSSY], 1, &found.mirror); context->PSSetShaderResources(pixel.of[REACH], 1, &found.reach);
         }
+        auto *beside = common ? ground::beside(g_device, context) : nullptr;
+        if (beside) context->OMSetRenderTargets(1, &beside, game.depth);
         drawTimed(draw);
         game.set();
+        if (beside) ground::join(g_device, context, game.targets[0], common);
         g_done = true; g_water = 60;
         return;
     }

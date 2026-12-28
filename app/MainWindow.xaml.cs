@@ -1047,7 +1047,7 @@ public partial class MainWindow : Window
         bool real = display == Display.Real;
         Send($"rays {(real ? (saved.Rays ? 1 : 0) + (saved.Light ? 2 : 0) + (saved.Light && saved.PlaceShadows ? 4 + (saved.GroundShadows ? 8 : 0) + (saved.SharpShadows ? 16 : 0) : 0) : 0)}");
         Send($"hair {(real ? (int)saved.Hair : 0)}");
-        Send(real && saved.Lens && place.Set is { } set ? set.Photo : "photo off");
+        Send(place.Set is not { } set ? "photo off" : real && saved.Lens ? set.Photo : set.Plain);
         PlaceShadows.IsEnabled = saved.Light;
         GroundShadows.IsEnabled = SharpShadows.IsEnabled = saved.Light && saved.PlaceShadows;
         LightNeeds.Visibility = real ? Visibility.Collapsed : Visibility.Visible;

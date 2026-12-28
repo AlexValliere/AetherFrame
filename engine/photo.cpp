@@ -15,7 +15,7 @@
 
 namespace photo {
 
-bool active, careful;
+bool active, careful; std::atomic<float> bends;
 static constexpr int GLOWS = 7;
 
 struct Look {                                   // what the command sends, in this order
@@ -186,10 +186,13 @@ bool finish(ID3D11Device *device, ID3D11DeviceContext *context) {
     return true;
 }
 
-// photo off | photo <f-number, 0 for no blur> <metres that stay sharp> <exposure in stops> <glow> <contrast> <saturation> <tint: r g b> <lift of the shadows: r g b> <darker corners> <grain> <1 to leave the game's own exposure out> [<rain>]
+// photo off [<how bright a place's own light can be before it bends towards white, from 0.05 to 1>] | photo <f-number, 0 for no blur> <metres that stay sharp> <exposure in stops> <glow> <contrast> <saturation> <tint: r g b> <lift of the shadows: r g b> <darker corners> <grain> <1 to leave the game's own exposure out> [<rain>]
 std::string command(std::istream &in) {
     std::string first; in >> first;
-    if (first == "off") { active = false; return "ok"; }
+    if (first == "off") {
+        float from = 0; if (in >> std::ws; !in.eof() && (!(in >> from) || !(from >= .05f && from <= 1))) return "error invalid photo";
+        bends = from; active = false; return "ok";
+    }
     Look look; char *end; look.stop = strtof(first.c_str(), &end);
     float *more[] = {&look.band, &look.exposure, &look.glow, &look.contrast, &look.saturation, look.tint, look.tint + 1, look.tint + 2, look.lift, look.lift + 1, look.lift + 2, &look.corners, &look.grain, &look.own};
     if (first.empty() || *end) return "error photo needs off or numbers";

@@ -288,6 +288,7 @@ such as shoes that are see-through or a cuff that became open work.
 Take new pictures of the old build before you compare with a folder from AetherFrame 1.6 or earlier: Cloth finds more since 1.7,
 and eyes no longer blink. The same goes for bare feet and feet in socks from 1.9 or earlier: the character stood 2 cm higher.
 It also goes for every picture of the Lake from 1.10 or earlier: it is another place now, in other light. `--light 180` and `--light 270` show another side there too.
+Pictures of the Lake from 1.11 or 1.12 with `--time Morning` need it too if they aren't `Real`: the sky and the water behind the character have other colours since 1.12.1.
 A fault in a mesh that the
 current picture lacks reads **Not compared** too: see in the photograph whether it is gone. "Only the current check looked at
 the tail" means that an earlier version didn't look, so take the old build again before judging. Parts

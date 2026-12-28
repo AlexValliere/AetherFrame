@@ -1,3 +1,6 @@
+1.12.1
+The Lake in the morning keeps the colours of its sky with the camera's lens off, instead of turning white.
+
 1.12
 The Golden Gallery, a new place under Scene: a palace hall with tall windows, mirrors and chandeliers.
 Its mirrors show the character from behind, so one picture has the front and the back of an outfit.

@@ -1235,7 +1235,7 @@ static class Pictures
         bool posed = Given["pose"].Length > 0 || tests?.Any(t => t.Case.Pose != null) == true;
         bool hat = versions.SelectMany(v => v.Outfits).Where(o => design?.Outfits.Any(d => d.Name == o.Name) != true).SelectMany(o => o.Dyes).Any(d => d.Piece is "Head" or "Earrings" or "Necklace");
         string[] floor = place.Set is { } set ? [set.Ground] : [];
-        string[] setup = ["eyes still", "rays 0", "photo off", .. floor, $"time {Scene.Noon}", $"skin {skin}", $"hair {hair}", "scene " + place.Place,
+        string[] setup = ["eyes still", "rays 0", place.Set?.Plain ?? "photo off", .. floor, $"time {Scene.Noon}", $"skin {skin}", $"hair {hair}", "scene " + place.Place,
             FormattableString.Invariant($"turn {light}"), wet?.Command ?? "wet off", PictureRate.Command(rate), Given["full-wait"].Length > 0 ? "wait full" : "wait ready"];
 
         static byte[] WithHair(byte[] person, int haircut)
@@ -1254,7 +1254,7 @@ static class Pictures
                 needs);
             var finish = display == Display.Real ? place.Set : null;
             lines.Add(finish == null ? "rays 0" : "rays 3");
-            lines.Add(finish?.Photo ?? "photo off");
+            lines.Add(finish?.Photo ?? place.Set?.Plain ?? "photo off");
             return lines;
         }
 

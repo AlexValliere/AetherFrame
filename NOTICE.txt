@@ -46,6 +46,8 @@ others:
   on polish, there and at the Lake, is after Trowbridge and Reitz, with
   Christophe Schlick's approximation. Smooth curves between a picture's dots
   are after Sigg and Hadwiger, and places spread over a disc after Helmut Vogel.
+- How the Lake's morning light comes closer to white with the lens off (`bent`
+  in engine/ground.hlsl) is after Erik Reinhard and others.
 - The scripts that make the Lake follow published methods too. The sky: light
   scattered many times after Sebastien Hillaire, numbers of the air by Eric
   Bruneton, colours of light after Wyman, Sloan and Shirley, and the random

@@ -38,7 +38,7 @@ static Picture make(ID3D11Device *device, u32 width, u32 height, DXGI_FORMAT for
     return p;
 }
 
-struct Numbers { float size[2], height, half, middle[3], shadow, taps, lit, open, water, sun[4], focus, band, disc, most, deck, unused[3], glass[4]; };       // as in ground.hlsl
+struct Numbers { float size[2], height, half, middle[3], shadow, taps, lit, open, water, sun[4], focus, band, disc, most, deck, bends, unused[2], glass[4]; };       // as in ground.hlsl
 static constexpr float SUN = 3;                     // the kind of light that light.hlsl takes for the sun
 
 // Scenery with light of its own.
@@ -56,11 +56,29 @@ ID3D11RenderTargetView *wide(ID3D11Device *device, ID3D11DeviceContext *context,
 }
 
 ID3D11ShaderResourceView *lit() { return g_wide.used ? g_wide.read.Get() : nullptr; }
+
+// Water and floors are drawn by shaders of their own, straight into the game's picture. Where a place's light bends towards white they go here first, see bent() in ground.hlsl.
+static struct { ComPtr<ID3D11Texture2D> all; ComPtr<ID3D11RenderTargetView> target; ComPtr<ID3D11ShaderResourceView> read; UINT width = 0, height = 0; } g_beside;
+static float g_bends;                               // the same for a whole frame, whatever a command says meanwhile
+
+ID3D11RenderTargetView *beside(ID3D11Device *device, ID3D11DeviceContext *context) {
+    if (!g_bends || !g_wide.used) return nullptr;
+    if (g_beside.width != g_wide.width || g_beside.height != g_wide.height) {
+        g_beside = {.width = g_wide.width, .height = g_wide.height};
+        D3D11_TEXTURE2D_DESC d{g_wide.width, g_wide.height, 1, 1, DXGI_FORMAT_R16G16B16A16_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET};
+        if (SUCCEEDED(device->CreateTexture2D(&d, nullptr, &g_beside.all))) { device->CreateRenderTargetView(g_beside.all.Get(), nullptr, &g_beside.target); device->CreateShaderResourceView(g_beside.all.Get(), nullptr, &g_beside.read); }
+    }
+    static constexpr float NOWHERE[4]{-1, -1, -1, 0};
+    if (!g_beside.target || !g_beside.read) return nullptr;
+    context->ClearRenderTargetView(g_beside.target.Get(), NOWHERE);
+    return g_beside.target.Get();
+}
 bool careful; float still;
 static float g_now;
 float now() { return g_now; }
 static struct { ComPtr<ID3D11ShaderResourceView> read; std::vector<ComPtr<ID3D11UnorderedAccessView>> write; u32 size = 0; bool made = false; } g_around;
 void frame() {
+    g_bends = photo::active ? 0 : photo::bends.load(); if (!g_bends) g_beside = {};
     g_wide.used = g_around.made = false;
     static const auto start = std::chrono::steady_clock::now();
     g_now = careful ? still : fmodf(std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count(), 997);
@@ -79,9 +97,9 @@ ID3D11Buffer *clock(ID3D11Device *device, ID3D11DeviceContext *context) {
 
 static struct { Picture places, facing, once, all, light; u32 width = 0, height = 0; } g_own;          // as big as the game's picture
 static struct { Picture shown, reach; u32 width = 0, height = 0; } g_lake;
-void left() { g_wide = {}; g_own = {}; g_around = {}; g_lake = {}; }
+void left() { g_wide = {}; g_beside = {}; g_own = {}; g_around = {}; g_lake = {}; }
 
-static ComPtr<ID3D11DeviceContext> g_apart; static ComPtr<ID3D11ComputeShader> g_flat, g_floor, g_mirror, g_joined, g_darker, g_sunny, g_turner; static ComPtr<ID3D11VertexShader> g_whole; static ComPtr<ID3D11PixelShader> g_stored, g_shaded;
+static ComPtr<ID3D11DeviceContext> g_apart; static ComPtr<ID3D11ComputeShader> g_flat, g_floor, g_mirror, g_joined, g_darker, g_sunny, g_turner; static ComPtr<ID3D11VertexShader> g_whole; static ComPtr<ID3D11PixelShader> g_stored, g_shaded, g_joining; static ComPtr<ID3D11BlendState> g_colours;
 static ComPtr<ID3D11SamplerState> g_smooth, g_again; static ComPtr<ID3D11Buffer> g_numbers;
 
 static void ready(ID3D11Device *device) {
@@ -92,6 +110,8 @@ static void ready(ID3D11Device *device) {
     compute(ground_darker, sizeof ground_darker, g_darker); compute(ground_sunny, sizeof ground_sunny, g_sunny); compute(ground_around, sizeof ground_around, g_turner); compute(ground_lake, sizeof ground_lake, g_flat);
     device->CreateVertexShader(ground_whole, sizeof ground_whole, nullptr, &g_whole);
     device->CreatePixelShader(ground_stored, sizeof ground_stored, nullptr, &g_stored); device->CreatePixelShader(ground_shaded, sizeof ground_shaded, nullptr, &g_shaded);
+    device->CreatePixelShader(ground_joining, sizeof ground_joining, nullptr, &g_joining);
+    D3D11_BLEND_DESC colours{}; colours.RenderTarget[0].RenderTargetWriteMask = 7; device->CreateBlendState(&colours, &g_colours);
     D3D11_SAMPLER_DESC s{D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP}; s.MaxLOD = 99; device->CreateSamplerState(&s, &g_smooth);
     s.AddressU = s.AddressV = D3D11_TEXTURE_ADDRESS_WRAP; device->CreateSamplerState(&s, &g_again);
     D3D11_BUFFER_DESC b{sizeof(Numbers), D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE}; device->CreateBuffer(&b, nullptr, &g_numbers);
@@ -180,8 +200,17 @@ void spread(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTarg
     if (!g_wide.used || !g_wide.read) return;
     ready(device);
     shade(device, context, look);
+    number({.bends = g_bends}); g_apart->PSSetConstantBuffers(0, 1, g_numbers.GetAddressOf());
     g_apart->PSSetConstantBuffers(2, 1, &common);
     paint(target, g_stored.Get(), g_wide.read.Get(), nullptr);
+    finish(context);
+}
+
+void join(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *target, ID3D11Buffer *common) {
+    ready(device);
+    number({.bends = g_bends}); g_apart->PSSetConstantBuffers(0, 1, g_numbers.GetAddressOf());
+    g_apart->PSSetConstantBuffers(2, 1, &common); g_apart->OMSetBlendState(g_colours.Get(), nullptr, ~0u);        // as the game's water: the picture's last number stays
+    paint(target, g_joining.Get(), g_beside.read.Get(), nullptr);
     finish(context);
 }
 

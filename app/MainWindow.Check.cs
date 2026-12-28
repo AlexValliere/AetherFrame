@@ -89,7 +89,7 @@ public partial class MainWindow
         View.Listens = !on;
         if (editor != null) editor.IsEnabled = !on;
         over.IsEnabled = !on;               // a notice can offer to change what she wears
-        if (on) Send("photo off"); else SendExtras();        // what is measured is for looking at closely, not for the lens
+        if (on) Send(place.Set?.Plain ?? "photo off"); else SendExtras();        // what is measured is for looking at closely, not for the lens
         if (on) { timer.Stop(); clock.Stop(); }
         else if (ready) { timer.Start(); clock.Start(); }
     }
