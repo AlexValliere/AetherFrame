@@ -222,7 +222,8 @@ internal sealed class MeshParts
     /// Adds the triangles as the game changes them for another type of brows, eyes, nose, cheeks or mouth. Such a shape gives some corners
     /// another vertex of the same mesh. It can change every triangle of the brows, and then the game draws none that IndexSources knows.
     /// </summary>
-    /// <remarks>One shape at a time. A triangle that two of them change stays unmatched, and the others still name its mesh.</remarks>
+    /// <remarks>One shape at a time. A triangle that two of them change stays unmatched, and the others still name its mesh.
+    /// The corners come without their bones. Only names need these triangles, and Split has checked no vertex that a shape alone uses.</remarks>
     public void IndexShapes(SourceLookup lookup)
     {
         var (start, count, meshCount, valueCount) = shapes;
@@ -258,7 +259,7 @@ internal sealed class MeshParts
                         // A shape can fold a triangle away, or change only its normals. The one that isn't changed is known already.
                         if (a == b || b == c || c == a || a == At(U16(at)) && b == At(U16(at + 2)) && c == At(U16(at + 4))) continue;
                         lookup.Add(new(layout.Slot, layout.Lod, layout.Mesh, parts[owner[at]]), (at - layout.Indices) / 6, a, b, c,
-                            Corner(layout, corners[0]), Corner(layout, corners[1]), Corner(layout, corners[2]));
+                            new(corners[0], []), new(corners[1], []), new(corners[2], []));
                     }
                 }
             }
