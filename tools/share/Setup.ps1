@@ -236,7 +236,8 @@ try {
             if ($upgradeHrothgar) { Write-Host 'Checking for the female Hrothgar skin...' }
             else { Write-Host 'Installing Bibo+ Medium...' }
             . (Join-Path $package 'Install-Body.ps1')
-            Install-BiboBody -Package $BodyPackage -Destination (Join-Path $stage 'body')
+            $requiredSkin = if ($upgradeHrothgar) { $hrothgar }
+            Install-BiboBody -Package $BodyPackage -Destination (Join-Path $stage 'body') -RequiredSkin $requiredSkin
             if ($upgradeHrothgar -and -not (Test-Path -LiteralPath (Join-Path $stage "body/$hrothgar"))) {
                 if ($PSBoundParameters['BodyPackage']) {
                     throw 'This Bibo+ package has no female Hrothgar skin. The installed body is unchanged.'

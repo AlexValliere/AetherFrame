@@ -2,7 +2,8 @@
 function Install-BiboBody {
     param(
         [Parameter(Mandatory)][string]$Package,
-        [Parameter(Mandatory)][string]$Destination
+        [Parameter(Mandatory)][string]$Destination,
+        [string]$RequiredSkin
     )
     $ErrorActionPreference = 'Stop'
     if (Test-Path -LiteralPath $Destination) { throw 'The body destination must be a new folder.' }
@@ -70,19 +71,6 @@ function Install-BiboBody {
             return $out
         }
         $materialPaths = @{}
-        $skin = 'chara/human/c0201/obj/body/b0001/material/v0001'
-        $equipment = 'chara/equipment/e0000'
-        $materialPaths["$skin/mt_c0201b0001_a.mtrl"] = $true
-        foreach ($slot in @('top', 'dwn', 'glv', 'sho')) {
-            $model = Write-BodyFile "$equipment/model/c0201e0000_${slot}.mdl"
-            $raw = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($model))
-            foreach ($m in [regex]::Matches($raw, '/mt_[A-Za-z0-9_]+\.mtrl')) {
-                $folder = if ($m.Value -like '/mt_c0201b0001_*') { $skin } else { "$equipment/material/v0001" }
-                $materialPaths[$folder + $m.Value] = $true
-            }
-        }
-        if (!$materialPaths.ContainsKey("$skin/mt_c0201b0001_bibo.mtrl")) { throw 'The selected body models do not use the Bibo+ skin.' }
-
         # Roegadyn use the same c0201 skin as Midlanders. Other shared models can use a different skin.
         # Keep each complete pair together. Older or customised packages may omit a pair.
         function Add-SkinPair($id, $variant) {
@@ -103,6 +91,22 @@ function Install-BiboBody {
         foreach ($variant in 'v0001', 'v0002', 'v0003', 'v0004', 'v0005') {
             Add-SkinPair 'c1601b0001' $variant
         }
+        # An upgrade that cannot add the missing skin needs no files on disk.
+        if ($RequiredSkin -and !$materialPaths.ContainsKey($RequiredSkin)) { return }
+
+        $skin = 'chara/human/c0201/obj/body/b0001/material/v0001'
+        $equipment = 'chara/equipment/e0000'
+        $materialPaths["$skin/mt_c0201b0001_a.mtrl"] = $true
+        foreach ($slot in @('top', 'dwn', 'glv', 'sho')) {
+            $model = Write-BodyFile "$equipment/model/c0201e0000_${slot}.mdl"
+            $raw = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($model))
+            foreach ($m in [regex]::Matches($raw, '/mt_[A-Za-z0-9_]+\.mtrl')) {
+                $folder = if ($m.Value -like '/mt_c0201b0001_*') { $skin } else { "$equipment/material/v0001" }
+                $materialPaths[$folder + $m.Value] = $true
+            }
+        }
+        if (!$materialPaths.ContainsKey("$skin/mt_c0201b0001_bibo.mtrl")) { throw 'The selected body models do not use the Bibo+ skin.' }
+
         $textures = @{}
         foreach ($name in $materialPaths.Keys) {
             $material = Write-BodyFile $name
