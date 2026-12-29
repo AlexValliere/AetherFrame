@@ -216,8 +216,9 @@ try {
     # Claude looks for this file, others for AGENTS.md. It isn't part of an update, so notes of one's own can stay in it.
     $claude = Join-Path $package 'CLAUDE.md'
     if (-not (Test-Path -LiteralPath $claude)) { [IO.File]::WriteAllText($claude, "@AGENTS.md`r`n") }
+    $alreadyComplete = 'Setup is already complete. Open AetherFrame.exe.'
     if ($hasSettings -and $alreadyInstalled -and -not $BodyPackage) {
-        Write-Host 'Setup is already complete. Open AetherFrame.exe.'
+        Write-Host $alreadyComplete
         exit 0
     }
     if (-not $alreadyInstalled) {
@@ -232,11 +233,17 @@ try {
     [IO.Directory]::CreateDirectory($stage) | Out-Null
     try {
         if ($BodyPackage) {
-            Write-Host 'Installing Bibo+ Medium...'
+            if ($upgradeHrothgar) { Write-Host 'Checking for the female Hrothgar skin...' }
+            else { Write-Host 'Installing Bibo+ Medium...' }
             . (Join-Path $package 'Install-Body.ps1')
             Install-BiboBody -Package $BodyPackage -Destination (Join-Path $stage 'body')
             if ($upgradeHrothgar -and -not (Test-Path -LiteralPath (Join-Path $stage "body/$hrothgar"))) {
-                throw 'This Bibo+ package has no female Hrothgar skin. The installed body is unchanged.'
+                if ($PSBoundParameters['BodyPackage']) {
+                    throw 'This Bibo+ package has no female Hrothgar skin. The installed body is unchanged.'
+                }
+                # The bundled copy adds nothing. Keep the installed body, even if settings still need saving.
+                $BodyPackage = $null
+                if ($hasSettings) { Write-Host $alreadyComplete; exit 0 }
             }
         }
         if (-not $alreadyInstalled) {
