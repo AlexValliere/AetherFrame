@@ -23,6 +23,10 @@ foreach ($clan in $faces.Keys) {
     if ($faces[$clan] -like 'c1601*' -and 'tail' -notin $pieces.Name) {
         throw "Missing tail on $clan. Use an outfit that leaves the tail visible."
     }
+    # The type of brows and eyes can change every triangle of their mesh. It has to be found all the same.
+    if ('unknown' -in $pieces.Name -or 'brows and lashes' -notin $pieces.Name) {
+        throw "A part of $clan has no name."
+    }
     # A model can be named skin but excluded from measurements by its shader.
     $skin = $pieces | Where-Object Material -like '*_bibo.mtrl'
     if (-not $skin -or ($skin | Where-Object Surface -ne 'Body')) {

@@ -67,6 +67,7 @@ internal sealed class DrawNames(DrawNames.Info[] draws, Func<(string Mesh, strin
                 {
                     var mesh = new MeshParts(data, slot);
                     mesh.IndexSources(character);
+                    mesh.IndexShapes(character);
                     models[slot] = (path, bare, 1, character);
                     if (slot == "tail") fur = mesh.Parts.Any(p => IsFur(p.Material));
                     return;

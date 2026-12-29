@@ -29,6 +29,7 @@ internal sealed class MeshParts
     readonly List<List<int>> triangles = []; // byte offsets, including noncontiguous runs in a draw
     // Islands of a mesh share its layout. Wait for mesh selection before indexing corners.
     readonly List<Layout> layouts = [];
+    (int Start, int Count, int Meshes, int Values) shapes;      // where the tables of the shapes begin, and how many entries each has
 
     public byte[] Hide(IReadOnlySet<string> ids)
     {
@@ -88,6 +89,7 @@ internal sealed class MeshParts
             bool legacy = version == 0x01000005;
             int tableEnd = tables + (legacy ? 132 * tableCount : 4 * tableCount + 2 * U16(header + 44));
             Range(lods, tableEnd - lods, end);
+            shapes = (tableEnd, U16(header + 16), U16(header + 18), U16(header + 20));
 
             string Name(int at)
             {
@@ -167,7 +169,7 @@ internal sealed class MeshParts
         public int At(int vertex) => Start + vertex * Stride;
     }
 
-    sealed record Layout(string Slot, int Mesh, int Lod, int VertexCount, int Indices,
+    sealed record Layout(string Slot, int Mesh, int Lod, int VertexCount, int Start, int Indices,
         Field Position, Field Weights, Field Joints, string[] Palette);
 
     Vector3 Bind(Field position, int v)
@@ -214,6 +216,52 @@ internal sealed class MeshParts
                     Get(a), Get(b), Get(c));
             }
         }
+    }
+
+    /// <summary>
+    /// Adds the triangles as the game changes them for another type of brows, eyes, nose, cheeks or mouth. Such a shape gives some corners
+    /// another vertex of the same mesh. It can change every triangle of the brows, and then the game draws none that IndexSources knows.
+    /// </summary>
+    /// <remarks>One shape at a time. A triangle that two of them change stays unmatched, and the others still name its mesh.</remarks>
+    public void IndexShapes(SourceLookup lookup)
+    {
+        var (start, count, meshCount, valueCount) = shapes;
+        int meshes = start + 16 * count, values = meshes + 12 * meshCount;
+        if (count == 0 || values + 4 * valueCount > source.Length) return;
+        var drawn = new Dictionary<(int Lod, int Start), Layout>();
+        var owner = new Dictionary<int, int>();         // the island of each triangle
+        for (int i = 0; i < parts.Count; ++i)
+        {
+            drawn[(layouts[i].Lod, layouts[i].Start)] = layouts[i];
+            foreach (int at in triangles[i]) owner[at] = i;
+        }
+        for (int shape = start; shape < meshes; shape += 16)
+            for (int lod = 0; lod < source[64]; ++lod)
+            {
+                int first = U16(shape + 4 + 2 * lod), last = Math.Min(first + U16(shape + 10 + 2 * lod), meshCount);
+                for (int mesh = meshes + 12 * first; mesh < meshes + 12 * last; mesh += 12)
+                {
+                    int changes = Int(mesh + 4), from = Int(mesh + 8);
+                    if (from < 0 || changes < 0 || from > valueCount - changes || !drawn.TryGetValue((lod, Int(mesh)), out var layout)) continue;
+                    var changed = new Dictionary<int, int[]>();
+                    for (int value = values + 4 * from; value < values + 4 * (from + changes); value += 4)
+                    {
+                        int index = U16(value), vertex = U16(value + 2), at = layout.Indices + index / 3 * 6;
+                        if (vertex >= layout.VertexCount || !owner.TryGetValue(at, out int i) || !ReferenceEquals(layouts[i], layout)) continue;
+                        if (!changed.TryGetValue(at, out var corners)) changed[at] = corners = [U16(at), U16(at + 2), U16(at + 4)];
+                        corners[index % 3] = vertex;
+                    }
+                    foreach (var (at, corners) in changed)
+                    {
+                        Vector3 At(int corner) => Bind(layout.Position, corner);
+                        Vector3 a = At(corners[0]), b = At(corners[1]), c = At(corners[2]);
+                        // A shape can fold a triangle away, or change only its normals. The one that isn't changed is known already.
+                        if (a == b || b == c || c == a || a == At(U16(at)) && b == At(U16(at + 2)) && c == At(U16(at + 4))) continue;
+                        lookup.Add(new(layout.Slot, layout.Lod, layout.Mesh, parts[owner[at]]), (at - layout.Indices) / 6, a, b, c,
+                            Corner(layout, corners[0]), Corner(layout, corners[1]), Corner(layout, corners[2]));
+                    }
+                }
+            }
     }
 
     /// <summary>
@@ -274,7 +322,7 @@ internal sealed class MeshParts
         Field position = Element(0), weights = Element(1), joints = Element(2);
         Check(vertexCount > 0 && position.Size > 0 && weights.Size == joints.Size, "vertex declaration");
         bool skin = Regex.IsMatch(material, @"(?:^|/)mt_c\d{4}b\d{4}_[^/]+\.mtrl$", RegexOptions.IgnoreCase);
-        var layout = new Layout(slot, meshIndex, lod, vertexCount, indices, position, weights, joints, palette);
+        var layout = new Layout(slot, meshIndex, lod, vertexCount, Int(mesh + 16), indices, position, weights, joints, palette);
         string group = $"{slot}.{meshIndex + 1}";
         var regions = palette.Select(RegionOf).ToArray();
         var keys = regions.Append("skin").Distinct().ToArray();
