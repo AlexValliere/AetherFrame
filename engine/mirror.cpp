@@ -695,7 +695,7 @@ template <class Draw> static bool reflect(UINT count, ID3D11VertexShader *shader
         Layer layer; ID3D11View *from[] = {game.depth, game.targets[0], game.targets[1]}; ComPtr<ID3D11Texture2D> *to[] = {&layer.depth, &layer.normal, &layer.surface};
         for (int i : {0, 1, 2}) { ComPtr<ID3D11Resource> picture; from[i]->GetResource(&picture); picture.As(to[i]); }
         if (inspection::recording() && (g_layers.empty() || layer.normal == g_layers[0].normal)) {
-            auto kind = pixel.skin < 4 ? (pixel.skin % 2 ? inspection::Face : inspection::Body)
+            auto kind = pixel.skin != NONE ? (pixel.skin % 2 ? inspection::Face : inspection::Body)
                       : pixel.of[TABLE] != NONE ? inspection::Garment : inspection::Other;
             inspection::keep(g_context, shader, count, kind, draw);
         }

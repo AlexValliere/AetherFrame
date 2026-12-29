@@ -927,7 +927,7 @@ public partial class MainWindow : Window
         {
             SetPreview(Bodies.SelectedIndex == 0 ? null : RacePreview.Samples([RacePreview.Clans.Values.ElementAt(Bodies.SelectedIndex - 1)]).Single());
             Dress();
-            if (near == 0 && marked != null) ShowSide(side, 0);     // she may be taller
+            if (near is 0 or 1 && marked != null) ShowSide(side, near);     // she may be taller
         }
         catch (Exception ex)
         {

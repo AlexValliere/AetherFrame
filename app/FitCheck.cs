@@ -60,7 +60,10 @@ internal static class FitCheck
             await ask(MotionSample.Seek(moment.Frame, true));
             for (int s = 0; s < Sides.Length; s++)
             {
-                CameraPose view = new(Sides[s].Yaw, 4.6, 2800, 0, 900, 0, true);
+                double yaw = Sides[s].Yaw;
+                CameraPose view = mesh.Wearer is 1001 or 1601
+                    ? new(yaw, 4.6, 1000 * RacePreview.FullDistance(mesh.Wearer, yaw * Math.PI / 180), 0, 780, 0, true)
+                    : new(yaw, 4.6, 2800, 0, 900, 0, true);
                 await ask(view.Command());
                 await measure.Take(m, s, moment.Motion, moment.Frame, view);
             }

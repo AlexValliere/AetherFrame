@@ -83,18 +83,25 @@ function Install-BiboBody {
         }
         if (!$materialPaths.ContainsKey("$skin/mt_c0201b0001_bibo.mtrl")) { throw 'The selected body models do not use the Bibo+ skin.' }
 
-        # A shared c0201 model can use a different skin on Highlander, Raen, Xaela or Viera.
+        # Roegadyn use the same c0201 skin as Midlanders. Other shared models can use a different skin.
         # Keep each complete pair together. Older or customised packages may omit a pair.
-        foreach ($id in 'c0401b0001', 'c1401b0001', 'c1401b0101', 'c1801b0001') {
+        function Add-SkinPair($id, $variant) {
             $race = $id.Substring(0, 5)
             $body = $id.Substring(5)
-            $prefix = "chara/human/$race/obj/body/$body/material/v0001/mt_$id"
+            $prefix = "chara/human/$race/obj/body/$body/material/$variant/mt_$id"
             $a = "${prefix}_a.mtrl"
             $bibo = "${prefix}_bibo.mtrl"
             if ($files[$a] -and $files[$bibo]) {
                 $materialPaths[$a] = $true
                 $materialPaths[$bibo] = $true
             }
+        }
+        foreach ($id in 'c0401b0001', 'c1401b0001', 'c1401b0101', 'c1801b0001') {
+            Add-SkinPair $id 'v0001'
+        }
+        # Each Hrothgar fur pattern has its own mask.
+        foreach ($variant in 'v0001', 'v0002', 'v0003', 'v0004', 'v0005') {
+            Add-SkinPair 'c1601b0001' $variant
         }
         $textures = @{}
         foreach ($name in $materialPaths.Keys) {

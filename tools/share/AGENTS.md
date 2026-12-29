@@ -603,6 +603,9 @@ them. `--light-steps -6 -3 0 3 6` holds the angles you name in any place and wri
 ### Other bodies and faces
 
 `--bodies Seeker Rava "Au Ra"` or `all` tries a full outfit on female samples of other clans.
+`--bodies Roegadyn Hrothgar` tries both clans of each race. For individual samples use
+`--bodies "Sea Wolves" Hellsguard Helions "The Lost"`. These four are temporary body samples
+only. They use the game body or the installed Bibo+ Medium, like **Body** under **Check fit**.
 `--faces Midlander-m-7 Keeper-f` or `all` tries head gear, on both sexes. `all` takes a while.
 A package without a model for a clan can show the game's own gear there.
 
@@ -743,7 +746,7 @@ copyright line, so whoever shares them should credit Square Enix.
 | Open AetherFrame.exe and select your installed ... folder | If `Setup.cmd` never ran, the user runs it. If the game was moved since, the user opens `AetherFrame.exe`, which asks for the folder. |
 | Only head gear is shown | Add `--full-body`. See **Character** above. |
 | Warning: ... can't be shown without Bibo+ | The outfit was made for the Bibo+ body, which this copy doesn't have, so its clothes are missing in the pictures. Tell the user, and don't judge the fit from them. The user closes AetherFrame, runs `Setup.cmd` again and chooses their Bibo+ package. |
-| Warning: ... the Bibo+ that is installed has no skin for this clan | The other clans are shown right. The user closes AetherFrame and runs `Setup.cmd -BodyPackage "<their Bibo+ package>.pmp"`, which completes an old Bibo+ with the skin of all clans. If it says that a body is already installed, choose another clan. |
+| Warning: ... the Bibo+ that is installed has no skin for this clan | Skip this clan's fit results. The user closes AetherFrame and runs `Setup.cmd -BodyPackage "<their Bibo+ package>.pmp"` with a base package that includes the missing skin. Older installations can lack the female Hrothgar skin. |
 | Warning: ... without the skin of another body | The outfit was made for a body that `Setup.cmd` can't add. It shows only if its package brings that skin along. |
 | Warning: ... a file of the skin isn't here | The package brings a skin that uses this file, but not the file. Whoever makes the outfit has to add it. |
 | A clan, `before` or `after` in front of such a warning | It is only about those pictures. The others are complete. |

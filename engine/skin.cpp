@@ -37,15 +37,19 @@ static std::atomic<int> g_skin;                 // which of them, from 1. 0 is t
 static constexpr int CHOICES = std::size(LOOKS);
 void chooseSkin(int number) { g_skin = number > 0 && number <= CHOICES ? number : 0; }
 
-static constexpr int KINDS = 4;                 // body, face, body that can fade, face that can fade
-static constexpr u32 SIGNATURES[KINDS][4] = {{0x7b4c15e5, 0x43c157a9, 0x07180e51, 0xc4f2480b}, {0xbd6ec981, 0xb02685a2, 0xf229d515, 0x464e1697},
-                                             {0x1e833fd3, 0xcb3f85d7, 0x866514f8, 0x5e555ed2}, {0x5e9c9b40, 0x60c2c4e0, 0x26899729, 0xd79456af}};
+static constexpr int DETAIL_KINDS = 4;          // body, face, body that can fade, face that can fade
+static constexpr u32 SIGNATURES[][4] = {
+    {0x7b4c15e5, 0x43c157a9, 0x07180e51, 0xc4f2480b}, {0xbd6ec981, 0xb02685a2, 0xf229d515, 0x464e1697},
+    {0x1e833fd3, 0xcb3f85d7, 0x866514f8, 0x5e555ed2}, {0x5e9c9b40, 0x60c2c4e0, 0x26899729, 0xd79456af},
+    // Hrothgar fur counts as body for inspection. Leave its surface detail to the game.
+    {0xc9359178, 0x0b5fe152, 0x6f14dc64, 0x5fbe5c8c}
+};
 
-// Which kind of skin a shader of the game draws, or KINDS.
+// Even kinds are body, odd kinds face. Everything else has no skin slot.
 u8 skinKind(const u8 *code) {
-    u8 kind = 0;
-    while (kind < KINDS && memcmp(code + 4, SIGNATURES[kind], 16)) kind++;
-    return kind;
+    for (u8 kind = 0; kind < std::size(SIGNATURES); kind++)
+        if (!memcmp(code + 4, SIGNATURES[kind], 16)) return kind;
+    return UINT8_MAX;
 }
 
 static ComPtr<ID3D11ShaderResourceView> shapes(ID3D11Device *device) {
@@ -79,7 +83,7 @@ void detailSkin(ID3D11DeviceContext *context, u8 kind, UINT bumps, const std::fu
     static constexpr int TARGETS = D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, CHANGED = 3;         // of the game's pictures: which way the surface faces, what it is like, and its colour
     static constexpr UINT FIRST = 122;          // where the shader reads them, and the bumps after them
     int number = g_skin;
-    if (!number || kind >= KINDS || bumps >= D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT) return;
+    if (!number || kind >= DETAIL_KINDS || bumps >= D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT) return;
     ComPtr<ID3D11RenderTargetView> targets[TARGETS]; ComPtr<ID3D11DepthStencilView> depth; context->OMGetRenderTargets(TARGETS, targets[0].GetAddressOf(), &depth);
     if (!targets[0] || !targets[1] || !targets[2] || !depth) return;
     ComPtr<ID3D11BlendState> blend; float factor[4]; UINT samples; context->OMGetBlendState(&blend, factor, &samples);

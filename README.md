@@ -41,6 +41,12 @@ The line at the bottom left says when there is a newer version, what is new in i
 .\pictures.cmd "preview" "my-outfit.pmp" --moments Idle "Sprint 14" --views "front hips" "back hips" --materials Real Clipping
 ```
 
+To try the same outfit on both female Roegadyn clans and both female Hrothgar clans, choose **Body** under **Check fit** or run the following command. The samples use the game body or the installed Bibo+ Medium and leave your character unchanged.
+
+```powershell
+.\pictures.cmd "bodies" "my-outfit.pmp" --bodies Roegadyn Hrothgar --moments Idle --views front back --materials Real Clipping
+```
+
 For a finished outfit, `--showcase` takes the pictures of its release in the Winter Garden, under the Eclipse, in the Sun Court, in Neon Rain, at the Lake or in the Golden Gallery:
 
 ```powershell
@@ -83,6 +89,8 @@ This makes `AetherFrame.exe` and `build\engine\dinput8.dll`. To try them, close 
 - `engine/` is the component that the benchmark loads, in C++. Its addresses fit benchmark v1.1 only.
 - `tools/make_skin.py` makes `skin.bin`, the small shapes of the skin, with Python and NumPy. You don't need it, because every release has the file.
 - `tools/share/` has the setup and the guides that come with a release.
+
+Run `dotnet run --file tools/TestRaceSkin.cs` to test skin selection without game files. To check a build in a prepared copy, see [TestBodyPreviews.ps1](tools/TestBodyPreviews.ps1). When testing an upgrade, copy `Setup.ps1` and `Install-Body.ps1` from `tools/share/` too.
 
 This is the source of the program and the engine in each release. The files of AetherFrame's own places, the Studio, Stripes, the Salon, the Winter Garden, the Eclipse, the Sun Court, Neon Rain, the Lake and the Golden Gallery, come with the releases only.
 

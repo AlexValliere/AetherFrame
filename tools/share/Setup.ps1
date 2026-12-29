@@ -187,10 +187,15 @@ try {
     $bodyDir = Join-Path $benchmarkDir 'body'
     $bundled = Join-Path $package 'runtime/BiboPlus-3.2.0.pmp'
     $hasBody = Test-Path -LiteralPath $bodyDir
-    # The first shared version left out the skin of Highlander, Au Ra and Viera. Its body is installed again.
-    if ($hasBody -and ($BodyPackage -or (Test-Path -LiteralPath $bundled -PathType Leaf)) -and
-        -not (Test-Path -LiteralPath (Join-Path $bodyDir 'chara/human/c0401/obj/body/b0001/material/v0001/mt_c0401b0001_bibo.mtrl'))) {
-        $hasBody = $false
+    # Older importers left out some skins even when the package supplied them.
+    $highlander = 'chara/human/c0401/obj/body/b0001/material/v0001/mt_c0401b0001_bibo.mtrl'
+    $hrothgar = 'chara/human/c1601/obj/body/b0001/material/v0001/mt_c1601b0001_bibo.mtrl'
+    $upgradeHrothgar = $false
+    if ($hasBody -and ($BodyPackage -or (Test-Path -LiteralPath $bundled -PathType Leaf))) {
+        # Keep the original upgrade path for copies that only have the shared skin.
+        $hasBody = Test-Path -LiteralPath (Join-Path $bodyDir $highlander)
+        $upgradeHrothgar = $hasBody -and -not (Test-Path -LiteralPath (Join-Path $bodyDir $hrothgar))
+        if ($upgradeHrothgar) { $hasBody = $false }
     }
     if ($hasBody -and $BodyPackage) { throw 'This copy already has a body installed.' }
     $needBenchmark = -not ($alreadyInstalled -or $Benchmark)
@@ -230,6 +235,9 @@ try {
             Write-Host 'Installing Bibo+ Medium...'
             . (Join-Path $package 'Install-Body.ps1')
             Install-BiboBody -Package $BodyPackage -Destination (Join-Path $stage 'body')
+            if ($upgradeHrothgar -and -not (Test-Path -LiteralPath (Join-Path $stage "body/$hrothgar"))) {
+                throw 'This Bibo+ package has no female Hrothgar skin. The installed body is unchanged.'
+            }
         }
         if (-not $alreadyInstalled) {
             Write-Host 'Preparing and checking the benchmark copy (about 4.9 GB)...'
