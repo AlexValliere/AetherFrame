@@ -82,8 +82,8 @@ internal static class RegressionPage
         <p id="empty" hidden>No paired checks were recorded.</p>
         <main hidden>
           <nav aria-label="Ranked comparisons">
-            <select id="filter" aria-label="Filter by status"></select>
-            <select id="checks" aria-label="Choose a check"></select>
+            <select id="filter" aria-label="Filter by status" autocomplete="off"></select>
+            <select id="checks" aria-label="Choose a check" autocomplete="off"></select>
             <button id="prev" title="Previous check" aria-label="Previous check">←</button>
             <output id="index"></output>
             <button id="next" title="Next check" aria-label="Next check">→</button>
@@ -99,7 +99,7 @@ internal static class RegressionPage
               <label><input id="mark" type="checkbox" checked> Mark peak</label>
               <label><input id="zoom" type="checkbox"> 4× detail</label>
             </div>
-            <select id="take" aria-label="Choose repeat"><option value="-1">Most pixels on each side</option></select>
+            <select id="take" aria-label="Choose repeat" autocomplete="off"><option value="-1">Most pixels on each side</option></select>
           </div>
           <div id="pair"></div>
           <footer>
