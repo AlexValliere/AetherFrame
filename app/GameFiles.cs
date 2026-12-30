@@ -172,6 +172,9 @@ static class GearTables
         foreach (int race in RaceCodes(wearer)) yield return $"eqdp {race} {(accessory ? 0x8000 : 0) | set} {Models(accessory, set, race, edits):x}";
     }
 
+    static int EditRace(string? race, string? gender) =>
+        (2 * Array.IndexOf(Races, race) + (gender == "Female" ? 2 : 1)) * 100 + 1;
+
     /// <summary>Which pieces of a set have a model made for a race.</summary>
     static int Models(bool accessory, int set, int race, IEnumerable<JsonNode> edits)
     {
@@ -182,7 +185,7 @@ static class GearTables
         foreach (var (slot, e) in Of(edits, set, "Eqdp"))
         {
             int index = Array.IndexOf(Slots, slot);
-            int code = (2 * Array.IndexOf(Races, (string?)e["Race"]) + ((string?)e["Gender"] == "Female" ? 2 : 1)) * 100 + 1;
+            int code = EditRace((string?)e["Race"], (string?)e["Gender"]);
             if (code == race && index >= 5 == accessory) value = value & ~(3 << 2 * (index % 5)) | (int)e["Entry"]!;
         }
         return value;
@@ -204,6 +207,31 @@ static class GearTables
         for (int i = 0; i < count; i++)
             if (U16(est, 4 + 4 * i) == set && U16(est, 6 + 4 * i) == race) return U16(est, 4 + 4 * count + 2 * i);
         return 0;
+    }
+
+    /// <summary>The last readable edit for this wearer and piece, if it differs from the game's table.</summary>
+    public static (int Outfit, int Entry, int Game)? SkeletonEdit(List<JsonNode>[] edits, int part, int wearer, int set)
+    {
+        for (int i = edits.Length - 1; i >= 0; i--)
+            for (int j = edits[i].Count - 1; j >= 0; j--)
+            {
+                ushort entry;
+                try
+                {
+                    if (edits[i][j] is not JsonObject change || change["Type"]?.ToString() != "Est" ||
+                        change["Manipulation"] is not JsonObject edit || edit["Slot"]?.ToString() != Slots[part] ||
+                        !ushort.TryParse(edit["SetId"]?.ToString(), out var id) || id != set ||
+                        !ushort.TryParse(edit["Entry"]?.ToString(), out entry)) continue;
+                    string? gender = edit["Gender"]?.ToString();
+                    if (gender is not ("Male" or "Female") || EditRace(edit["Race"]?.ToString(), gender) != wearer) continue;
+                }
+                // JsonNode can discover duplicate keys or invalid text only when a field is read.
+                catch (Exception e) when (e is ArgumentException or InvalidOperationException) { continue; }
+
+                int game = Skeleton("extra_" + Parts[part], wearer, set);
+                return entry == game ? null : (i, entry, game);
+            }
+        return null;
     }
 
     /// <summary>The set's variant table with the package's edits.</summary>

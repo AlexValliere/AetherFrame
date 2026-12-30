@@ -890,6 +890,47 @@ static class Pictures
             }
         }
 
+        /// <summary>Extra skeletons the packages ask for but the engine can't change.</summary>
+        public void WarnSkeletons(PictureRun run, List<(string Name, List<Outfit> Outfits)> versions,
+            IEnumerable<Slot> pieces, (string Name, int Wearer, bool HeadOnly)[] characters, int? onlySet)
+        {
+            static string Number(int id) => id == 0 ? "none" : id.ToString();
+            List<(string Character, string Version, string Text)> notes = [];
+            foreach (var (version, outfits) in versions)
+            {
+                var active = outfits.Select(o => o.Active()).ToArray();
+                var edits = active.Select(a => a.Edits).ToArray();
+                if (edits.All(list => list.Count == 0)) continue;
+
+                // As in Wardrobe.Commands, filter the claims before the last one wins.
+                int[] sets = new int[2];
+                foreach (var (set, part) in pieces.Where(p => p.Item > 0).Select(p => (p.Gear.Set, p.Part))
+                    .Concat(active.SelectMany(a => GearTables.Replaced(a.Files.Keys))))
+                    if (part is 0 or 1 && (onlySet == null || set == onlySet)) sets[part] = set;
+
+                foreach (var (name, wearer, headOnly) in characters)
+                    for (int part = 0; part < (headOnly ? 1 : 2); part++)
+                    {
+                        int set = sets[part];
+                        if (set == 0 || GearTables.SkeletonEdit(edits, part, wearer, set) is not { } edit) continue;
+                        notes.Add((name, version.TrimStart(',', ' '),
+                            $"{Named(outfits[edit.Outfit])} sets the extra skeleton of its {GearTables.Names[part]} (set {set}) to {Number(edit.Entry)}. " +
+                            $"AetherFrame can't use that edit and keeps the game's: {Number(edit.Game)}. Bones and physics can differ from the game."));
+                    }
+            }
+
+            // Combine versions only when the same characters share the note, keeping the order of first mention.
+            var groups = notes.GroupBy(n => (n.Text, n.Version), n => n.Character)
+                .Select(g => (g.Key.Text, g.Key.Version, Who: g.Count() == characters.Length ? "" : string.Join(", ", g)));
+            foreach (var same in groups.GroupBy(g => (g.Text, g.Who)))
+            {
+                string side = same.Count() == versions.Count ? "" : same.First().Version;
+                string who = string.Join(", ", new[] { same.Key.Who, side }.Where(s => s != ""));
+                string text = "Note: " + (who == "" ? "" : who + ": ") + same.Key.Text;
+                run.Report(text, quiet: !said.Add(text));
+            }
+        }
+
         /// <summary>A model or a material must be read, and the path in the temporary folder says nothing to the user.</summary>
         public string? Explain(Exception e) => e is FileNotFoundException { FileName: { } file } && lacking.TryGetValue(file, out string? why) ? why : null;
 
@@ -1218,9 +1259,11 @@ static class Pictures
                 selection.Write(Path.Combine(folder, $"meshes{suffix}{version}.json"));
             }
         });
+        var characters = sessions.Select(s => (s.Name, GearTables.RaceCode(s.Look), HeadOnly(s.Name, s.Look))).ToArray();
         if (listMeshes)
         {
             batch.Warn(run, missingFiles);
+            batch.WarnSkeletons(run, versions, design?.Gear ?? [], characters, onlySet);
             return null;
         }
         if (hideTail && displays.Contains(Display.Clipping)) report("Note: The tail is hidden, so nothing was checked against it.");
@@ -1307,6 +1350,7 @@ static class Pictures
             }
         }
         batch.Warn(run, missingFiles);
+        batch.WarnSkeletons(run, versions, design?.Gear ?? [], characters, onlySet);
         return new Plan(job, jobName, Given, RenderScale, engine, pictures, seconds, posed, frameList, run, outputs, Ask =>
         {
             // An earlier job may have left another place, light, weather or pose.
