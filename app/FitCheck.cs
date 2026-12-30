@@ -17,6 +17,8 @@ internal static class FitCheck
     public const int LeastPixels = 12;
     /// <summary>So many dots in a picture of this height. In a smaller one the same fault has fewer, and the window's size shouldn't decide what is found.</summary>
     const double PictureHeight = 1200;
+    /// <summary>And seen from so far away, in mm. A taller character is seen from further, where the same fault has fewer dots.</summary>
+    const double Usual = 2800;
     /// <summary>At most this many moments of an animation are measured. A long dance is looked at in steps.</summary>
     public const int MostFrames = 120;
 
@@ -63,7 +65,7 @@ internal static class FitCheck
                 double yaw = Sides[s].Yaw;
                 CameraPose view = mesh.Wearer is 1001 or 1601
                     ? new(yaw, 4.6, 1000 * RacePreview.FullDistance(mesh.Wearer, yaw * Math.PI / 180), 0, 780, 0, true)
-                    : new(yaw, 4.6, 2800, 0, 900, 0, true);
+                    : new(yaw, 4.6, Usual, 0, 900, 0, true);
                 await ask(view.Command());
                 await measure.Take(m, s, moment.Motion, moment.Frame, view);
             }
@@ -146,7 +148,8 @@ internal static class FitCheck
             }
             File.Delete(path);
             File.Delete(path + ".fit");
-            double least = Math.Max(4, LeastPixels * Math.Pow(height / PictureHeight, 2));
+            double nearness = moment < 0 ? 1 : Usual / view.Distance;       // an animation is seen from where the user stands
+            double least = Math.Max(4, LeastPixels * Math.Pow(height / PictureHeight * nearness, 2));
             var seen = map.Shares.Where(s => s.Millimetres >= Least && s.Pixels >= least).ToList();
             if (seen.Find(s => !s.Hand) is not { } worst) return (null, seen.Count > 0, away);
             return (new(moment, side, motion, frame, worst.Region, worst.Millimetres, worst.Pixels, view.Closer(map, worst.X, worst.Y)), false, false);

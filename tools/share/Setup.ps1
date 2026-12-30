@@ -246,6 +246,20 @@ try {
                 $BodyPackage = $null
                 if ($hasSettings) { Write-Host $alreadyComplete; exit 0 }
             }
+            if ($upgradeHrothgar -and $BodyPackage -and -not $PSBoundParameters['BodyPackage']) {
+                # Only a body that came from the bundled package is replaced by it. One from the user's own package stays.
+                $installed = (Get-Item -LiteralPath $bodyDir).FullName
+                $own = Get-ChildItem -LiteralPath $installed -Recurse -File | Where-Object {
+                    $new = Join-Path $stage ('body' + $_.FullName.Substring($installed.Length))
+                    -not (Test-Path -LiteralPath $new -PathType Leaf) -or
+                        (Get-FileHash -LiteralPath $new).Hash -ne (Get-FileHash -LiteralPath $_.FullName).Hash
+                } | Select-Object -First 1
+                if ($own) {
+                    Write-Host 'The installed body is from another package and stays. To add the female Hrothgar skin, run Setup.cmd -BodyPackage with that package.'
+                    $BodyPackage = $null
+                    if ($hasSettings) { Write-Host $alreadyComplete; exit 0 }
+                }
+            }
         }
         if (-not $alreadyInstalled) {
             Write-Host 'Preparing and checking the benchmark copy (about 4.9 GB)...'
@@ -261,8 +275,14 @@ try {
             [IO.File]::WriteAllText((Join-Path $copy '.aetherframe-setup-v1'), '')
             [IO.Directory]::Move($copy, $benchmarkDir)
         } elseif ($BodyPackage) {
-            if (Test-Path -LiteralPath $bodyDir) { [IO.Directory]::Move($bodyDir, (Join-Path $stage 'old-body')) }
-            [IO.Directory]::Move((Join-Path $stage 'body'), $bodyDir)
+            $oldBody = Join-Path $stage 'old-body'
+            if (Test-Path -LiteralPath $bodyDir) { [IO.Directory]::Move($bodyDir, $oldBody) }
+            try { [IO.Directory]::Move((Join-Path $stage 'body'), $bodyDir) }
+            catch {
+                # The stage is deleted below, and the old body must not go with it.
+                if (Test-Path -LiteralPath $oldBody) { [IO.Directory]::Move($oldBody, $bodyDir) }
+                throw
+            }
         }
         if (-not $hasSettings) {
             $json = [ordered]@{ Game = $gameData; Place = 'Studio' } | ConvertTo-Json

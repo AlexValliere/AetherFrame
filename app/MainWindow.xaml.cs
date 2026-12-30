@@ -917,6 +917,7 @@ public partial class MainWindow : Window
         Bodies.SelectedIndex = body == null ? 0 : 1 + RacePreview.Clans.Values.ToList().IndexOf(body.Name);
         showing = false;
         ShowState();
+        if (near is 0 or 1 && marked != null) ShowSide(side, near);     // she may be taller
     }
 
     void OnBody(object sender, SelectionChangedEventArgs e)
@@ -927,7 +928,6 @@ public partial class MainWindow : Window
         {
             SetPreview(Bodies.SelectedIndex == 0 ? null : RacePreview.Samples([RacePreview.Clans.Values.ElementAt(Bodies.SelectedIndex - 1)]).Single());
             Dress();
-            if (near is 0 or 1 && marked != null) ShowSide(side, near);     // she may be taller
         }
         catch (Exception ex)
         {

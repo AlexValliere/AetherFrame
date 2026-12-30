@@ -17,7 +17,7 @@ static byte[] Model(string skin)
     return model;
 }
 
-foreach (var (wearer, clan, race) in new[] { (801, 7, 201), (1001, 9, 201), (1001, 10, 201), (1601, 13, 1601), (1601, 14, 1601) })
+foreach (var (wearer, clan, race) in new[] { (801, 7, 201), (1001, 9, 401), (1001, 10, 401), (1601, 13, 1601), (1601, 14, 1601) })
 {
     string material = $"chara/human/c{race:d4}/obj/body/b0001/material/v0001/mt_c{race:d4}b0001_bibo.mtrl";
     const string mask = "chara/test_mask.tex";

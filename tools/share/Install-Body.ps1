@@ -71,7 +71,7 @@ function Install-BiboBody {
             return $out
         }
         $materialPaths = @{}
-        # Roegadyn use the same c0201 skin as Midlanders. Other shared models can use a different skin.
+        # A shared c0201 model can use a different skin on Highlander, Raen, Xaela, Viera or Hrothgar. Roegadyn use the one of Highlanders.
         # Keep each complete pair together. Older or customised packages may omit a pair.
         function Add-SkinPair($id, $variant) {
             $race = $id.Substring(0, 5)
