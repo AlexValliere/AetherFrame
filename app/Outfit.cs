@@ -622,6 +622,8 @@ static class Wardrobe
         }
     }
 
+    static int RaceOf(string model) => int.Parse(Regex.Match(model, @"/c(\d{4})").Groups[1].Value);
+
     /// <summary>Game files the outfits and the haircut rely on that the benchmark may not have.</summary>
     static void AddVanilla(Dictionary<string, string> files, string[] models, ulong[] gear, int[] materials, int hair, int wearer)
     {
@@ -634,11 +636,16 @@ static class Wardrobe
         if (files.TryGetValue(head, out string? cut))
             foreach (Match m in Regex.Matches(Encoding.Latin1.GetString(File.ReadAllBytes(cut)), @"/mt_(c\d{4})(h\d{4})_\w+\.mtrl"))
                 Add($"chara/human/{m.Groups[1].Value}/obj/hair/{m.Groups[2].Value}/material/v0001{m.Value}");
-        foreach (var (kind, table, set) in new[] { ("hair", "hairskeletontemplate", hair), ("met", "extra_met", (int)(gear[0] & 0xFFFF)), ("top", "extra_top", (int)(gear[1] & 0xFFFF)) })
+        // Extra skeletons follow the equipment model, which can be shared by several races.
+        foreach (var (kind, table, set, race) in new[] {
+            ("hair", "hairskeletontemplate", hair, wearer),
+            ("met", "extra_met", (int)(gear[0] & 0xFFFF), RaceOf(models[0])),
+            ("top", "extra_top", (int)(gear[1] & 0xFFFF), RaceOf(models[1])) })
         {
-            string bones = $"{kind[0]}{GearTables.Skeleton(table, wearer, set):d4}";
-            Add($"chara/human/c{wearer:d4}/skeleton/{kind}/{bones}/skl_c{wearer:d4}{bones}.sklb");
-            Add($"chara/human/c{wearer:d4}/skeleton/{kind}/{bones}/phy_c{wearer:d4}{bones}.phyb");
+            string bones = $"{kind[0]}{GearTables.Skeleton(table, race, set):d4}";
+            string folder = $"chara/human/c{race:d4}/skeleton/{kind}/{bones}";
+            Add($"{folder}/skl_c{race:d4}{bones}.sklb");
+            Add($"{folder}/phy_c{race:d4}{bones}.phyb");
         }
 
         for (int part = 0; part < 10; part++)
@@ -715,7 +722,7 @@ static class Wardrobe
         if (lift <= 0 && GearTables.HidesFeet(gear, edits)) return "lift 0";
         // Bibo+'s own feet ask SimpleHeels for 2 cm less. That much would also push a knee or the seat into the ground.
         string soles = lift > 0 || (files.TryGetValue(models[4], out string? disk) ? File.ReadAllBytes(disk) : RaceSkin.Baked(models[4])) is not { } model
-            ? "" : BareFeet.Soles(model, int.Parse(Regex.Match(models[4], @"/c(\d{4})").Groups[1].Value), wearer, RaceSkin.Baked);
+            ? "" : BareFeet.Soles(model, RaceOf(models[4]), wearer, RaceSkin.Baked);
         return string.Create(CultureInfo.InvariantCulture, $"lift {(soles == "" ? lift : 0)}{soles}");
     }
 }
