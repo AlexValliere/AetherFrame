@@ -5,27 +5,182 @@ namespace AetherFrame;
 
 internal static class StripePlayer
 {
+    static string Source(string file, string page)
+    {
+        if (file.IndexOfAny(['/', '\\', ':', '\0']) >= 0 || !file.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException($"Sequence images must be PNG files alongside {page}.");
+        return "./" + Uri.EscapeDataString(file);
+    }
+
     public static string Write(string folder, Dictionary<string, List<(double Degrees, string File)>> sequences, bool lightSteps = false)
     {
         string page = lightSteps ? "light-steps.html" : "stripes.html";
-        string Source(string file)
-        {
-            if (file.IndexOfAny(['/', '\\', ':', '\0']) >= 0 || !file.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException($"Sequence images must be PNG files alongside {page}.");
-            return "./" + Uri.EscapeDataString(file);
-        }
 
         // The default JSON encoder escapes HTML delimiters, including a literal closing script tag.
         string data = JsonSerializer.Serialize(sequences.Where(s => s.Value.Count > 0).Select(s => new
         {
             name = s.Key,
-            frames = s.Value.Select(f => new { degrees = f.Degrees, src = Source(f.File) })
+            frames = s.Value.Select(f => new { degrees = f.Degrees, src = Source(f.File, page) })
         }));
         string path = Path.Combine(folder, page);
         File.WriteAllText(path, Page.Replace("__TITLE__", lightSteps ? "Light steps" : "Stripe sweep")
             .Replace("__FRAMES__", lightSteps ? "light" : "stripe").Replace("__SEQUENCES__", data));
         return path;
     }
+
+    public static string WriteFrames(string folder, Dictionary<string, List<(int Frame, double Seconds, string File)>> sequences, int? rate)
+    {
+        const string page = "frames.html";
+        string data = JsonSerializer.Serialize(sequences.Select(s => new
+        {
+            name = s.Key,
+            frames = s.Value.Select(f => new { frame = f.Frame, seconds = f.Seconds, src = Source(f.File, page) })
+        }));
+        string path = Path.Combine(folder, page);
+        string note = rate == null ? "Taken without --rate, so loose clothes can hang differently from the game" : $"Taken with --rate {rate}";
+        File.WriteAllText(path, FramePage.Replace("__RATE__", note).Replace("__SEQUENCES__", data));
+        return path;
+    }
+
+    const string FramePage = """
+        <!doctype html>
+        <html lang="en">
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Frames · AetherFrame</title>
+        <style>
+          * { box-sizing:border-box }
+          body { color-scheme:dark; margin:0; height:100vh; display:grid; grid-template-rows:auto minmax(160px,1fr) auto;
+                 background:#11161c; color:#edf5fa; font:15px "Segoe UI",sans-serif; accent-color:#90ddd9 }
+          header,footer { background:#1b222c; padding:14px clamp(12px,3vw,48px) }
+          header,nav { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+          h1 { font-size:18px; font-weight:600; margin:0 12px 0 0 }
+          select,button { font:inherit; border:1px solid #465563; border-radius:7px; background:#283443; padding:7px 12px;
+                          cursor:pointer; color:inherit; max-width:100% }
+          button:enabled:hover,select:hover { border-color:#90ddd9 }
+          :disabled { opacity:.5; cursor:default }
+          :focus-visible { outline:2px solid #90ddd9; outline-offset:3px }
+          #series { min-width:0; flex:1 1 270px }
+          main { display:grid; place-items:center; overflow:hidden; position:relative }
+          main > div { grid-area:1/1 }
+          img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain }
+          #notice { text-align:center; padding:16px; overflow-wrap:anywhere; color:#ffccab }
+          #play { color:#102a31; background:#90ddd9; font-weight:600; min-width:85px }
+          #seek { min-width:120px; flex:1 }
+          output { font-variant-numeric:tabular-nums; min-width:72px; text-align:center }
+          #stamp { font-weight:600; color:#90ddd9; font-size:18px }
+          small { display:block; text-align:center; margin-top:10px; color:#b6c6d6 }
+          @media (max-width:820px) { #seek { flex-basis:100%; order:-1 } nav { justify-content:center } }
+        </style>
+        <header><h1>Frames</h1><select id="series" aria-label="Sequence"></select></header>
+        <main><div id="picture"></div><div id="notice" role="status"></div></main>
+        <footer>
+          <nav aria-label="Playback">
+            <button id="back" aria-label="Previous frame" title="Previous frame">←</button>
+            <button id="play">Play</button>
+            <button id="next" aria-label="Next frame" title="Next frame">→</button>
+            <input id="seek" type="range" min="0" step="1" aria-label="Frame">
+            <output id="stamp" aria-live="off"></output>
+            <output id="count" aria-live="off"></output>
+            <select id="speed" aria-label="Playback speed">
+              <option value="1">Real</option><option value="0.5">Half</option><option value="0.25">Quarter</option>
+            </select>
+            <label><input id="repeat" type="checkbox" checked> Repeat</label>
+          </nav>
+          <small>__RATE__</small>
+          <small>← → Step &nbsp; · &nbsp; Space Play or pause &nbsp; · &nbsp; Home / End First or last frame</small>
+        </footer>
+        <script>
+        const sequences = __SEQUENCES__;
+        const byId = id => document.getElementById(id);
+        const series = byId('series'), picture = byId('picture'), notice = byId('notice'), seek = byId('seek');
+        const play = byId('play'), speed = byId('speed'), repeat = byId('repeat'), back = byId('back'), next = byId('next');
+        let frames, images = [], index = 0, request = null;
+        function show(i) {
+          index = (i + frames.length) % frames.length;
+          const frame = frames[index], stamp = 'frame ' + frame.frame + ' · ' + frame.seconds.toFixed(3) + ' s';
+          seek.value = index;
+          seek.setAttribute('aria-valuetext', stamp);
+          byId('stamp').textContent = stamp;
+          byId('count').textContent = (index + 1) + ' / ' + frames.length;
+          images[index].alt = series.title + ' · ' + stamp;
+          picture.replaceChildren(images[index]);
+        }
+        function pause() {
+          cancelAnimationFrame(request);
+          request = null;
+          play.textContent = 'Play';
+        }
+        function step(i) { pause(); show(i); }
+        function start() {
+          const first = frames[0].seconds, duration = frames.at(-1).seconds - first + 1/30;
+          let elapsed = frames[index].seconds - first, then = performance.now();
+          function tick() {
+            const now = performance.now();
+            elapsed += (now - then) * Number(speed.value) / 1000;
+            then = now;
+            if (elapsed >= duration && !repeat.checked) return step(frames.length - 1);
+            elapsed %= duration;
+            const i = frames.findLastIndex(f => f.seconds - first <= elapsed);
+            if (i !== index) show(i);
+            request = requestAnimationFrame(tick);
+          }
+          play.textContent = 'Pause';
+          request = requestAnimationFrame(tick);
+        }
+        async function choose() {
+          cancelAnimationFrame(request);
+          play.disabled = back.disabled = next.disabled = seek.disabled = true;
+          picture.replaceChildren();
+          images.forEach(image => image.removeAttribute('src'));
+          const selection = sequences[series.selectedIndex];
+          series.title = selection.name;
+          document.title = selection.name + ' · Frames';
+          frames = selection.frames;
+          seek.max = frames.length - 1;
+          index = Math.min(index, frames.length - 1);
+          const batch = images = frames.map(f => { const image = new Image(); image.src = f.src; return image; });
+          for (const [i, image] of batch.entries()) {
+            notice.textContent = 'Loading ' + i + ' of ' + batch.length;
+            try { await image.decode(); }
+            catch {
+              if (images !== batch) return;
+              pause();
+              notice.textContent = 'Could not load ' + decodeURIComponent(frames[i].src.slice(2));
+              return;
+            }
+            if (images !== batch) return;
+          }
+          notice.textContent = '';
+          show(index);
+          play.disabled = back.disabled = next.disabled = seek.disabled = frames.length < 2;
+          if (request !== null && !play.disabled) start();
+          else pause();
+        }
+        function key(event) {
+          if (seek.disabled || event.altKey || event.ctrlKey || event.metaKey || event.target instanceof HTMLSelectElement) return;
+          const keys = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: frames.length - 1 };
+          if (Object.hasOwn(keys, event.key)) step(keys[event.key]);
+          else if (event.key === ' ' && event.target !== repeat && !(event.target instanceof HTMLButtonElement)) {
+            if (!event.repeat) play.click();
+          } else return;
+          event.preventDefault();
+        }
+        sequences.forEach(s => series.add(new Option(s.name)));
+        series.onchange = choose;
+        play.onclick = () => {
+          if (request !== null) return pause();
+          if (index === frames.length - 1) show(0);
+          start();
+        };
+        back.onclick = () => step(index - 1);
+        next.onclick = () => step(index + 1);
+        seek.oninput = () => step(Number(seek.value));
+        document.addEventListener('keydown', key);
+        choose();
+        </script>
+        </html>
+        """;
 
     const string Page = """
         <!doctype html>
