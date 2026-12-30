@@ -127,7 +127,8 @@ If the length couldn't be checked beforehand, a frame past the end still stops t
 `--source`, `--openings`, `--layers`, `--bend`, or Clipping and Clearance pictures kept with `--keep-fit`.
 `--moments Sprint --frames 10 15` takes every frame from 10 to 15 and writes their exact
 times in `timeline.json`. Clothes with bones and physics of their own need `--rate` with it.
-Open `frames.html` beside the pictures to play them at real, half or quarter speed. Switch views
+Open `frames.html` beside the pictures to play them at real, half or quarter speed. There is none with
+`--through`, `--sweep` or Gaps, even when Gaps is taken together with other materials. Switch views
 or sides of `--before` at the same frame, or untick Repeat to watch a movement once.
 
 **Rate.** `--rate 60`, `90` or `144` moves the character as the game does at that many pictures a second. Loose clothes and hair hang
