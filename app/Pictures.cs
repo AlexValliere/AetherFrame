@@ -67,8 +67,8 @@ static class Pictures
                                      Try "Pose 1 start 28" through "Pose 6 start 28", "Run start 12", "Turn left" or "Turn right".
                                      Frames are checked for each wearer, including loops. --check lists their ranges.
                                      Sheets say which frame each picture shows.
-          --frames <first> <last>    inspect consecutive frames, inclusive, of each named animation in --moments
-                                     frames.html plays all but Gaps pictures. No page with --through, --sweep or Gaps alone.
+          --frames <first> <last>    inspect consecutive frames, inclusive, of each named animation in --moments.
+                                     Writes frames.html, which plays all but Gaps pictures. No page with --through, --sweep or Gaps alone.
           --through <movement>...    read every frame of each movement, as in --through Run Sprint "Run left", for skin that
                                      comes through the clothes, however far, and photograph the three worst frames of each
                                      in Real and Clipping, from the side that shows most. All numbers are in through.json.

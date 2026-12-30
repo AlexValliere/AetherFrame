@@ -69,11 +69,11 @@ internal static class StripePlayer
           #play { color:#102a31; background:#90ddd9; font-weight:600; min-width:85px }
           #seek { min-width:120px; flex:1 }
           output { font-variant-numeric:tabular-nums; min-width:72px; text-align:center }
-          #stamp { font-weight:600; color:#90ddd9; font-size:18px }
+          #stamp { font-weight:600; color:#90ddd9; font-size:18px; min-width:9.7em }
           small { display:block; text-align:center; margin-top:10px; color:#b6c6d6 }
           @media (max-width:820px) { #seek { flex-basis:100%; order:-1 } nav { justify-content:center } }
         </style>
-        <header><h1>Frames</h1><select id="series" aria-label="Sequence"></select></header>
+        <header><h1>Frames</h1><select id="series" aria-label="Sequence" autocomplete="off"></select></header>
         <main id="picture"></main>
         <footer>
           <div id="notice" role="status"></div>
@@ -109,7 +109,7 @@ internal static class StripePlayer
           }
           observer.observe({type: 'paint', buffered: true});
         });
-        let frames, images = [], index = 0, request = null;
+        let frames, images = [], index = 0, request = null, then;
         function show(i, direction = 1) {
           index = (i + frames.length) % frames.length;
           while (!images[index]) index = (index + direction + frames.length) % frames.length;
@@ -133,7 +133,8 @@ internal static class StripePlayer
         }
         function start() {
           const first = frames[0].seconds, duration = frames.at(-1).seconds - first + 1/30;
-          let elapsed = frames[index].seconds - first, then = performance.now();
+          let elapsed = frames[index].seconds - first;
+          then = performance.now();
           function tick() {
             const now = performance.now();
             elapsed += (now - then) * Number(speed.value) / 1000;
@@ -150,9 +151,10 @@ internal static class StripePlayer
         async function choose() {
           cancelAnimationFrame(request);
           play.disabled = back.disabled = next.disabled = seek.disabled = true;
-          picture.replaceChildren();
-          images.forEach(image => image?.removeAttribute('src'));
-          byId('stamp').textContent = byId('count').textContent = '';
+          const old = picture.firstChild; // It stays until the new series is ready.
+          if (!old) notice.textContent = '';
+          images.forEach(image => image !== old && image?.removeAttribute('src'));
+          byId('count').textContent = '';
           const selection = sequences[series.selectedIndex];
           series.title = selection.name;
           document.title = selection.name + ' · Frames';
@@ -163,7 +165,7 @@ internal static class StripePlayer
           const batch = images = frames.map(f => { const image = new Image(); image.src = f.src; return image; });
           let missing = 0, firstMissing;
           for (const [i, image] of batch.entries()) {
-            notice.textContent = 'Loading ' + i + ' of ' + batch.length;
+            byId('stamp').textContent = 'Loading ' + i + ' of ' + batch.length;
             try { await image.decode(); }
             catch {
               if (images !== batch) return;
@@ -174,7 +176,10 @@ internal static class StripePlayer
             if (images !== batch) return;
           }
           notice.textContent = missing ? 'Could not load ' + firstMissing + (missing > 1 ? ' and ' + (missing - 1) + ' more' : '') : '';
+          old?.removeAttribute('src');
           if (missing === frames.length) {
+            picture.replaceChildren();
+            byId('stamp').textContent = '';
             byId('count').textContent = '0 / ' + frames.length;
             return pause();
           }
@@ -213,6 +218,8 @@ internal static class StripePlayer
           step((ahead.length ? ahead : there).reduce((a, b) => Math.abs(b - at) < Math.abs(a - at) ? b : a));
         };
         document.addEventListener('keydown', key);
+        // A hidden tab draws nothing. Without this the time away would count as played.
+        document.addEventListener('visibilitychange', () => then = performance.now());
         choose();
         </script>
         </html>
