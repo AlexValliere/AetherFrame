@@ -255,14 +255,14 @@ internal static class StripePlayer
           small { display:block; text-align:center; margin-top:10px; color:#b6c6d6 }
           @media (max-width:740px) { #seek { flex-basis:100%; order:-1 } nav { justify-content:center } }
         </style>
-        <header><h1>__TITLE__</h1><select id="series" aria-label="Sequence"></select></header>
+        <header><h1>__TITLE__</h1><select id="series" aria-label="Sequence" autocomplete="off"></select></header>
         <main><img id="image" alt=""><div id="notice" role="alert"></div></main>
         <footer>
           <nav aria-label="Playback">
             <button id="back" aria-label="Previous frame" title="Previous frame">←</button>
             <button id="play">Play</button>
             <button id="next" aria-label="Next frame" title="Next frame">→</button>
-            <input id="seek" type="range" min="0" step="1" aria-label="Frame">
+            <input id="seek" type="range" min="0" step="1" aria-label="Frame" autocomplete="off">
             <output id="angle" aria-live="off"></output>
             <output id="count" aria-live="off"></output>
             <select id="speed" aria-label="Playback speed">
