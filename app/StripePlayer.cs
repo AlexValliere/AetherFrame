@@ -206,7 +206,12 @@ internal static class StripePlayer
         };
         back.onclick = () => step(index - 1, -1);
         next.onclick = () => step(index + 1);
-        seek.oninput = () => step(Number(seek.value), Number(seek.value) < index ? -1 : 1);
+        // Dragging shows the nearest picture that is there. A key goes on past missing ones, but not around the end.
+        seek.oninput = () => {
+          const at = Number(seek.value), there = [...frames.keys()].filter(i => images[i]);
+          const ahead = seek.matches(':active') ? [] : there.filter(i => at > index ? i >= at : i <= at);
+          step((ahead.length ? ahead : there).reduce((a, b) => Math.abs(b - at) < Math.abs(a - at) ? b : a));
+        };
         document.addEventListener('keydown', key);
         choose();
         </script>
