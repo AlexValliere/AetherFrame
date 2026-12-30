@@ -172,6 +172,9 @@ static class GearTables
         foreach (int race in RaceCodes(wearer)) yield return $"eqdp {race} {(accessory ? 0x8000 : 0) | set} {Models(accessory, set, race, edits):x}";
     }
 
+    static int EditRace(string? race, string? gender) =>
+        (2 * Array.IndexOf(Races, race) + (gender == "Female" ? 2 : 1)) * 100 + 1;
+
     /// <summary>Which pieces of a set have a model made for a race.</summary>
     static int Models(bool accessory, int set, int race, IEnumerable<JsonNode> edits)
     {
@@ -182,16 +185,20 @@ static class GearTables
         foreach (var (slot, e) in Of(edits, set, "Eqdp"))
         {
             int index = Array.IndexOf(Slots, slot);
-            int code = (2 * Array.IndexOf(Races, (string?)e["Race"]) + ((string?)e["Gender"] == "Female" ? 2 : 1)) * 100 + 1;
+            int code = EditRace((string?)e["Race"], (string?)e["Gender"]);
             if (code == race && index >= 5 == accessory) value = value & ~(3 << 2 * (index % 5)) | (int)e["Entry"]!;
         }
         return value;
     }
 
+    /// <summary>The race of the worn model after the outfits' Eqdp edits.</summary>
+    static int ModelRace(int part, int set, IEnumerable<JsonNode> edits, int wearer) =>
+        RaceCodes(wearer).LastOrDefault(r => (Models(part >= 5, set, r, edits) >> 2 * (part % 5) & 2) != 0);
+
     /// <summary>The model she wears for a piece.</summary>
     public static string Model(int part, int set, IEnumerable<JsonNode> edits, int wearer = 801)
     {
-        int race = RaceCodes(wearer).LastOrDefault(r => (Models(part >= 5, set, r, edits) >> 2 * (part % 5) & 2) != 0);
+        int race = ModelRace(part, set, edits, wearer);
         string name = $"{(part >= 5 ? 'a' : 'e')}{set:d4}";
         return $"chara/{(part >= 5 ? "accessory" : "equipment")}/{name}/model/c{race:d4}{name}_{Parts[part]}.mdl";
     }
@@ -204,6 +211,38 @@ static class GearTables
         for (int i = 0; i < count; i++)
             if (U16(est, 4 + 4 * i) == set && U16(est, 6 + 4 * i) == race) return U16(est, 4 + 4 * count + 2 * i);
         return 0;
+    }
+
+    /// <summary>The last readable edit for the worn model, if it differs from the game's table.</summary>
+    public static (int Outfit, int Entry, int Game)? SkeletonEdit(List<JsonNode>[] edits, int part, int wearer, int set)
+    {
+        // A later outfit can change which race's Est row applies to an earlier one.
+        List<JsonNode> eqdp = [];
+        Dictionary<int, (int Outfit, int Entry)> last = [];
+        for (int i = 0; i < edits.Length; i++)
+            foreach (var change in edits[i].OfType<JsonObject>())
+            {
+                try
+                {
+                    string? type = (string?)change["Type"];
+                    if (type is not ("Est" or "Eqdp") || change["Manipulation"] is not JsonObject edit ||
+                        !ushort.TryParse(edit["SetId"]?.ToString(), out var id) || id != set) continue;
+                    string? slot = (string?)edit["Slot"], race = (string?)edit["Race"], gender = (string?)edit["Gender"];
+                    if (type == "Eqdp")
+                    {
+                        if (edit["Entry"] is JsonValue mask && mask.TryGetValue<int>(out _)) eqdp.Add(change);
+                    }
+                    else if (slot == Slots[part] && gender is "Male" or "Female" && ushort.TryParse(edit["Entry"]?.ToString(), out var entry))
+                        last[EditRace(race, gender)] = (i, entry);
+                }
+                // JsonNode can discover duplicate keys or an unreadable field only when it is read.
+                catch (Exception e) when (e is ArgumentException or InvalidOperationException) { continue; }
+            }
+        if (last.Count == 0) return null;
+        int model = ModelRace(part, set, eqdp, wearer);
+        if (!last.TryGetValue(model, out var request)) return null;
+        int game = Skeleton("extra_" + Parts[part], model, set);
+        return request.Entry == game ? null : (request.Outfit, request.Entry, game);
     }
 
     /// <summary>The set's variant table with the package's edits.</summary>
