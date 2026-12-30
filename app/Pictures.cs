@@ -914,7 +914,7 @@ static class Pictures
                         int set = sets[part];
                         if (set == 0 || GearTables.SkeletonEdit(edits, part, wearer, set) is not { } edit) continue;
                         notes.Add((name, version.TrimStart(',', ' '),
-                            $"{Named(outfits[edit.Outfit])} sets the extra skeleton of its {GearTables.Names[part]} (set {set}) to {Number(edit.Entry)}. " +
+                            $"{Named(outfits[edit.Outfit])} sets the extra skeleton of the {GearTables.Names[part]} (set {set}) to {Number(edit.Entry)}. " +
                             $"AetherFrame can't use that edit and keeps the game's: {Number(edit.Game)}. Bones and physics can differ from the game."));
                     }
             }
