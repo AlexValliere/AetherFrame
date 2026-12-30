@@ -32,7 +32,7 @@ internal sealed class DrawNames(DrawNames.Info[] draws, Func<(string Mesh, strin
         .ToDictionary(m => m.Mesh, m => m.Key);
     Dictionary<string, string>? keys;
 
-    internal static int Face(byte[] look) => look[5] + (look[4] is 2 or 4 or 8 ? 100 : 0);
+    internal static int Face(byte[] look) => look[5] + (look[4] is 2 or 4 or 8 or 10 ? 100 : 0);
 
     internal static IEnumerable<(string Slot, string Model)> Character(int wearer, byte[] look)
     {
@@ -67,6 +67,7 @@ internal sealed class DrawNames(DrawNames.Info[] draws, Func<(string Mesh, strin
                 {
                     var mesh = new MeshParts(data, slot);
                     mesh.IndexSources(character);
+                    mesh.IndexShapes(character);
                     models[slot] = (path, bare, 1, character);
                     if (slot == "tail") fur = mesh.Parts.Any(p => IsFur(p.Material));
                     return;

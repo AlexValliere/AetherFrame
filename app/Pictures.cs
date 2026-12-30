@@ -34,7 +34,8 @@ static class Pictures
           --character <name>         a character from the studio's Character list, or a saved file, as in FFXIV_CHARA_07
           --faces <clan>...          head gear on every face in a clan, or "all". Try Raen, Keeper-f, Midlander-m-7.
                                      Midlander, Highlander, Wildwood, Duskwight, Seeker, Keeper, Raen, Xaela, Rava, Veena
-          --bodies <clan or race>... full outfit on female samples, e.g. Rava Midlander "Au Ra" or all
+          --bodies <clan or race>... full outfit on female samples, e.g. Roegadyn Hrothgar "Au Ra" or all
+                                     Clans above plus "Sea Wolves", Hellsguard, Helions and "The Lost"
           --full-body                full outfit on a supported saved female character
           --head-only                show Head on the game's own body. Automatic for --faces, and for anyone but a female Miqo'te unless --full-body.
           --hide-tail                hide the tail for a clear view of the back on a female Miqo'te wearing a Body item
@@ -784,18 +785,19 @@ static class Pictures
 
     // The engine's generic face camera follows the hips. Calibrate the rise to the nose
     // at midpoint height before hashing the view or turning it with a measured heading.
-    static string FaceView(string command, int race, double? lens)
+    internal static string FaceView(string command, int race, double? lens)
     {
         double rise = race switch
         {
             101 => 1.53, 201 => 1.50, 301 => 1.63, 401 => 1.59,
             501 => 1.69, 601 => 1.55, 701 => 1.44, 801 => 1.42,
-            1301 => 1.80, 1401 => 1.39, 1701 => 1.57, 1801 => 1.64,
+            1001 => 1.74, 1301 => 1.80, 1401 => 1.39, 1601 => 1.56, 1701 => 1.57, 1801 => 1.64,
             _ => throw new ArgumentException("Unsupported head camera.")
         };
         string[] fields = command.Split(' ');
         fields[3] = (.78 * (lens is { } through ? Lens.Further(through) : 1)).ToString("R", CultureInfo.InvariantCulture);
         fields[5] = rise.ToString(CultureInfo.InvariantCulture);
+        if (race == 1601) fields[6] = "0.10";  // the head sits further forward
         return string.Join(' ', fields);
     }
 
@@ -1745,7 +1747,7 @@ static class Pictures
         return [.. asked.Select(a => int.TryParse(a, out int value) ? all.Find(c => c.Value == value) ?? throw new ArgumentException($"There is no haircut {value}.") : Pick(all, a, c => c.Name)).Select(c => (c.Label, c.Value))];
     }
 
-    static Dictionary<int, string> Clans => RacePreview.Clans;
+    static Dictionary<int, string> Clans => RacePreview.FaceClans;
 
     static List<Appearance> FaceSamples(string[] asked)
     {

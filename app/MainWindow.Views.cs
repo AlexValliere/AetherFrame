@@ -303,9 +303,13 @@ public partial class MainWindow
         var chosen = ShotOf(part);
         string[] shot = chosen.View.Split(' ');
         if (from > 0) shot[0] = Yaws[from];
-        string view = preview != null && part == 0 ? RacePreview.FullView(shot[0]) : string.Join(' ', shot);
+        int wearer = preview == null ? 0 : GearTables.RaceCode(preview.Bytes);
+        string view = wearer != 0 && part == 0 ? RacePreview.FullView(shot[0], wearer, desktop: true) : string.Join(' ', shot);
         string along = chosen.Along != "" ? $" follow {chosen.Along}" : Sinks(chosen) ? " follow" : "";
-        Send(Lens.Through("view " + view + along, LensOf(chosen)));
+        string command = part == 1 && wearer is 1001 or 1601
+            ? Pictures.FaceView("view " + view + " follow", wearer, null)
+            : "view " + view + along;
+        Send(Lens.Through(command, LensOf(chosen)));
         Mark((from, part));
     }
 

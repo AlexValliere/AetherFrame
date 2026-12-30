@@ -66,7 +66,8 @@ public static class RaceSkin
         int race = wearer switch
         {
             201 or 601 or 801 => 201,
-            401 or 1401 or 1801 => wearer,
+            401 or 1001 => 401,
+            1401 or 1601 or 1801 => wearer,
             _ => throw new InvalidDataException($"No skin route for c{wearer:d4}.")
         };
         int body = wearer == 1401 && clan == 12 ? 101 : 1;

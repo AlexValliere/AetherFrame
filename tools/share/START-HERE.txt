@@ -19,6 +19,10 @@ in the outfit's card. You can close it and run Setup.cmd again later to add
 Bibo+. The authors provide the base package and their permissions here.
 https://www.xivmodarchive.com/modid/29029
 
+If an older installation reports a missing Hrothgar skin, close AetherFrame
+and run Setup.cmd -BodyPackage "path\to\Bibo+ Base Install.pmp" with your
+own package. It must include the female Hrothgar skin.
+
 1. Double-click Setup.cmd. Browse to the benchmark v1.1 ZIP and your
    installed game folder, or paste their paths. Click Install. The console
    shows each file as setup checks it and makes a separate benchmark copy.
@@ -36,7 +40,9 @@ The window has four sections on the left:
   Scene       the place, the weather, the time of day and the light
   Check fit   finds skin that shows through the clothes, in five poses from
               four sides, and brings you to the worst spots. Below it are tools
-              that look closer.
+              that look closer. Choose Body to try the outfit on another
+              female clan, including Roegadyn and Hrothgar. Choose The
+              character's own to return to your character.
 Save picture, above the picture, puts it into your Pictures folder, in a folder
 AetherFrame. The arrow beside it has other shapes and larger sizes.
 My views, beside the close-ups, has a view of the left and of the right foot

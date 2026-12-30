@@ -50,7 +50,7 @@ public partial class MainWindow
             new(TakeOutfits, (from, to) => PutOutfits((WornOutfit[])from.What!, (WornOutfit[])to.What!), (from, to) => SaysOutfits((WornOutfit[])from.What!, (WornOutfit[])to.What!), Dresses: true),
             new(TakeGear, (_, to) => PutGear(((bool, string))to.What!), SaysGear, Dresses: true),
             person,
-            new(() => new(preview?.Name ?? "", preview), (_, to) => PutBody((Appearance?)to.What), (_, to) => to.What is Appearance body ? $"tried the body {body.Name}" : "went back to the character's own body", Dresses: true),
+            new(() => new(preview?.Name ?? "", preview), (_, to) => SetPreview((Appearance?)to.What), (_, to) => to.What is Appearance body ? $"tried the body {body.Name}" : "went back to the character's own body", Dresses: true),
             new(() => new(string.Join('|', meshView?.Hidden.Order() ?? Enumerable.Empty<string>()), meshView?.Copy()), (_, to) => meshView = to.Key == "" ? null : ((MeshVisibility)to.What!).Copy(), (_, to) => to.Key == "" ? "showed all parts" : "changed the hidden parts", Dresses: true),
             Simple(() => (int)saved.Skin, value => { saved.Skin = (Skin)value; Skins.Value = value; SendSkin(); }, value => $"skin {Skins.LabelOf(value)}"),
             Simple(() => (int)saved.Hair, value => { saved.Hair = (Hair)value; Hairs.Value = value; SendExtras(); }, value => $"hair {Hairs.LabelOf(value)}"),
@@ -308,12 +308,6 @@ public partial class MainWindow
                 if (old.First != now.First || old.Second != now.Second) return $"dyed {now.Gear.Name}";
             }
         return on ? "put on the game gear" : "took off the game gear";
-    }
-
-    void PutBody(Appearance? body)
-    {
-        SetPreview(body);
-        if (near == 0 && marked != null) ShowSide(side, 0);
     }
 
     Kept TakePerson()

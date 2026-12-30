@@ -18,6 +18,8 @@ internal sealed class MeshVisibility(params string[] selectors)
     public bool TraceNames { get; set; }
     public DrawNames.Catalogue? Names { get; private set; }
     public List<MeshParts.Part> Parts { get; } = [];
+    /// <summary>The character wearing the models, even when the models are shared.</summary>
+    public int Wearer { get; private set; }
     /// <summary>For which people each slot's model is made, as in 201. Models for different ones don't fit together before the game fits them to her.</summary>
     public Dictionary<string, int> Races { get; } = [];
     /// <summary>Clothing actually equipped. Empty slots may still supply a model with underwear.</summary>
@@ -37,6 +39,7 @@ internal sealed class MeshVisibility(params string[] selectors)
 
     public void Apply(Dictionary<string, string> files, string[] models, ulong[] gear, bool headOnly, byte[] look, int[] materials)
     {
+        Wearer = GearTables.RaceCode(look);
         Parts.Clear();
         Races.Clear();
         Equipped.Clear();
@@ -47,7 +50,7 @@ internal sealed class MeshVisibility(params string[] selectors)
             Benchmark.Value.GetFile(path)?.Data;
         Names = TraceNames ? new(Sources!, Read) : null;
         if (Names != null)
-            foreach (var (slot, path) in DrawNames.Character(GearTables.RaceCode(look), look))
+            foreach (var (slot, path) in DrawNames.Character(Wearer, look))
                 Names.Add(slot, path);
         var current = new Dictionary<string, string>();
         var loaded = new Dictionary<string, MeshParts>();

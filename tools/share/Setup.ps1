@@ -187,10 +187,15 @@ try {
     $bodyDir = Join-Path $benchmarkDir 'body'
     $bundled = Join-Path $package 'runtime/BiboPlus-3.2.0.pmp'
     $hasBody = Test-Path -LiteralPath $bodyDir
-    # The first shared version left out the skin of Highlander, Au Ra and Viera. Its body is installed again.
-    if ($hasBody -and ($BodyPackage -or (Test-Path -LiteralPath $bundled -PathType Leaf)) -and
-        -not (Test-Path -LiteralPath (Join-Path $bodyDir 'chara/human/c0401/obj/body/b0001/material/v0001/mt_c0401b0001_bibo.mtrl'))) {
-        $hasBody = $false
+    # Older importers left out some skins even when the package supplied them.
+    $highlander = 'chara/human/c0401/obj/body/b0001/material/v0001/mt_c0401b0001_bibo.mtrl'
+    $hrothgar = 'chara/human/c1601/obj/body/b0001/material/v0001/mt_c1601b0001_bibo.mtrl'
+    $upgradeHrothgar = $false
+    if ($hasBody -and ($BodyPackage -or (Test-Path -LiteralPath $bundled -PathType Leaf))) {
+        # Keep the original upgrade path for copies that only have the shared skin.
+        $hasBody = Test-Path -LiteralPath (Join-Path $bodyDir $highlander)
+        $upgradeHrothgar = $hasBody -and -not (Test-Path -LiteralPath (Join-Path $bodyDir $hrothgar))
+        if ($upgradeHrothgar) { $hasBody = $false }
     }
     if ($hasBody -and $BodyPackage) { throw 'This copy already has a body installed.' }
     $needBenchmark = -not ($alreadyInstalled -or $Benchmark)
@@ -211,8 +216,9 @@ try {
     # Claude looks for this file, others for AGENTS.md. It isn't part of an update, so notes of one's own can stay in it.
     $claude = Join-Path $package 'CLAUDE.md'
     if (-not (Test-Path -LiteralPath $claude)) { [IO.File]::WriteAllText($claude, "@AGENTS.md`r`n") }
+    $alreadyComplete = 'Setup is already complete. Open AetherFrame.exe.'
     if ($hasSettings -and $alreadyInstalled -and -not $BodyPackage) {
-        Write-Host 'Setup is already complete. Open AetherFrame.exe.'
+        Write-Host $alreadyComplete
         exit 0
     }
     if (-not $alreadyInstalled) {
@@ -227,9 +233,33 @@ try {
     [IO.Directory]::CreateDirectory($stage) | Out-Null
     try {
         if ($BodyPackage) {
-            Write-Host 'Installing Bibo+ Medium...'
+            if ($upgradeHrothgar) { Write-Host 'Checking for the female Hrothgar skin...' }
+            else { Write-Host 'Installing Bibo+ Medium...' }
             . (Join-Path $package 'Install-Body.ps1')
-            Install-BiboBody -Package $BodyPackage -Destination (Join-Path $stage 'body')
+            $requiredSkin = if ($upgradeHrothgar) { $hrothgar }
+            Install-BiboBody -Package $BodyPackage -Destination (Join-Path $stage 'body') -RequiredSkin $requiredSkin
+            if ($upgradeHrothgar -and -not (Test-Path -LiteralPath (Join-Path $stage "body/$hrothgar"))) {
+                if ($PSBoundParameters['BodyPackage']) {
+                    throw 'This Bibo+ package has no female Hrothgar skin. The installed body is unchanged.'
+                }
+                # The bundled copy adds nothing. Keep the installed body, even if settings still need saving.
+                $BodyPackage = $null
+                if ($hasSettings) { Write-Host $alreadyComplete; exit 0 }
+            }
+            if ($upgradeHrothgar -and $BodyPackage -and -not $PSBoundParameters['BodyPackage']) {
+                # Only a body that came from the bundled package is replaced by it. One from the user's own package stays.
+                $installed = (Get-Item -LiteralPath $bodyDir).FullName
+                $own = Get-ChildItem -LiteralPath $installed -Recurse -File | Where-Object {
+                    $new = Join-Path $stage ('body' + $_.FullName.Substring($installed.Length))
+                    -not (Test-Path -LiteralPath $new -PathType Leaf) -or
+                        (Get-FileHash -LiteralPath $new).Hash -ne (Get-FileHash -LiteralPath $_.FullName).Hash
+                } | Select-Object -First 1
+                if ($own) {
+                    Write-Host 'The installed body is from another package and stays. To add the female Hrothgar skin, run Setup.cmd -BodyPackage with that package.'
+                    $BodyPackage = $null
+                    if ($hasSettings) { Write-Host $alreadyComplete; exit 0 }
+                }
+            }
         }
         if (-not $alreadyInstalled) {
             Write-Host 'Preparing and checking the benchmark copy (about 4.9 GB)...'
@@ -245,8 +275,14 @@ try {
             [IO.File]::WriteAllText((Join-Path $copy '.aetherframe-setup-v1'), '')
             [IO.Directory]::Move($copy, $benchmarkDir)
         } elseif ($BodyPackage) {
-            if (Test-Path -LiteralPath $bodyDir) { [IO.Directory]::Move($bodyDir, (Join-Path $stage 'old-body')) }
-            [IO.Directory]::Move((Join-Path $stage 'body'), $bodyDir)
+            $oldBody = Join-Path $stage 'old-body'
+            if (Test-Path -LiteralPath $bodyDir) { [IO.Directory]::Move($bodyDir, $oldBody) }
+            try { [IO.Directory]::Move((Join-Path $stage 'body'), $bodyDir) }
+            catch {
+                # The stage is deleted below, and the old body must not go with it.
+                if (Test-Path -LiteralPath $oldBody) { [IO.Directory]::Move($oldBody, $bodyDir) }
+                throw
+            }
         }
         if (-not $hasSettings) {
             $json = [ordered]@{ Game = $gameData; Place = 'Studio' } | ConvertTo-Json
