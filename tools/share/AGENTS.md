@@ -132,7 +132,7 @@ times in `timeline.json`. Clothes with bones and physics of their own need `--ra
 differently at each. Without it a step is 1/30 s and the physics take a rate that is too high, which matters for skirts with
 bones of their own. Compare only pictures of the same rate. `run.json` names it.
 A package's edit of the game's extra skeletons (`Est`) isn't used. For a hat or a top a `Note:` says so, for hair and faces
-nothing does.
+nothing does. The edit has to match the race and sex of the worn model. A female Miqo'te can wear a female Midlander's model.
 
 **Views.** `front`, `left`, `back`, `right` or an angle such as `45` or `320`. Add `Face`,
 `Shoulders`, `Chest`, `Hips` or `Feet` to come closer, as in `--views "front hips" "320 hips"`, `Wide` to see more of

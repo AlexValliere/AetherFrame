@@ -191,10 +191,14 @@ static class GearTables
         return value;
     }
 
+    /// <summary>The race of the worn model after the outfits' Eqdp edits.</summary>
+    static int ModelRace(int part, int set, IEnumerable<JsonNode> edits, int wearer) =>
+        RaceCodes(wearer).LastOrDefault(r => (Models(part >= 5, set, r, edits) >> 2 * (part % 5) & 2) != 0);
+
     /// <summary>The model she wears for a piece.</summary>
     public static string Model(int part, int set, IEnumerable<JsonNode> edits, int wearer = 801)
     {
-        int race = RaceCodes(wearer).LastOrDefault(r => (Models(part >= 5, set, r, edits) >> 2 * (part % 5) & 2) != 0);
+        int race = ModelRace(part, set, edits, wearer);
         string name = $"{(part >= 5 ? 'a' : 'e')}{set:d4}";
         return $"chara/{(part >= 5 ? "accessory" : "equipment")}/{name}/model/c{race:d4}{name}_{Parts[part]}.mdl";
     }
@@ -209,29 +213,36 @@ static class GearTables
         return 0;
     }
 
-    /// <summary>The last readable edit for this wearer and piece, if it differs from the game's table.</summary>
+    /// <summary>The last readable edit for the worn model, if it differs from the game's table.</summary>
     public static (int Outfit, int Entry, int Game)? SkeletonEdit(List<JsonNode>[] edits, int part, int wearer, int set)
     {
-        for (int i = edits.Length - 1; i >= 0; i--)
-            for (int j = edits[i].Count - 1; j >= 0; j--)
+        // A later outfit can change which race's Est row applies to an earlier one.
+        List<JsonNode> eqdp = [];
+        Dictionary<int, (int Outfit, int Entry)> last = [];
+        for (int i = 0; i < edits.Length; i++)
+            foreach (var change in edits[i].OfType<JsonObject>())
             {
-                ushort entry;
                 try
                 {
-                    if (edits[i][j] is not JsonObject change || change["Type"]?.ToString() != "Est" ||
-                        change["Manipulation"] is not JsonObject edit || edit["Slot"]?.ToString() != Slots[part] ||
-                        !ushort.TryParse(edit["SetId"]?.ToString(), out var id) || id != set ||
-                        !ushort.TryParse(edit["Entry"]?.ToString(), out entry)) continue;
-                    string? gender = edit["Gender"]?.ToString();
-                    if (gender is not ("Male" or "Female") || EditRace(edit["Race"]?.ToString(), gender) != wearer) continue;
+                    string? type = (string?)change["Type"];
+                    if (type is not ("Est" or "Eqdp") || change["Manipulation"] is not JsonObject edit ||
+                        !ushort.TryParse(edit["SetId"]?.ToString(), out var id) || id != set) continue;
+                    string? slot = (string?)edit["Slot"], race = (string?)edit["Race"], gender = (string?)edit["Gender"];
+                    if (type == "Eqdp")
+                    {
+                        if (edit["Entry"] is JsonValue mask && mask.TryGetValue<int>(out _)) eqdp.Add(change);
+                    }
+                    else if (slot == Slots[part] && gender is "Male" or "Female" && ushort.TryParse(edit["Entry"]?.ToString(), out var entry))
+                        last[EditRace(race, gender)] = (i, entry);
                 }
-                // JsonNode can discover duplicate keys or invalid text only when a field is read.
+                // JsonNode can discover duplicate keys or an unreadable field only when it is read.
                 catch (Exception e) when (e is ArgumentException or InvalidOperationException) { continue; }
-
-                int game = Skeleton("extra_" + Parts[part], wearer, set);
-                return entry == game ? null : (i, entry, game);
             }
-        return null;
+        if (last.Count == 0) return null;
+        int model = ModelRace(part, set, eqdp, wearer);
+        if (!last.TryGetValue(model, out var request)) return null;
+        int game = Skeleton("extra_" + Parts[part], model, set);
+        return request.Entry == game ? null : (request.Outfit, request.Entry, game);
     }
 
     /// <summary>The set's variant table with the package's edits.</summary>
