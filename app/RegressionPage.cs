@@ -96,8 +96,8 @@ internal static class RegressionPage
             <div class="tools">
               <button id="original" aria-pressed="true">Originals</button>
               <button id="heat" aria-pressed="false">Heatmaps</button>
-              <label><input id="mark" type="checkbox" checked> Mark peak</label>
-              <label><input id="zoom" type="checkbox"> 4× detail</label>
+              <label><input id="mark" type="checkbox" checked autocomplete="off"> Mark peak</label>
+              <label><input id="zoom" type="checkbox" autocomplete="off"> 4× detail</label>
             </div>
             <select id="take" aria-label="Choose repeat" autocomplete="off"><option value="-1">Most pixels on each side</option></select>
           </div>
