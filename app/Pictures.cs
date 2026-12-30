@@ -67,7 +67,8 @@ static class Pictures
                                      Try "Pose 1 start 28" through "Pose 6 start 28", "Run start 12", "Turn left" or "Turn right".
                                      Frames are checked for each wearer, including loops. --check lists their ranges.
                                      Sheets say which frame each picture shows.
-          --frames <first> <last>    inspect consecutive frames, inclusive, of each named animation in --moments
+          --frames <first> <last>    inspect consecutive frames, inclusive, of each named animation in --moments.
+                                     Writes frames.html, which plays all but Gaps pictures. No page with --through, --sweep or Gaps alone.
           --through <movement>...    read every frame of each movement, as in --through Run Sprint "Run left", for skin that
                                      comes through the clothes, however far, and photograph the three worst frames of each
                                      in Real and Clipping, from the side that shows most. All numbers are in through.json.
@@ -1028,16 +1029,16 @@ static class Pictures
             throw new ArgumentException("Choose --materials Clipping or Clearance for source inspection.");
         // The frames that --through photographs. The engine has to read the movements first.
         List<(string Name, int Motion, ThroughScan.Frame Frame)> worst = [];
-        IEnumerable<(string Name, int Motion, int Frame, bool Exact, bool First)> Sequence()
+        IEnumerable<(string Name, int Motion, int Frame, bool Exact, bool First, string Clip)> Sequence()
         {
             if (through)
             {
-                foreach (var m in worst) yield return (m.Name, m.Motion, m.Frame.Number, true, true);
+                foreach (var m in worst) yield return (m.Name, m.Motion, m.Frame.Number, true, true, m.Name);
                 yield break;
             }
             foreach (var m in moments)
                 for (int i = start; i <= end; ++i)
-                    yield return (scan ? $"{m.Name} {i:D4}" : m.Name, m.Motion, scan ? i : m.Frame, m.Exact, i == start);
+                    yield return (scan ? $"{m.Name} {i:D4}" : m.Name, m.Motion, scan ? i : m.Frame, m.Exact, i == start, m.Name);
         }
         int steps = lightSteps.Length > 0 ? lightSteps.Length : Given["sweep"].Length == 0 ? 1 : int.Parse(Given["sweep"][0]);
         if (Given["light"] is not [var angle] || !double.TryParse(angle, NumberStyles.Float, CultureInfo.InvariantCulture, out double degrees) || !double.IsFinite(degrees))
@@ -1344,6 +1345,7 @@ static class Pictures
             var gapShots = new List<GapReport.Shot>();
             var clothShots = new List<ClothReport.Shot>();
             var sweeps = new Dictionary<string, List<(double Degrees, string File)>>();
+            var clips = new Dictionary<string, (string Series, string Version, int Frame, double Seconds)>(StringComparer.OrdinalIgnoreCase);
             PartColours.Begin(versions.SelectMany(v => v.Outfits).Select(o => o.Source == "" ? o.Folder : o.Source));
             List<string> names = [];
             HashSet<string> inspections = [], rendered = [], unmasked = [];     // unmasked: what matters is close to the head
@@ -1477,7 +1479,9 @@ static class Pictures
                                 foreach (var angle in Angles())
                                 {
                                     if (Turn(view, angle.Degrees) is { } turn) Ask(turn);
-                                    string series = string.Join(", ", new[] { session.Name, haircut.Name, moment.Name, pose.Name, view.Name, hideTail ? "tail hidden" : "", selections.Count > 0 ? "mesh test" : "", display == Display.Real ? "" : display.ToString() }.Where(n => n != ""));
+                                    string Series(string motion) => string.Join(", ", new[] { session.Name, haircut.Name, motion, pose.Name, view.Name,
+                                        hideTail ? "tail hidden" : "", selections.Count > 0 ? "mesh test" : "", display == Display.Real ? "" : display.ToString() }.Where(n => n != ""));
+                                    string series = Series(moment.Name);
                                     string name = series + angle.Label;
                                     if (version == versions[0]) names.Add(name);
                                     if (view.Line.Contains(" neck")) unmasked.Add(name);
@@ -1619,6 +1623,8 @@ static class Pictures
                                     }
                                     if (scan && gaps == null)
                                     {
+                                        // Repeating a movement replaces the same files on disk.
+                                        if (steps == 1) clips[shot + ".png"] = (Series(moment.Clip), version.Name, sample.Frame, sample.Seconds);
                                         timeline.Add(new
                                         {
                                             Picture = shot + ".png", sample.Motion, sample.Frame, sample.Count, sample.Seconds,
@@ -1664,7 +1670,8 @@ static class Pictures
                     }
 
             run.Claim([.. new[] { ("layers.json", layerShots.Count > 0), ("bend.json", bendShots.Count > 0), ("gaps.json", gapShots.Count > 0), ("cloth.json", clothShots.Count > 0),
-                (ThroughScan.FileName, through), ("timeline.json", scan), (lightSteps.Length > 0 ? "light-steps.html" : "stripes.html", sweeps.Count > 0) }.Where(f => f.Item2).Select(f => f.Item1)]);
+                (ThroughScan.FileName, through), ("timeline.json", scan), ("frames.html", clips.Count > 0),
+                (lightSteps.Length > 0 ? "light-steps.html" : "stripes.html", sweeps.Count > 0) }.Where(f => f.Item2).Select(f => f.Item1)]);
             if (layerShots.Count > 0) LayerShot.Report(folder, layerShots);
             if (bendShots.Count > 0) BendShot.Report(folder, bendShots);
             if (gapShots.Count > 0) GapReport.Write(folder, gapShots, report);
@@ -1721,6 +1728,7 @@ static class Pictures
                 Console.WriteLine(sheet);
             }
             if (sweeps.Count != 0) Console.WriteLine(StripePlayer.Write(folder, sweeps, lightSteps.Length > 0));
+            if (clips.Count != 0) Console.WriteLine(StripePlayer.WriteFrames(folder, clips, rate));
         });
     }
 
