@@ -68,7 +68,7 @@ static class Pictures
                                      Frames are checked for each wearer, including loops. --check lists their ranges.
                                      Sheets say which frame each picture shows.
           --frames <first> <last>    inspect consecutive frames, inclusive, of each named animation in --moments
-                                     Play them in frames.html at real, half or quarter speed, except with --through, Gaps or --sweep.
+                                     frames.html plays all but Gaps pictures. No page with --through, --sweep or Gaps alone.
           --through <movement>...    read every frame of each movement, as in --through Run Sprint "Run left", for skin that
                                      comes through the clothes, however far, and photograph the three worst frames of each
                                      in Real and Clipping, from the side that shows most. All numbers are in through.json.
@@ -1345,7 +1345,7 @@ static class Pictures
             var gapShots = new List<GapReport.Shot>();
             var clothShots = new List<ClothReport.Shot>();
             var sweeps = new Dictionary<string, List<(double Degrees, string File)>>();
-            var clips = new Dictionary<string, List<(int Frame, double Seconds, string File)>>();
+            var clips = new Dictionary<string, (string Series, string Version, int Frame, double Seconds)>(StringComparer.OrdinalIgnoreCase);
             PartColours.Begin(versions.SelectMany(v => v.Outfits).Select(o => o.Source == "" ? o.Folder : o.Source));
             List<string> names = [];
             HashSet<string> inspections = [], rendered = [], unmasked = [];     // unmasked: what matters is close to the head
@@ -1623,12 +1623,8 @@ static class Pictures
                                     }
                                     if (scan && gaps == null)
                                     {
-                                        if (steps == 1 && !displays.Contains(Display.Gaps))
-                                        {
-                                            string key = Series(moment.Clip) + version.Name;
-                                            if (!clips.TryGetValue(key, out var clip)) clips[key] = clip = [];
-                                            clip.Add((sample.Frame, sample.Seconds, shot + ".png"));
-                                        }
+                                        // Repeating a movement replaces the same files on disk.
+                                        if (steps == 1) clips[shot + ".png"] = (Series(moment.Clip), version.Name, sample.Frame, sample.Seconds);
                                         timeline.Add(new
                                         {
                                             Picture = shot + ".png", sample.Motion, sample.Frame, sample.Count, sample.Seconds,

@@ -28,17 +28,19 @@ internal static class StripePlayer
         return path;
     }
 
-    public static string WriteFrames(string folder, Dictionary<string, List<(int Frame, double Seconds, string File)>> sequences, int? rate)
+    public static string WriteFrames(string folder, Dictionary<string, (string Series, string Version, int Frame, double Seconds)> pictures, int? rate)
     {
         const string page = "frames.html";
-        string data = JsonSerializer.Serialize(sequences.Select(s => new
-        {
-            name = s.Key,
-            frames = s.Value.Select(f => new { frame = f.Frame, seconds = f.Seconds, src = Source(f.File, page) })
-        }));
+        // All the "before" pictures are taken first. Put each side next to its partner.
+        var sequences = pictures.GroupBy(p => p.Value.Series).SelectMany(series =>
+            series.GroupBy(p => p.Value.Version).Select(side => new
+            {
+                name = series.Key + side.Key,
+                frames = side.Select(p => new { frame = p.Value.Frame, seconds = p.Value.Seconds, src = Source(p.Key, page) })
+            }));
         string path = Path.Combine(folder, page);
         string note = rate == null ? "Taken without --rate, so loose clothes can hang differently from the game" : $"Taken with --rate {rate}";
-        File.WriteAllText(path, FramePage.Replace("__RATE__", note).Replace("__SEQUENCES__", data));
+        File.WriteAllText(path, FramePage.Replace("__RATE__", note).Replace("__SEQUENCES__", JsonSerializer.Serialize(sequences)));
         return path;
     }
 
@@ -61,10 +63,9 @@ internal static class StripePlayer
           :disabled { opacity:.5; cursor:default }
           :focus-visible { outline:2px solid #90ddd9; outline-offset:3px }
           #series { min-width:0; flex:1 1 270px }
-          main { display:grid; place-items:center; overflow:hidden; position:relative }
-          main > div { grid-area:1/1 }
+          main { overflow:hidden; position:relative }
           img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain }
-          #notice { text-align:center; padding:16px; overflow-wrap:anywhere; color:#ffccab }
+          #notice:not(:empty) { text-align:center; padding-bottom:12px; overflow-wrap:anywhere; color:#ffccab }
           #play { color:#102a31; background:#90ddd9; font-weight:600; min-width:85px }
           #seek { min-width:120px; flex:1 }
           output { font-variant-numeric:tabular-nums; min-width:72px; text-align:center }
@@ -73,8 +74,9 @@ internal static class StripePlayer
           @media (max-width:820px) { #seek { flex-basis:100%; order:-1 } nav { justify-content:center } }
         </style>
         <header><h1>Frames</h1><select id="series" aria-label="Sequence"></select></header>
-        <main><div id="picture"></div><div id="notice" role="status"></div></main>
+        <main id="picture"></main>
         <footer>
+          <div id="notice" role="status"></div>
           <nav aria-label="Playback">
             <button id="back" aria-label="Previous frame" title="Previous frame">←</button>
             <button id="play">Play</button>
@@ -95,9 +97,22 @@ internal static class StripePlayer
         const byId = id => document.getElementById(id);
         const series = byId('series'), picture = byId('picture'), notice = byId('notice'), seek = byId('seek');
         const play = byId('play'), speed = byId('speed'), repeat = byId('repeat'), back = byId('back'), next = byId('next');
+        // Decoding can finish before the first paint. Let the browser draw the page before starting the clock.
+        const painted = new Promise(resolve => {
+          if (!window.PerformanceObserver?.supportedEntryTypes?.includes('paint')) return resolve();
+          const observer = new PerformanceObserver(ready);
+          const timeout = setTimeout(ready, 1000); // Some embedded pages never report a paint.
+          function ready() {
+            clearTimeout(timeout);
+            observer.disconnect();
+            requestAnimationFrame(() => requestAnimationFrame(resolve));
+          }
+          observer.observe({type: 'paint', buffered: true});
+        });
         let frames, images = [], index = 0, request = null;
-        function show(i) {
+        function show(i, direction = 1) {
           index = (i + frames.length) % frames.length;
+          while (!images[index]) index = (index + direction + frames.length) % frames.length;
           const frame = frames[index], stamp = 'frame ' + frame.frame + ' · ' + frame.seconds.toFixed(3) + ' s';
           seek.value = index;
           seek.setAttribute('aria-valuetext', stamp);
@@ -111,7 +126,11 @@ internal static class StripePlayer
           request = null;
           play.textContent = 'Play';
         }
-        function step(i) { pause(); show(i); }
+        function step(i, direction) {
+          if (seek.disabled) return;
+          pause();
+          show(i, direction);
+        }
         function start() {
           const first = frames[0].seconds, duration = frames.at(-1).seconds - first + 1/30;
           let elapsed = frames[index].seconds - first, then = performance.now();
@@ -132,35 +151,47 @@ internal static class StripePlayer
           cancelAnimationFrame(request);
           play.disabled = back.disabled = next.disabled = seek.disabled = true;
           picture.replaceChildren();
-          images.forEach(image => image.removeAttribute('src'));
+          images.forEach(image => image?.removeAttribute('src'));
+          byId('stamp').textContent = byId('count').textContent = '';
           const selection = sequences[series.selectedIndex];
           series.title = selection.name;
           document.title = selection.name + ' · Frames';
           frames = selection.frames;
           seek.max = frames.length - 1;
           index = Math.min(index, frames.length - 1);
+          seek.value = index;
           const batch = images = frames.map(f => { const image = new Image(); image.src = f.src; return image; });
+          let missing = 0, firstMissing;
           for (const [i, image] of batch.entries()) {
             notice.textContent = 'Loading ' + i + ' of ' + batch.length;
             try { await image.decode(); }
             catch {
               if (images !== batch) return;
-              pause();
-              notice.textContent = 'Could not load ' + decodeURIComponent(frames[i].src.slice(2));
-              return;
+              firstMissing ??= decodeURIComponent(frames[i].src.slice(2));
+              batch[i] = null;
+              missing++;
             }
             if (images !== batch) return;
           }
-          notice.textContent = '';
+          notice.textContent = missing ? 'Could not load ' + firstMissing + (missing > 1 ? ' and ' + (missing - 1) + ' more' : '') : '';
+          if (missing === frames.length) {
+            byId('count').textContent = '0 / ' + frames.length;
+            return pause();
+          }
           show(index);
-          play.disabled = back.disabled = next.disabled = seek.disabled = frames.length < 2;
+          await painted;
+          if (images !== batch) return;
+          back.disabled = next.disabled = seek.disabled = frames.length - missing < 2;
+          play.disabled = missing > 0 || frames.length < 2;
           if (request !== null && !play.disabled) start();
           else pause();
         }
         function key(event) {
           if (seek.disabled || event.altKey || event.ctrlKey || event.metaKey || event.target instanceof HTMLSelectElement) return;
-          const keys = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: frames.length - 1 };
-          if (Object.hasOwn(keys, event.key)) step(keys[event.key]);
+          if (event.key === 'ArrowLeft') back.click();
+          else if (event.key === 'ArrowRight') next.click();
+          else if (event.key === 'Home') step(0);
+          else if (event.key === 'End') step(frames.length - 1, -1);
           else if (event.key === ' ' && event.target !== repeat && !(event.target instanceof HTMLButtonElement)) {
             if (!event.repeat) play.click();
           } else return;
@@ -173,9 +204,9 @@ internal static class StripePlayer
           if (index === frames.length - 1) show(0);
           start();
         };
-        back.onclick = () => step(index - 1);
+        back.onclick = () => step(index - 1, -1);
         next.onclick = () => step(index + 1);
-        seek.oninput = () => step(Number(seek.value));
+        seek.oninput = () => step(Number(seek.value), Number(seek.value) < index ? -1 : 1);
         document.addEventListener('keydown', key);
         choose();
         </script>
